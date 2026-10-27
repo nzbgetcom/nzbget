@@ -36,7 +36,7 @@ public:
 	Scheduler scheduler;
 
 	void AddNewsServer(int, bool, const char*, const char*, int, int, const char*, const char*, bool, bool,
-		const char*, int, int, int, int, bool, unsigned int) override {}
+		const char*, int, int, int, int, bool, unsigned int, int) override {}
 	void AddFeed(int, const char*, const char*, int, const char*, bool, bool, const char*,
 		FeedInfo::CategorySource, int, const char*, unsigned int) override {}
 	void AddTask(int id, int hours, int minutes, int weekDaysBits, Options::ESchedulerCommand command,
