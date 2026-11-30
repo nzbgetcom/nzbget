@@ -199,9 +199,16 @@ NSString* TMP_DIR = @"${AppSupDir}/tmp";
 	DLog(@"DaemonController->resetToFactoryDefaults");
 	[[NSFileManager defaultManager] removeItemAtPath:_configFilePath error:nil];
 	[[NSFileManager defaultManager] removeItemAtPath:[self resolveAppSupDir:QUEUE_DIR] error:nil];
-	[[NSFileManager defaultManager] removeItemAtPath:[self resolveAppSupDir:SCRIPTS_DIR] error:nil];
 	[[NSFileManager defaultManager] removeItemAtPath:[self resolveAppSupDir:NZB_DIR] error:nil];
 	[[NSFileManager defaultManager] removeItemAtPath:[self resolveAppSupDir:TMP_DIR] error:nil];
+
+	// nzb and tmp are in the Downloads folder by default (see build.sh)
+	NSString* downloadsDir = [NSSearchPathForDirectoriesInDomains(NSDownloadsDirectory, NSUserDomainMask, YES) firstObject];
+	if (downloadsDir) {
+		NSString* nzbgetDownloadsDir = [downloadsDir stringByAppendingPathComponent:@"NZBGet"];
+		[[NSFileManager defaultManager] removeItemAtPath:[nzbgetDownloadsDir stringByAppendingPathComponent:@"nzb"] error:nil];
+		[[NSFileManager defaultManager] removeItemAtPath:[nzbgetDownloadsDir stringByAppendingPathComponent:@"tmp"] error:nil];
+	}
 }
 
 - (void)scheduleNextRestartWait {

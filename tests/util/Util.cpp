@@ -778,4 +778,17 @@ BOOST_AUTO_TEST_CASE(IsValidUtf8Test)
 	BOOST_CHECK(!WebUtil::IsValidUtf8("ok\xe9"));            // Latin-1 tail after valid text
 }
 
+BOOST_AUTO_TEST_CASE(ReplaceOptionValuesKeepsOtherLinesAndLineEndings)
+{
+	const std::string config = "# MainDir=old\r\nMainDir=old\r\n\r\nDestDir=old\nInterDir=keep";
+	const std::string result = Util::ReplaceOptionValues(config, {{"MainDir", "C:\\data"}, {"DestDir", "D:\\dst"}});
+	BOOST_CHECK_EQUAL(result, "# MainDir=old\r\nMainDir=C:\\data\r\n\r\nDestDir=D:\\dst\nInterDir=keep");
+}
+
+BOOST_AUTO_TEST_CASE(ReplaceOptionValuesMatchesWholeOptionName)
+{
+	BOOST_CHECK_EQUAL(Util::ReplaceOptionValues("MainDirX=1\n", {{"MainDir", "C:"}}), "MainDirX=1\n");
+	BOOST_CHECK_EQUAL(Util::ReplaceOptionValues("MainDir=1", {{"MainDir", "C:"}}), "MainDir=C:");
+}
+
 BOOST_AUTO_TEST_SUITE_END()

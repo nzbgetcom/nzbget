@@ -79,7 +79,7 @@ protected:
 		m_tasks++;
 	}
 
-	void SetupFirstStart() override
+	void SetupFirstStart(const char*) override
 	{
 	}
 };
