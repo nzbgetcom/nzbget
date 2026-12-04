@@ -3647,10 +3647,9 @@ void ReadUrlXmlCommand::Execute()
 
 	downloader.reset();
 
-	if (ok)
+	CharBuffer fileContent;
+	if (ok && FileSystem::LoadFileIntoBuffer(tempFileName, fileContent, true))
 	{
-		CharBuffer fileContent;
-		FileSystem::LoadFileIntoBuffer(tempFileName, fileContent, true);
 		CString xmlContent = EncodeStr(fileContent);
 		AppendResponse(IsJson() ? "\"" : "<string>");
 		AppendResponse(xmlContent);

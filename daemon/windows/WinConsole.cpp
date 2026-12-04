@@ -885,10 +885,12 @@ void WinConsole::SetupFirstStart(const char* configFilename)
 	std::string confTemplateFilename = std::format("{}\\nzbget.conf.template", g_Options->GetAppDir());
 	FileSystem::CopyFile(confTemplateFilename.c_str(), configFilename);
 
-	// Downloads go to the user's Downloads folder; a service runs in session 0
-	// and has no user profile, so it keeps them in the config directory.
+	// Downloads go to the user's Downloads folder only for the per-user config. A service
+	// (session 0) has no user profile, and a shared config keeps its folders in ProgramData.
+	// The path must match the one InitOptFile searches (daemon/main/Options.cpp).
 	std::string baseDir = mainDir;
-	if (!Util::IsSessionZero())
+	std::string userConfig = std::format("{}\\NZBGet\\nzbget.conf", Util::GetKnownFolderPath(FOLDERID_LocalAppData).Str());
+	if (!Util::IsSessionZero() && FileSystem::SameFilename(configFilename, userConfig.c_str()))
 	{
 		CString downloadsDir = Util::GetKnownFolderPath(FOLDERID_Downloads);
 		if (!downloadsDir.Empty())
@@ -968,7 +970,9 @@ void WinConsole::ResetFactoryDefaults()
 	CString rootDir = Util::GetKnownFolderPath(FOLDERID_ProgramData);
 	CString userDir = Util::GetKnownFolderPath(FOLDERID_LocalAppData);
 	std::string userConfig = std::format("{}\\NZBGet\\nzbget.conf", userDir.Str());
+	std::string sharedConfig = std::format("{}\\NZBGet\\nzbget.conf", rootDir.Str());
 	const char* configFilename = g_Options->GetConfigFilename();
+	bool resetsSharedConfig = configFilename && FileSystem::SameFilename(configFilename, sharedConfig.c_str());
 	if (!userDir.Empty() && configFilename && FileSystem::SameFilename(configFilename, userConfig.c_str()))
 	{
 		rootDir = userDir.Str();
@@ -1060,6 +1064,18 @@ void WinConsole::ResetFactoryDefaults()
 		{
 			FileSystem::DeleteFile(std::format("{}\\{}", dataDir, filename).c_str());
 			// ignore errors
+		}
+	}
+
+	// Recreated in place: otherwise the reload would create a per-user config.
+	if (resetsSharedConfig)
+	{
+		SetupFirstStart(sharedConfig.c_str());
+		if (!FileSystem::FileExists(sharedConfig.c_str()))
+		{
+			MessageBox(m_trayWindow,
+				std::format("Could not create config file {}. A new config will be created in your user folder.", sharedConfig).c_str(),
+				"NZBGet", MB_ICONWARNING);
 		}
 	}
 
