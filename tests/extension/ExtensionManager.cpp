@@ -25,8 +25,27 @@
 #include "ExtensionManager.h"
 #include "Options.h"
 #include "FileSystem.h"
+#include "Scheduler.h"
 
 BOOST_AUTO_TEST_SUITE(ExtensionTest)
+
+// Forwards scheduler tasks to a real Scheduler, as the daemon does.
+class SchedulerExtender final : public Options::Extender
+{
+public:
+	Scheduler scheduler;
+
+	void AddNewsServer(int, bool, const char*, const char*, int, int, const char*, const char*, bool, bool,
+		const char*, int, int, int, int, bool, unsigned int) override {}
+	void AddFeed(int, const char*, const char*, int, const char*, bool, bool, const char*,
+		FeedInfo::CategorySource, int, const char*, unsigned int) override {}
+	void AddTask(int id, int hours, int minutes, int weekDaysBits, Options::ESchedulerCommand command,
+		const char* param) override
+	{
+		scheduler.AddTask(std::make_unique<Scheduler::Task>(id, hours, minutes, weekDaysBits,
+			(Scheduler::ECommand)command, param));
+	}
+};
 
 const fs::path CURRENT_PATH = fs::current_path();
 const fs::path SCRIPTS_DIR = CURRENT_PATH / "scripts";
@@ -111,6 +130,40 @@ BOOST_AUTO_TEST_CASE(DeleteExtensionTest)
 	BOOST_CHECK_EQUAL(found.has_value(), false);
 	BOOST_CHECK_EQUAL(fs::exists("Email"), false);
 
+	fs::remove_all(workingDir);
+}
+
+BOOST_AUTO_TEST_CASE(ReloadingExtensionsDoesNotDuplicateSchedulerTasks)
+{
+	const fs::path workingDir = CURRENT_PATH / "ReloadingExtensions_dir";
+	BOOST_REQUIRE(fs::create_directory(workingDir));
+	std::ofstream script((workingDir / "Completion.py").string());
+	script << "#!/bin/sh\n"
+		   << "### TASK TIME: 10:00;10:30 ###\n"
+		   << "### NZBGET SCHEDULER SCRIPT ###\n"
+		   << "echo test\n";
+	script.close();
+
+	Options::CmdOptList cmdOpts;
+	const std::string scriptDirOpt = "ScriptDir=" + workingDir.string();
+	cmdOpts.push_back(scriptDirOpt.c_str());
+	cmdOpts.push_back("Extensions=Completion");
+	cmdOpts.push_back("NzbLog=no");
+	SchedulerExtender extender;
+	Options options(&cmdOpts, &extender);
+
+	Options* oldOptions = g_Options;
+	g_Options = &options;
+	ExtensionManager::Manager manager;
+
+	BOOST_REQUIRE(manager.LoadExtensions() == std::nullopt);
+	const size_t tasksAfterFirstLoad = extender.scheduler.GetTasks().size();
+	BOOST_REQUIRE_EQUAL(tasksAfterFirstLoad, 2);
+
+	BOOST_REQUIRE(manager.LoadExtensions() == std::nullopt);
+	BOOST_CHECK_EQUAL(extender.scheduler.GetTasks().size(), tasksAfterFirstLoad);
+
+	g_Options = oldOptions;
 	fs::remove_all(workingDir);
 }
 
