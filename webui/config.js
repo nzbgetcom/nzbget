@@ -3146,15 +3146,8 @@ var ConfigBackupRestore = (new function($)
 		var reader = new FileReader();
 		reader.onload = function (event)
 		{
-			if (reader.readAsBinaryString)
-			{
-				settings = event.target.result;
-			}
-			else
-			{
-				var base64str = event.target.result.slice(event.target.result.indexOf(',') + 1);
-				settings = atob(base64str);
-			}
+			// Decoded as text: a binary read would turn each UTF-8 byte into a separate character.
+			settings = event.target.result;
 			filename = file.name;
 
 			if (settings.indexOf('MainDir=') < 0)
@@ -3166,14 +3159,7 @@ var ConfigBackupRestore = (new function($)
 			RestoreSettingsDialog.showModal(Config.config(), restoreExecute);
 		};
 
-		if (reader.readAsBinaryString)
-		{
-			reader.readAsBinaryString(file);
-		}
-		else
-		{
-			reader.readAsDataURL(file);
-		}
+		reader.readAsText(file, 'UTF-8');
 	}
 
 	function restoreExecute(selectedSections)
@@ -3927,35 +3913,45 @@ var ExtensionManager = (new function($)
 		showLoadingBanner();
 		showSection();
 		hideErrorBanner();
+		var onFetchFailed = function(error)
+		{
+			hideLoadingBanner();
+			render(getAllExtensions());
+			showErrorBanner(I18n.translate('msg_ext_fetch_failed'), error);
+		};
 		RPC.call('readurl', [this.extensionsUrl, 'Fetch list of available extensions.'],
 			function(data)
 			{
-				remoteExtensions = JSON.parse(data).map(function(ext) 
+				try
 				{
-					var extension = new Extension();
-					extension.id = ext.Name + '_' + defaultSectionName;
-					extension.displayName = ext.displayName;
-					extension.version = ext.version;
-					extension.nzbgetMinVersion = ext['nzbgetMinVersion'] || '';
-					extension.author = ext.author;
-					extension.homepage = ext.homepage;
-					extension.about = ext.about;
-					extension.name = ext.name;
-					extension.url = ext.url;
-					extension.installed = false;
-					return extension;
-				});
+					remoteExtensions = JSON.parse(data).map(function(ext) 
+					{
+						var extension = new Extension();
+						extension.id = ext.name + '_' + defaultSectionName;
+						extension.displayName = ext.displayName;
+						extension.version = ext.version;
+						extension.nzbgetMinVersion = ext['nzbgetMinVersion'] || '';
+						extension.author = ext.author;
+						extension.homepage = ext.homepage;
+						extension.about = ext.about;
+						extension.name = ext.name;
+						extension.url = ext.url;
+						extension.installed = false;
+						return extension;
+					});
+				}
+				catch (e)
+				{
+					// RPC.call does not catch errors thrown by the success callback.
+					onFetchFailed(e.message);
+					return;
+				}
 				removeLoadingBanner();
 				showHelpBlock();
 				hideSection();
 				render(getAllExtensions());
 			},
-			function(error) 
-			{
-				hideLoadingBanner();
-				render(getAllExtensions());
-				showErrorBanner(I18n.translate('msg_ext_fetch_failed'), error);
-			}
+			onFetchFailed
 		);
 	}
 

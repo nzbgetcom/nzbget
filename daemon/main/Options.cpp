@@ -22,6 +22,7 @@
 
 #include "nzbget.h"
 
+#include <format>
 #include "Util.h"
 #include "Options.h"
 #include "Log.h"
@@ -411,23 +412,40 @@ void Options::InitOptFile()
 	{
 		// search for config file in default locations
 #ifdef WIN32
-		BString<1024> filename("%s\\nzbget.conf", *m_appDir);
+		std::string filename = std::format("{}\\nzbget.conf", *m_appDir);
 
-		if (!FileSystem::FileExists(filename))
+		if (!FileSystem::FileExists(filename.c_str()))
 		{
-			char appDataPath[MAX_PATH];
-			SHGetFolderPath(nullptr, CSIDL_COMMON_APPDATA, nullptr, 0, appDataPath);
-			filename.Format("%s\\NZBGet\\nzbget.conf", appDataPath);
-
-			if (m_extender && !FileSystem::FileExists(filename))
+			// The tray (user session) gets a per-user config. Existing installs keep the shared
+			// ProgramData config, and so does the service (session 0).
+			// An unresolved folder must not turn into a path on the drive root.
+			CString userDir;
+			if (!Util::IsSessionZero())
 			{
-				m_extender->SetupFirstStart();
+				userDir = Util::GetKnownFolderPath(FOLDERID_LocalAppData);
+			}
+			CString sharedDir = Util::GetKnownFolderPath(FOLDERID_ProgramData);
+
+			std::string userConfig = std::format("{}\\NZBGet\\nzbget.conf", userDir.Str());
+			std::string sharedConfig = std::format("{}\\NZBGet\\nzbget.conf", sharedDir.Str());
+			bool hasUserConfig = !userDir.Empty() && FileSystem::FileExists(userConfig.c_str());
+			bool hasSharedConfig = !sharedDir.Empty() && FileSystem::FileExists(sharedConfig.c_str());
+			bool useUserConfig = hasUserConfig || (!hasSharedConfig && !userDir.Empty());
+
+			if (useUserConfig || !sharedDir.Empty())
+			{
+				filename = useUserConfig ? userConfig : sharedConfig;
+
+				if (m_extender && !FileSystem::FileExists(filename.c_str()))
+				{
+					m_extender->SetupFirstStart(filename.c_str());
+				}
 			}
 		}
 
-		if (FileSystem::FileExists(filename))
+		if (FileSystem::FileExists(filename.c_str()))
 		{
-			m_configFilename = filename;
+			m_configFilename = filename.c_str();
 		}
 #else
 		// look in the exe-directory first
