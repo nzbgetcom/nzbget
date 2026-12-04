@@ -3,7 +3,7 @@
  *
  *  Copyright (C) 2004 Sven Henkel <sidddy@users.sourceforge.net>
  *  Copyright (C) 2007-2016 Andrey Prygunkov <hugbug@users.sourceforge.net>
- *  Copyright (C) 2024-2025 Denis <denis@nzbget.com>
+ *  Copyright (C) 2024-2026 Denis <denis@nzbget.com>
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License as published by
@@ -50,15 +50,17 @@ private:
 
 	ArticleInfo* AddArticle(FileInfo* fileInfo, std::unique_ptr<ArticleInfo> articleInfo);
 	void AddFileInfo(std::unique_ptr<FileInfo> fileInfo);
-	void ParseSubject(FileInfo* fileInfo, bool TryQuotes);
+	void ParseSubject(FileInfo* fileInfo);
 	void BuildFilenames();
 	void ProcessFiles();
 	void CalcHashes();
 	bool HasDuplicateFilenames();
 	void ReadPasswordFromFilename();
+	bool ParseSegmentValue(const char* text, int64_t max, int64_t& value);
 
 	std::unique_ptr<FileInfo> m_fileInfo;
 	ArticleInfo* m_article = nullptr;
+	int64 m_refusedSegments = 0; // of the current <file>
 	StringBuilder m_tagContent;
 	bool m_ignoreNextError;
 	bool m_hasPassword = false;
