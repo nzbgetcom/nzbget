@@ -3,7 +3,7 @@
  *
  *  Copyright (C) 2004 Sven Henkel <sidddy@users.sourceforge.net>
  *  Copyright (C) 2007-2016 Andrey Prygunkov <hugbug@users.sourceforge.net>
- *  Copyright (C) 2024 Denis <denis@nzbget.com>
+ *  Copyright (C) 2024-2026 Denis <denis@nzbget.com>
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License as published by
@@ -29,6 +29,11 @@
 #include "Util.h"
 #include "FileSystem.h"
 #include "Deobfuscation.h"
+#include <charconv>
+#include <system_error>
+
+constexpr int MAX_SEGMENT_NUMBER = 262144;
+constexpr int MAX_SEGMENT_SIZE = 8 * 1024 * 1024; // 8MiB
 
 NzbFile::NzbFile(const char* fileName, const char* category) 
 	: m_fileName{ fileName ? fileName : "" }
@@ -45,6 +50,22 @@ NzbFile::NzbFile(const char* fileName, const char* category)
 void NzbFile::LogDebugInfo()
 {
 	info(" NZBFile %s", m_fileName.c_str());
+}
+
+bool NzbFile::ParseSegmentValue(const char* text, int64_t max, int64_t& value)
+{
+	if (!text)
+	{
+		return false;
+	}
+	int64_t parsed = 0;
+	const char* end = text + strlen(text);
+	if (std::from_chars(text, end, parsed).ec != std::errc() || parsed < 1 || parsed > max)
+	{
+		return false;
+	}
+	value = parsed;
+	return true;
 }
 
 ArticleInfo* NzbFile::AddArticle(FileInfo* fileInfo, std::unique_ptr<ArticleInfo> articleInfo)
@@ -64,61 +85,56 @@ ArticleInfo* NzbFile::AddArticle(FileInfo* fileInfo, std::unique_ptr<ArticleInfo
 
 void NzbFile::AddFileInfo(std::unique_ptr<FileInfo> fileInfo)
 {
-	// calculate file size and delete empty articles
-
+	// Compacts the article list in one pass and calculates the file size. A gap is a missed article that counts as
+	// the size of the first article; every article has a valid size, so that size is never zero. A refused segment
+	// takes a slot of its own, so it is missed even when its number is unknown.
+	ArticleList* articles = fileInfo->GetArticles();
+	const size_t declaredArticles = articles->size();
 	int64 size = 0;
-	int64 missedSize = 0;
 	int64 oneSize = 0;
-	int uncountedArticles = 0;
-	int missedArticles = 0;
-	int totalArticles = (int)fileInfo->GetArticles()->size();
-	int i = 0;
-	for (ArticleList::iterator it = fileInfo->GetArticles()->begin(); it != fileInfo->GetArticles()->end(); )
+	size_t kept = 0;
+	for (size_t i = 0; i < articles->size(); i++)
 	{
-		ArticleInfo* article = (*it).get();
+		ArticleInfo* article = (*articles)[i].get();
 		if (!article)
 		{
-			fileInfo->GetArticles()->erase(it);
-			it = fileInfo->GetArticles()->begin() + i;
-			missedArticles++;
-			if (oneSize > 0)
-			{
-				missedSize += oneSize;
-			}
-			else
-			{
-				uncountedArticles++;
-			}
+			continue;
 		}
-		else
+		size += article->GetSize();
+		if (oneSize == 0)
 		{
-			size += article->GetSize();
-			if (oneSize == 0)
-			{
-				oneSize = article->GetSize();
-			}
-			++it;
-			i++;
+			oneSize = article->GetSize();
 		}
+		if (kept != i)
+		{
+			(*articles)[kept] = std::move((*articles)[i]);
+		}
+		kept++;
 	}
+	articles->erase(articles->begin() + static_cast<std::ptrdiff_t>(kept), articles->end());
+	articles->shrink_to_fit();
 
-	if (fileInfo->GetArticles()->empty())
+	if (articles->empty())
 	{
 		return;
 	}
 
-	missedSize += uncountedArticles * oneSize;
+	// A refused segment can duplicate a stored number, so the total may over-count and the file is then repaired.
+	const int64 totalArticles =
+		std::max(static_cast<int64>(declaredArticles), static_cast<int64>(kept) + m_refusedSegments);
+	const int64 missedArticles = totalArticles - static_cast<int64>(kept);
+	const int64 missedSize = missedArticles * oneSize;
 	size += missedSize;
 	fileInfo->SetNzbInfo(m_nzbInfo.get());
 	fileInfo->SetSize(size);
 	fileInfo->SetRemainingSize(size - missedSize);
 	fileInfo->SetMissedSize(missedSize);
-	fileInfo->SetTotalArticles(totalArticles);
-	fileInfo->SetMissedArticles(missedArticles);
+	fileInfo->SetTotalArticles(static_cast<int>(totalArticles));
+	fileInfo->SetMissedArticles(static_cast<int>(missedArticles));
 	m_nzbInfo->GetFileList()->Add(std::move(fileInfo));
 }
 
-void NzbFile::ParseSubject(FileInfo* fileInfo, bool TryQuotes)
+void NzbFile::ParseSubject(FileInfo* fileInfo)
 {
 	if (!fileInfo) return;
 
@@ -176,14 +192,14 @@ void NzbFile::BuildFilenames()
 {
 	for (FileInfo* fileInfo : m_nzbInfo->GetFileList())
 	{
-		ParseSubject(fileInfo, true);
+		ParseSubject(fileInfo);
 	}
 
 	if (HasDuplicateFilenames())
 	{
 		for (FileInfo* fileInfo : m_nzbInfo->GetFileList())
 		{
-			ParseSubject(fileInfo, false);
+			ParseSubject(fileInfo);
 		}
 	}
 
@@ -370,6 +386,7 @@ void NzbFile::Parse_StartElement(const char *name, const char **atts)
 	{
 		m_fileInfo = std::make_unique<FileInfo>();
 		m_fileInfo->SetFilename(m_fileName.c_str());
+		m_refusedSegments = 0;
 
 		if (!atts)
 		{
@@ -399,37 +416,39 @@ void NzbFile::Parse_StartElement(const char *name, const char **atts)
 			return;
 		}
 
-		if (!atts)
-		{
-			m_nzbInfo->AddMessage(Message::mkWarning, tagAttrMessage);
-			return;
-		}
-
-		int64 lsize = -1;
-		int partNumber = -1;
-
-		for (int i = 0; atts[i]; i += 2)
+		const char* bytesText = nullptr;
+		const char* numberText = nullptr;
+		for (int i = 0; atts && atts[i]; i += 2)
 		{
 			const char* attrname = atts[i];
 			const char* attrvalue = atts[i + 1];
 			if (!strcmp("bytes", attrname))
 			{
-				lsize = atol(attrvalue);
+				bytesText = attrvalue;
 			}
 			if (!strcmp("number", attrname))
 			{
-				partNumber = atol(attrvalue);
+				numberText = attrvalue;
 			}
 		}
 
-		if (partNumber > 0)
+		// checked before AddArticle, so a bad number never grows the article list
+		int64_t partNumber = 0;
+		int64_t lsize = 0;
+		if (!ParseSegmentValue(numberText, MAX_SEGMENT_NUMBER, partNumber) ||
+			!ParseSegmentValue(bytesText, MAX_SEGMENT_SIZE, lsize))
 		{
-			// new segment, add it!
-			std::unique_ptr<ArticleInfo> article = std::make_unique<ArticleInfo>();
-			article->SetPartNumber(partNumber);
-			article->SetSize(lsize);
-			m_article = AddArticle(m_fileInfo.get(), std::move(article));
+			m_refusedSegments++;
+			m_nzbInfo->AddMessage(
+				Message::mkWarning,
+				"Malformed nzb-file, tag <segment> has an invalid number or bytes attribute, skipping it");
+			return;
 		}
+
+		std::unique_ptr<ArticleInfo> article = std::make_unique<ArticleInfo>();
+		article->SetPartNumber(static_cast<int>(partNumber));
+		article->SetSize(static_cast<int>(lsize));
+		m_article = AddArticle(m_fileInfo.get(), std::move(article));
 	}
 	else if (!strcmp("meta", name))
 	{
