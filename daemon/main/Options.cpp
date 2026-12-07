@@ -22,6 +22,9 @@
 
 #include "nzbget.h"
 
+#include <algorithm>
+#include <array>
+
 #include "Util.h"
 #include "Options.h"
 #include "Log.h"
@@ -812,6 +815,37 @@ int Options::ParseIntValue(const char* OptName, int base)
 	return val;
 }
 
+namespace
+{
+constexpr std::array PATH_OPTIONS = {Options::MAINDIR, Options::DESTDIR, Options::INTERDIR,
+	Options::TEMPDIR, Options::QUEUEDIR, Options::WEBDIR, Options::NZBDIR, Options::SCRIPTDIR,
+	Options::CONFIGTEMPLATE, Options::SECURECERT, Options::SECUREKEY, Options::CERTSTORE,
+	Options::LOCKFILE, Options::LOGFILE, Options::UNPACKPASSFILE};
+
+// Category<N>.DestDir, N is one or more digits
+bool IsCategoryDestDir(std::string_view name)
+{
+	constexpr std::string_view PREFIX = "Category";
+	constexpr std::string_view SUFFIX = ".DestDir";
+	if (name.size() <= PREFIX.size() + SUFFIX.size()) return false;
+
+	const std::string_view digits = name.substr(PREFIX.size(), name.size() - PREFIX.size() - SUFFIX.size());
+	return Util::StrCaseCmp(name.substr(0, PREFIX.size()), PREFIX) &&
+		Util::StrCaseCmp(name.substr(name.size() - SUFFIX.size()), SUFFIX) &&
+		std::ranges::all_of(digits, [](char ch) { return ch >= '0' && ch <= '9'; });
+}
+
+}  // namespace
+
+// Blanks at the ends of a path make it relative or a different name, so SetOption removes them.
+// Other values keep their blanks.
+bool Options::IsPathOption(std::string_view optName)
+{
+	return std::ranges::any_of(PATH_OPTIONS,
+		[&](std::string_view option) { return Util::StrCaseCmp(optName, option); }) ||
+		IsCategoryDestDir(optName);
+}
+
 void Options::SetOption(const char* optname, const char* value)
 {
 	OptEntry* optEntry = FindOption(optname);
@@ -821,25 +855,20 @@ void Options::SetOption(const char* optname, const char* value)
 		optEntry = &m_optEntries.back();
 	}
 
-	CString curvalue;
+	std::string_view text = value ? value : "";
+	if (IsPathOption(optname))
+	{
+		text = Util::TrimView(text);
+	}
+
+	CString curvalue = text.empty() ? CString("") : CString(text.data(), static_cast<int>(text.size()));
 
 #ifndef WIN32
-	if (value && strncmp(value, "~/", 2) == 0)
+	if (!m_noDiskAccess && text.starts_with("~/"))
 	{
-		if (m_noDiskAccess)
-		{
-			curvalue = value;
-		}
-		else
-		{
-			curvalue = FileSystem::ExpandHomePath(value);
-		}
+		curvalue = FileSystem::ExpandHomePath(curvalue);
 	}
-	else
 #endif
-	{
-		curvalue = value;
-	}
 
 	optEntry->SetLineNo(m_configLine);
 
@@ -873,9 +902,10 @@ void Options::SetOption(const char* optname, const char* value)
 
 void Options::SetToolPathOption(fs::path& pathOpt, std::string_view value)
 {
-	if (value.empty()) return;
+	const std::string command(Util::TrimView(value));
+	if (command.empty()) return;
 
-	fs::path directPath = fs::u8path(value);
+	fs::path directPath = fs::u8path(command);
 
 	fs::error_code ec;
 	if (fs::exists(directPath, ec) && fs::is_regular_file(directPath, ec))
@@ -887,8 +917,8 @@ void Options::SetToolPathOption(fs::path& pathOpt, std::string_view value)
 	ec.clear();
 
 	// Clean the input: "'C:\\Program Files\\unrar' -x" -> "C:\\Program Files\\unrar"
-	const auto args = Util::SplitCommandLine(value.data());
-	const auto tool = !args.empty() ? *args[0] : std::string(value);
+	const auto args = Util::SplitCommandLine(command.c_str());
+	const auto tool = !args.empty() ? *args[0] : command;
 	directPath = fs::u8path(tool);
 
 	if (directPath.has_parent_path())
