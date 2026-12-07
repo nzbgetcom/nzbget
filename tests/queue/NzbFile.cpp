@@ -329,4 +329,219 @@ BOOST_AUTO_TEST_CASE(BuildFinalDirNameUniqueIdTest)
 	BOOST_CHECK_NE(finalDir1, finalDir2);
 }
 
+namespace
+{
+	// One <file> whose <segments> are the given elements.
+	void WriteSegmentsNzb(const fs::path& filePath, std::string_view segments)
+	{
+		std::ofstream out(filePath.string());
+		out << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+		    << "<nzb xmlns=\"http://www.newzbin.com/DTD/2003/nzb\">\n"
+		    << "<file poster=\"poster@test.com\" date=\"1335508618\" subject=\"&quot;testfile.mkv&quot; yEnc (1/1)\">\n"
+		    << "<groups><group>alt.binaries.test</group></groups>\n"
+		    << "<segments>" << segments << "</segments>\n"
+		    << "</file>\n"
+		    << "</nzb>\n";
+	}
+
+	std::string Segment(std::string_view attributes, int id)
+	{
+		return "<segment " + std::string(attributes) + ">msg" + std::to_string(id) + "@test</segment>\n";
+	}
+
+	// parsed is false when the NZB is rejected; the parsed content is returned either way.
+	std::unique_ptr<NzbInfo> ParseSegments(std::string_view name, std::string_view segments, bool& parsed)
+	{
+		const fs::path tempNzb = fs::temp_directory_path() / ("nzbget_test_segments_" + std::string(name) + ".nzb");
+		WriteSegmentsNzb(tempNzb, segments);
+		NzbFile nzbFile(tempNzb.string().c_str(), "");
+		parsed = nzbFile.Parse();
+		fs::remove(tempNzb);
+		return nzbFile.DetachNzbInfo();
+	}
+
+	FileInfo* FirstFile(NzbInfo& nzbInfo)
+	{
+		return nzbInfo.GetFileList()->at(0).get();
+	}
+}
+
+// An invalid <segment> is skipped with a warning; the NZB still parses and the skipped segment counts as a missed
+// article, as any other gap does.
+
+// A number above the limit is refused before the article list grows; its position is unknown, so it adds one missed article.
+BOOST_AUTO_TEST_CASE(NzbSegmentNumberAboveLimitSkipped)
+{
+	bool parsed = false;
+	auto nzbInfo = ParseSegments("above_limit",
+		Segment("bytes=\"100\" number=\"1\"", 1) + Segment("bytes=\"100\" number=\"262145\"", 2), parsed);
+	BOOST_REQUIRE(parsed);
+	FileInfo* fileInfo = FirstFile(*nzbInfo);
+	BOOST_CHECK_EQUAL(fileInfo->GetArticles()->size(), 1U);
+	BOOST_CHECK_EQUAL(fileInfo->GetTotalArticles(), 2);
+	BOOST_CHECK_EQUAL(fileInfo->GetMissedArticles(), 1);
+}
+
+// A number far past the limit must not grow the article list.
+BOOST_AUTO_TEST_CASE(NzbSegmentHugeNumberSkipped)
+{
+	bool parsed = false;
+	auto nzbInfo = ParseSegments("huge_number",
+		Segment("bytes=\"100\" number=\"1\"", 1) + Segment("bytes=\"100\" number=\"1000000000\"", 2), parsed);
+	BOOST_REQUIRE(parsed);
+	FileInfo* fileInfo = FirstFile(*nzbInfo);
+	BOOST_CHECK_EQUAL(fileInfo->GetArticles()->size(), 1U);
+	BOOST_CHECK_EQUAL(fileInfo->GetTotalArticles(), 2);
+	BOOST_CHECK_EQUAL(fileInfo->GetMissedArticles(), 1);
+}
+
+// A segment without any attribute is refused like one with a bad attribute, and it is still missed.
+BOOST_AUTO_TEST_CASE(NzbSegmentWithoutAttributesCountedAsMissed)
+{
+	bool parsed = false;
+	auto nzbInfo = ParseSegments("no_attributes",
+		Segment("bytes=\"100\" number=\"1\"", 1) + "<segment>bare@test</segment>\n", parsed);
+	BOOST_REQUIRE(parsed);
+	FileInfo* fileInfo = FirstFile(*nzbInfo);
+	BOOST_CHECK_EQUAL(fileInfo->GetArticles()->size(), 1U);
+	BOOST_CHECK_EQUAL(fileInfo->GetTotalArticles(), 2);
+	BOOST_CHECK_EQUAL(fileInfo->GetMissedArticles(), 1);
+}
+
+// The number is read up to the first non-digit, as atol did; the trailing text is ignored.
+BOOST_AUTO_TEST_CASE(NzbSegmentTrailingTextIgnored)
+{
+	bool parsed = false;
+	auto nzbInfo = ParseSegments("trailing_text",
+		Segment("bytes=\"100abc\" number=\"1x\"", 1), parsed);
+	BOOST_REQUIRE(parsed);
+	FileInfo* fileInfo = FirstFile(*nzbInfo);
+	BOOST_REQUIRE_EQUAL(fileInfo->GetArticles()->size(), 1U);
+	BOOST_CHECK_EQUAL(fileInfo->GetArticles()->at(0)->GetSize(), 100);
+	BOOST_CHECK_EQUAL(fileInfo->GetSize(), int64(100));
+}
+
+// A sparse article list is shrunk to the segments it kept, so one high number does not hold a large buffer.
+BOOST_AUTO_TEST_CASE(NzbSegmentSparseArticleListReleasesCapacity)
+{
+	bool parsed = false;
+	auto nzbInfo = ParseSegments("sparse_capacity",
+		Segment("bytes=\"100\" number=\"262144\"", 1), parsed);
+	BOOST_REQUIRE(parsed);
+	FileInfo* fileInfo = FirstFile(*nzbInfo);
+	BOOST_CHECK_EQUAL(fileInfo->GetArticles()->size(), 1U);
+	BOOST_CHECK_EQUAL(fileInfo->GetArticles()->capacity(), 1U);
+}
+
+BOOST_AUTO_TEST_CASE(NzbSegmentNumberInvalidSkipped)
+{
+	const char* numbers[] = {"0", "-1", "x", "99999999999999999999"};
+	for (const char* number : numbers)
+	{
+		bool parsed = false;
+		auto nzbInfo = ParseSegments("invalid_number",
+			Segment("bytes=\"100\" number=\"1\"", 1) +
+			Segment(std::string("bytes=\"100\" number=\"") + number + "\"", 2) +
+			Segment("bytes=\"100\" number=\"3\"", 3), parsed);
+		BOOST_REQUIRE(parsed);
+		FileInfo* fileInfo = FirstFile(*nzbInfo);
+		BOOST_CHECK_EQUAL(fileInfo->GetArticles()->size(), 2U);
+		BOOST_CHECK_EQUAL(fileInfo->GetTotalArticles(), 3);
+		BOOST_CHECK_EQUAL(fileInfo->GetMissedArticles(), 1);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(NzbSegmentBytesInvalidSkipped)
+{
+	const char* segmentAttributes[] = {
+		"bytes=\"-5\" number=\"2\"",
+		"bytes=\"abc\" number=\"2\"",
+		"bytes=\"\" number=\"2\"",
+		"bytes=\"0\" number=\"2\"",
+		"number=\"2\"",
+	};
+	for (const char* attributes : segmentAttributes)
+	{
+		bool parsed = false;
+		auto nzbInfo = ParseSegments("invalid_bytes",
+			Segment("bytes=\"100\" number=\"1\"", 1) + Segment(attributes, 2) +
+			Segment("bytes=\"100\" number=\"3\"", 3), parsed);
+		BOOST_REQUIRE(parsed);
+		FileInfo* fileInfo = FirstFile(*nzbInfo);
+		BOOST_CHECK_EQUAL(fileInfo->GetArticles()->size(), 2U);
+		BOOST_CHECK_EQUAL(fileInfo->GetTotalArticles(), 3);
+		BOOST_CHECK_EQUAL(fileInfo->GetMissedArticles(), 1);
+	}
+}
+
+// A refused tail segment is missed too; without that the file would finish green with its last article absent.
+BOOST_AUTO_TEST_CASE(NzbSegmentBytesAboveMaxSkipped)
+{
+	bool parsed = false;
+	auto nzbInfo = ParseSegments("bytes_above_max",
+		Segment("bytes=\"8388608\" number=\"1\"", 1) + Segment("bytes=\"8388609\" number=\"2\"", 2), parsed);
+	BOOST_REQUIRE(parsed);
+	FileInfo* fileInfo = FirstFile(*nzbInfo);
+	BOOST_CHECK_EQUAL(fileInfo->GetArticles()->size(), 1U);
+	BOOST_CHECK_EQUAL(fileInfo->GetTotalArticles(), 2);
+	BOOST_CHECK_EQUAL(fileInfo->GetMissedArticles(), 1);
+	BOOST_CHECK_EQUAL(fileInfo->GetSize(), int64(16777216));
+}
+
+// 2^31 and 2^32+1 would wrap to a positive or small int if they were narrowed before the check.
+BOOST_AUTO_TEST_CASE(NzbSegmentBytesIntOverflowSkipped)
+{
+	bool parsed = false;
+	auto nzbInfo = ParseSegments("bytes_overflow",
+		Segment("bytes=\"100\" number=\"1\"", 1) + Segment("bytes=\"2147483648\" number=\"2\"", 2) +
+		Segment("bytes=\"4294967297\" number=\"3\"", 3) + Segment("bytes=\"100\" number=\"4\"", 4), parsed);
+	BOOST_REQUIRE(parsed);
+	FileInfo* fileInfo = FirstFile(*nzbInfo);
+	BOOST_REQUIRE_EQUAL(fileInfo->GetArticles()->size(), 2U);
+	BOOST_CHECK_EQUAL(fileInfo->GetArticles()->at(0)->GetSize(), 100);
+	BOOST_CHECK_EQUAL(fileInfo->GetArticles()->at(1)->GetSize(), 100);
+	BOOST_CHECK_EQUAL(fileInfo->GetTotalArticles(), 4);
+	BOOST_CHECK_EQUAL(fileInfo->GetMissedArticles(), 2);
+	BOOST_CHECK_EQUAL(fileInfo->GetSize(), int64(400));
+}
+
+// The largest accepted number: the article list holds it after the gap compaction.
+BOOST_AUTO_TEST_CASE(NzbSegmentNumberAtLimitAccepted)
+{
+	bool parsed = false;
+	auto nzbInfo = ParseSegments("at_limit", Segment("bytes=\"100\" number=\"262144\"", 1), parsed);
+	BOOST_REQUIRE(parsed);
+	FileInfo* fileInfo = FirstFile(*nzbInfo);
+	BOOST_CHECK_EQUAL(fileInfo->GetArticles()->size(), 1U);
+	BOOST_CHECK_EQUAL(fileInfo->GetTotalArticles(), 262144);
+	BOOST_CHECK_EQUAL(fileInfo->GetMissedArticles(), 262143);
+	BOOST_CHECK_EQUAL(fileInfo->GetSize(), int64(262144) * 100);
+}
+
+// Gaps keep the existing counts.
+BOOST_AUTO_TEST_CASE(NzbSegmentGapsKeepExistingCounts)
+{
+	bool parsed = false;
+	auto middleGaps = ParseSegments("middle_gaps",
+		Segment("bytes=\"100\" number=\"1\"", 1) + Segment("bytes=\"100\" number=\"3\"", 3) +
+		Segment("bytes=\"100\" number=\"5\"", 5), parsed);
+	BOOST_REQUIRE(parsed);
+	FileInfo* fileInfo = FirstFile(*middleGaps);
+	BOOST_CHECK_EQUAL(fileInfo->GetArticles()->size(), 3U);
+	BOOST_CHECK_EQUAL(fileInfo->GetTotalArticles(), 5);
+	BOOST_CHECK_EQUAL(fileInfo->GetMissedArticles(), 2);
+	BOOST_CHECK_EQUAL(fileInfo->GetMissedSize(), int64(200));
+	BOOST_CHECK_EQUAL(fileInfo->GetSize(), int64(500));
+	BOOST_CHECK_EQUAL(fileInfo->GetRemainingSize(), int64(300));
+
+	auto leadingGap = ParseSegments("leading_gap",
+		Segment("bytes=\"100\" number=\"2\"", 2) + Segment("bytes=\"100\" number=\"3\"", 3), parsed);
+	BOOST_REQUIRE(parsed);
+	fileInfo = FirstFile(*leadingGap);
+	BOOST_CHECK_EQUAL(fileInfo->GetArticles()->size(), 2U);
+	BOOST_CHECK_EQUAL(fileInfo->GetTotalArticles(), 3);
+	BOOST_CHECK_EQUAL(fileInfo->GetMissedArticles(), 1);
+	BOOST_CHECK_EQUAL(fileInfo->GetSize(), int64(300));
+}
+
 BOOST_AUTO_TEST_SUITE_END()

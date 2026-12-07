@@ -2,7 +2,7 @@
  *  This file is part of nzbget. See <https://nzbget.com>.
  *
  *  Copyright (C) 2008-2019 Andrey Prygunkov <hugbug@users.sourceforge.net>
- *  Copyright (C) 2024-2025 Denis <denis@nzbget.com>
+ *  Copyright (C) 2024-2026 Denis <denis@nzbget.com>
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License as published by
@@ -33,6 +33,22 @@
 void Scheduler::AddTask(std::unique_ptr<Task> task)
 {
 	Guard guard(m_taskListMutex);
+
+	// Extension tasks are re-added on every extensions load; keep the existing entry with its last-executed state.
+	if (task->m_id == Task::EXTENSION_TASK)
+	{
+		auto identical = std::find_if(m_taskList.begin(), m_taskList.end(), [&task](const auto& existing)
+		{
+			return existing->m_id == Task::EXTENSION_TASK && existing->m_hours == task->m_hours &&
+				existing->m_minutes == task->m_minutes && existing->m_weekDaysBits == task->m_weekDaysBits &&
+				existing->m_command == task->m_command && existing->m_param == task->m_param;
+		});
+		if (identical != m_taskList.end())
+		{
+			return;
+		}
+	}
+
 	m_taskList.push_back(std::move(task));
 }
 

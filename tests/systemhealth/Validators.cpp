@@ -344,6 +344,27 @@ BOOST_AUTO_TEST_CASE(TestDirectoryReadable)
 #endif
 }
 
+BOOST_AUTO_TEST_CASE(TestErrorMessagesPrintPathOnce)
+{
+	const fs::path missing = tempPath / "dir\\sub";
+	const std::string plain = fs::u8string(missing);
+
+	auto checkPlain = [&](const Status& s)
+	{
+		const std::string& msg = s.GetMessage();
+		BOOST_CHECK(s.IsError());
+		const size_t first = msg.find(plain);
+		BOOST_REQUIRE(first != std::string::npos);
+		BOOST_CHECK(msg.find(plain, first + 1) == std::string::npos);
+		BOOST_CHECK(msg.find('"') == std::string::npos);
+		BOOST_CHECK(msg.find("\\\\") == std::string::npos);
+	};
+
+	checkPlain(SystemHealth::Directory::Exists(missing));
+	checkPlain(SystemHealth::Directory::Readable(missing));
+	checkPlain(SystemHealth::File::Exists(missing));
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 BOOST_AUTO_TEST_SUITE(SecurityValidatorsSuite)

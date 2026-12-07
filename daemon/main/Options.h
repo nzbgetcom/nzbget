@@ -386,6 +386,7 @@ public:
 	~Options();
 
 	static bool SplitOptionString(const char* option, CString& optName, CString& optValue);
+	static bool IsPathOption(std::string_view optName);
 	static void ConvertOldOptions(OptEntries* optEntries);
 	bool GetFatalError() { return m_fatalError; }
 	GuardedOptEntries GuardOptEntries() { return GuardedOptEntries(&m_optEntries, &m_optEntriesMutex); }
