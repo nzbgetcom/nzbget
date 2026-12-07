@@ -2,7 +2,7 @@
  *  This file is part of nzbget. See <https://nzbget.com>.
  *
  *  Copyright (C) 2008-2019 Andrey Prygunkov <hugbug@users.sourceforge.net>
- *  Copyright (C) 2025 Denis <denis@nzbget.com>
+ *  Copyright (C) 2025-2026 Denis <denis@nzbget.com>
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License as published by
@@ -58,6 +58,8 @@ public:
 		}
 		friend class Scheduler;
 		static const int STARTUP_TASK = -1;
+		// Tasks created from extension TaskTime; settings tasks use their "Task<N>" number as id.
+		static constexpr int EXTENSION_TASK = 0;
 		int GetId() const { return m_id; }
 		int GetHours() const { return m_hours; }
 		int GetMinutes() const { return m_minutes; }

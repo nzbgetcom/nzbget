@@ -3927,35 +3927,45 @@ var ExtensionManager = (new function($)
 		showLoadingBanner();
 		showSection();
 		hideErrorBanner();
+		var onFetchFailed = function(error)
+		{
+			hideLoadingBanner();
+			render(getAllExtensions());
+			showErrorBanner(I18n.translate('msg_ext_fetch_failed'), error);
+		};
 		RPC.call('readurl', [this.extensionsUrl, 'Fetch list of available extensions.'],
 			function(data)
 			{
-				remoteExtensions = JSON.parse(data).map(function(ext) 
+				try
 				{
-					var extension = new Extension();
-					extension.id = ext.Name + '_' + defaultSectionName;
-					extension.displayName = ext.displayName;
-					extension.version = ext.version;
-					extension.nzbgetMinVersion = ext['nzbgetMinVersion'] || '';
-					extension.author = ext.author;
-					extension.homepage = ext.homepage;
-					extension.about = ext.about;
-					extension.name = ext.name;
-					extension.url = ext.url;
-					extension.installed = false;
-					return extension;
-				});
+					remoteExtensions = JSON.parse(data).map(function(ext) 
+					{
+						var extension = new Extension();
+						extension.id = ext.name + '_' + defaultSectionName;
+						extension.displayName = ext.displayName;
+						extension.version = ext.version;
+						extension.nzbgetMinVersion = ext['nzbgetMinVersion'] || '';
+						extension.author = ext.author;
+						extension.homepage = ext.homepage;
+						extension.about = ext.about;
+						extension.name = ext.name;
+						extension.url = ext.url;
+						extension.installed = false;
+						return extension;
+					});
+				}
+				catch (e)
+				{
+					// RPC.call does not catch errors thrown by the success callback.
+					onFetchFailed(e.message);
+					return;
+				}
 				removeLoadingBanner();
 				showHelpBlock();
 				hideSection();
 				render(getAllExtensions());
 			},
-			function(error) 
-			{
-				hideLoadingBanner();
-				render(getAllExtensions());
-				showErrorBanner(I18n.translate('msg_ext_fetch_failed'), error);
-			}
+			onFetchFailed
 		);
 	}
 

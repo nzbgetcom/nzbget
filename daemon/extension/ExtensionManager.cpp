@@ -24,6 +24,7 @@
 #include "ExtensionLoader.h"
 #include "ExtensionManager.h"
 #include "Options.h"
+#include "Scheduler.h"
 #include "FileSystem.h"
 
 #ifdef _WIN32
@@ -299,7 +300,7 @@ namespace ExtensionManager
 				if (strcmp(scriptName, extension->GetName()) == 0)
 				{
 					g_Options->CreateSchedulerTask(
-						0,
+						Scheduler::Task::EXTENSION_TASK,
 						extension->GetTaskTime(),
 						nullptr,
 						Options::scScript,
