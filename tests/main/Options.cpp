@@ -22,6 +22,7 @@
 #include "nzbget.h"
 
 #include "boost/test/unit_test.hpp"
+#include <fstream>
 #include <iostream>
 #include "Options.h"
 #include "FeedInfo.h"
@@ -270,6 +271,123 @@ BOOST_AUTO_TEST_CASE(ParseFeedCertVerificationTest)
 	BOOST_CHECK_EQUAL(extender.m_certVerifLevels[2], Options::ECertVerifLevel::cvStrict);
 	BOOST_CHECK_EQUAL(extender.m_certVerifLevels[3], Options::ECertVerifLevel::cvNone);
 	BOOST_CHECK_EQUAL(extender.m_certVerifLevels[4], Options::ECertVerifLevel::cvStrict);
+}
+
+BOOST_AUTO_TEST_CASE(PathOptionsAreTrimmed)
+{
+	Options::CmdOptList cmdOpts;
+	cmdOpts.push_back("MainDir= /nzbget-test/main ");
+	cmdOpts.push_back("DestDir=\t/nzbget-test/dst  ");
+	cmdOpts.push_back("InterDir= /nzbget-test/inter ");
+	cmdOpts.push_back("TempDir= /nzbget-test/tmp ");
+	cmdOpts.push_back("QueueDir= /nzbget-test/queue ");
+	cmdOpts.push_back("WebDir= /nzbget-test/web ");
+	cmdOpts.push_back("NzbDir= /nzbget-test/nzb ");
+	cmdOpts.push_back("ScriptDir= /nzbget-test/scripts ");
+	cmdOpts.push_back("ConfigTemplate= /nzbget-test/nzbget.conf.template ");
+	cmdOpts.push_back("SecureCert= /nzbget-test/cert.pem ");
+	cmdOpts.push_back("SecureKey= /nzbget-test/key.pem ");
+	cmdOpts.push_back("CertStore= /nzbget-test/cacert.pem ");
+	cmdOpts.push_back("LockFile= /nzbget-test/nzbget.lock ");
+	cmdOpts.push_back("LogFile= /nzbget-test/nzbget.log ");
+	cmdOpts.push_back("UnpackPassFile= /nzbget-test/passwords.txt ");
+	cmdOpts.push_back("Category1.Name=movies");
+	cmdOpts.push_back("Category1.DestDir= /nzbget-test/movies ");
+	cmdOpts.push_back("ControlPassword= secret ");
+
+	Options options(&cmdOpts, nullptr);
+
+	BOOST_CHECK_EQUAL(std::string(options.GetMainDir()), "/nzbget-test/main");
+	BOOST_CHECK_EQUAL(std::string(options.GetDestDir()), "/nzbget-test/dst");
+	BOOST_CHECK_EQUAL(std::string(options.GetInterDir()), "/nzbget-test/inter");
+	BOOST_CHECK_EQUAL(std::string(options.GetTempDir()), "/nzbget-test/tmp");
+	BOOST_CHECK_EQUAL(std::string(options.GetQueueDir()), "/nzbget-test/queue");
+	BOOST_CHECK_EQUAL(std::string(options.GetWebDir()), "/nzbget-test/web");
+	BOOST_CHECK_EQUAL(std::string(options.GetNzbDir()), "/nzbget-test/nzb");
+	BOOST_CHECK_EQUAL(std::string(options.GetScriptDir()), "/nzbget-test/scripts");
+	BOOST_CHECK_EQUAL(std::string(options.GetConfigTemplate()), "/nzbget-test/nzbget.conf.template");
+	BOOST_CHECK_EQUAL(std::string(options.GetSecureCert()), "/nzbget-test/cert.pem");
+	BOOST_CHECK_EQUAL(std::string(options.GetSecureKey()), "/nzbget-test/key.pem");
+	BOOST_CHECK_EQUAL(std::string(options.GetCertStore()), "/nzbget-test/cacert.pem");
+	BOOST_CHECK_EQUAL(std::string(options.GetLockFile()), "/nzbget-test/nzbget.lock");
+	BOOST_CHECK_EQUAL(std::string(options.GetLogFile()), "/nzbget-test/nzbget.log");
+	BOOST_CHECK_EQUAL(std::string(options.GetUnpackPassFile()), "/nzbget-test/passwords.txt");
+	BOOST_CHECK_EQUAL(options.GetCategories()->at(0).GetDestDir(), std::string("/nzbget-test/movies"));
+
+	// not a path: blanks are part of the value
+	BOOST_CHECK_EQUAL(std::string(options.GetControlPassword()), " secret ");
+}
+
+BOOST_AUTO_TEST_CASE(BlankPathOptionIsSameAsEmpty)
+{
+	Options::CmdOptList blankCmd;
+	blankCmd.push_back("InterDir=   ");
+	Options blank(&blankCmd, nullptr);
+
+	Options::CmdOptList emptyCmd;
+	emptyCmd.push_back("InterDir=");
+	Options empty(&emptyCmd, nullptr);
+
+	BOOST_CHECK_EQUAL(std::string(blank.GetInterDir()), std::string(empty.GetInterDir()));
+}
+
+#ifndef WIN32
+BOOST_AUTO_TEST_CASE(TildePathOptionIsExpandedAfterTrimming)
+{
+	Options::CmdOptList cmdOpts;
+	cmdOpts.push_back("MainDir= ~/nzbget-test ");
+	Options options("nzbget", nullptr, true, &cmdOpts, nullptr);
+
+	BOOST_CHECK_EQUAL(std::string(options.GetMainDir()), std::string(FileSystem::ExpandHomePath("~/nzbget-test")));
+	BOOST_CHECK(!std::string(options.GetMainDir()).starts_with("~"));
+}
+#endif
+
+BOOST_AUTO_TEST_CASE(IsPathOptionMatchesPathOptionsOnly)
+{
+	BOOST_CHECK(Options::IsPathOption("MainDir"));
+	BOOST_CHECK(Options::IsPathOption("maindir"));
+	BOOST_CHECK(Options::IsPathOption("UnpackPassFile"));
+	BOOST_CHECK(Options::IsPathOption("Category1.DestDir"));
+	BOOST_CHECK(Options::IsPathOption("category12.destdir"));
+
+	BOOST_CHECK(!Options::IsPathOption(""));
+	BOOST_CHECK(!Options::IsPathOption("ControlPassword"));
+	BOOST_CHECK(!Options::IsPathOption("Server1.DestDir"));
+	BOOST_CHECK(!Options::IsPathOption("Category1.Name"));
+	BOOST_CHECK(!Options::IsPathOption("Category.DestDir"));
+	BOOST_CHECK(!Options::IsPathOption("CategoryA.DestDir"));
+	BOOST_CHECK(!Options::IsPathOption("Category1.DestDirX"));
+}
+
+BOOST_AUTO_TEST_CASE(ToolPathOptionIgnoresSurroundingBlanks)
+{
+	const fs::path tool = fs::temp_directory_path() / "nzbget-tool-path-test";
+	{
+		std::ofstream file(tool);
+		file << "x";
+	}
+
+	const std::string spacedOpt = "UnrarCmd= " + fs::u8string(tool) + " ";
+	Options::CmdOptList spacedCmd;
+	spacedCmd.push_back(spacedOpt.c_str());
+	Options spaced(&spacedCmd, nullptr);
+	BOOST_CHECK_EQUAL(spaced.GetUnrarPath(), tool);
+
+	const std::string argsOpt = "UnrarCmd=" + fs::u8string(tool) + " -x ";
+	Options::CmdOptList argsCmd;
+	argsCmd.push_back(argsOpt.c_str());
+	Options withArgs(&argsCmd, nullptr);
+	BOOST_CHECK_EQUAL(withArgs.GetUnrarPath(), tool);
+
+	// blanks only means "not configured", same as an empty value
+	Options::CmdOptList blankCmd;
+	blankCmd.push_back("UnrarCmd=   ");
+	Options blank(&blankCmd, nullptr);
+	BOOST_CHECK(blank.GetUnrarPath().empty());
+
+	std::error_code ec;
+	fs::remove(tool, ec);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

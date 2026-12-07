@@ -19,6 +19,7 @@
 
 #include "nzbget.h"
 
+#include <format>
 #include <fstream>
 #include "Validators.h"
 
@@ -93,31 +94,23 @@ Status Exists(const fs::path& path)
 	bool exists = fs::exists(path, ec);
 	if (ec)
 	{
-		std::stringstream ss;
-		ss << "Failed to check " << path << ": " << ec.message();
-		return Status::Error(ss.str());
+		return Status::Error(std::format("Failed to check {}: {}", fs::u8string(path), ec.message()));
 	}
 
 	if (!exists)
 	{
-		std::stringstream ss;
-		ss << path << " file doesn't exist";
-		return Status::Error(ss.str());
+		return Status::Error(std::format("{} file doesn't exist", fs::u8string(path)));
 	}
 
 	bool isFile = fs::is_regular_file(path, ec);
 	if (ec)
 	{
-		std::stringstream ss;
-		ss << "Failed to check type of " << path << ": " << ec.message();
-		return Status::Error(ss.str());
+		return Status::Error(std::format("Failed to check type of {}: {}", fs::u8string(path), ec.message()));
 	}
 
 	if (!isFile)
 	{
-		std::stringstream ss;
-		ss << path << " exists but is not a regular file";
-		return Status::Error(ss.str());
+		return Status::Error(std::format("{} exists but is not a regular file", fs::u8string(path)));
 	}
 
 	return Status::Ok();
@@ -131,9 +124,7 @@ Status Readable(const fs::path& path)
 		return Status::Ok();
 	}
 
-	std::stringstream ss;
-	ss << "Failed to read " << path << ": " << std::strerror(errno);
-	return Status::Error(ss.str());
+	return Status::Error(std::format("Failed to read {}: {}", fs::u8string(path), std::strerror(errno)));
 }
 
 Status Writable(const fs::path& path)
@@ -144,9 +135,7 @@ Status Writable(const fs::path& path)
 		return Status::Ok();
 	}
 
-	std::stringstream ss;
-	ss << "Failed to write to " << path << ": " << std::strerror(errno);
-	return Status::Error(ss.str());
+	return Status::Error(std::format("Failed to write to {}: {}", fs::u8string(path), std::strerror(errno)));
 }
 
 Status Executable(const fs::path& path)
@@ -154,9 +143,7 @@ Status Executable(const fs::path& path)
 #ifdef _WIN32
 	if (!path.has_extension())
 	{
-		std::stringstream ss;
-		ss << path << " is not executable: missing file extension";
-		return Status::Error(ss.str());
+		return Status::Error(std::format("{} is not executable: missing file extension", fs::u8string(path)));
 	}
 
 	std::string ext = fs::u8string(path.extension());
@@ -166,9 +153,7 @@ Status Executable(const fs::path& path)
 		return Status::Ok();
 	}
 
-	std::stringstream ss;
-	ss << path << " is not executable: invalid extension (" << ext << ")";
-	return Status::Error(ss.str());
+	return Status::Error(std::format("{} is not executable: invalid extension ({})", fs::u8string(path), ext));
 
 #else
 	if (access(path.c_str(), X_OK) == 0)
@@ -176,9 +161,7 @@ Status Executable(const fs::path& path)
 		return Status::Ok();
 	}
 
-	std::stringstream ss;
-	ss << path << " is not executable: " << std::strerror(errno);
-	return Status::Error(ss.str());
+	return Status::Error(std::format("{} is not executable: {}", fs::u8string(path), std::strerror(errno)));
 #endif
 }
 
@@ -208,31 +191,23 @@ Status Exists(const fs::path& path)
 	bool exists = fs::exists(path, ec);
 	if (ec)
 	{
-		std::stringstream ss;
-		ss << "Failed to check " << path << ": " << ec.message();
-		return Status::Error(ss.str());
+		return Status::Error(std::format("Failed to check {}: {}", fs::u8string(path), ec.message()));
 	}
 
 	if (!exists)
 	{
-		std::stringstream ss;
-		ss << path << " directory does not exist";
-		return Status::Error(ss.str());
+		return Status::Error(std::format("{} directory does not exist", fs::u8string(path)));
 	}
 
 	bool isDir = fs::is_directory(path, ec);
 	if (ec)
 	{
-		std::stringstream ss;
-		ss << "Failed to check type of " << path << ": " << ec.message();
-		return Status::Error(ss.str());
+		return Status::Error(std::format("Failed to check type of {}: {}", fs::u8string(path), ec.message()));
 	}
 
 	if (!isDir)
 	{
-		std::stringstream ss;
-		ss << path << " is not a directory";
-		return Status::Error(ss.str());
+		return Status::Error(std::format("{} is not a directory", fs::u8string(path)));
 	}
 
 	return Status::Ok();
@@ -244,9 +219,7 @@ Status Readable(const fs::path& path)
 	fs::directory_iterator it(path, ec);
 	if (ec)
 	{
-		std::stringstream ss;
-		ss << "Failed to read " << path << " directory: " << ec.message();
-		return Status::Error(ss.str());
+		return Status::Error(std::format("Failed to read {} directory: {}", fs::u8string(path), ec.message()));
 	}
 
 	return Status::Ok();
@@ -259,21 +232,19 @@ Status Writable(const fs::path& path)
 		std::ofstream testFile(testPath.c_str());
 		if (!testFile.is_open())
 		{
-			std::stringstream ss;
-			ss << "Failed to write to " << path << ": " << std::strerror(errno);
-			return Status::Error(ss.str());
+			return Status::Error(std::format("Failed to write to {}: {}", fs::u8string(path), std::strerror(errno)));
 		}
 
 		testFile << "Write test";
 		if (testFile.fail())
 		{
 			testFile.close();
-			std::stringstream ss;
-			ss << "Failed to write content to " << path << ": " << std::strerror(errno);
+			std::string message =
+				std::format("Failed to write content to {}: {}", fs::u8string(path), std::strerror(errno));
 
 			fs::error_code ignore;
 			fs::remove(testPath, ignore);
-			return Status::Error(ss.str());
+			return Status::Error(std::move(message));
 		}
 	}
 
@@ -281,9 +252,8 @@ Status Writable(const fs::path& path)
 	fs::remove(testPath, ec);
 	if (ec)
 	{
-		std::stringstream ss;
-		ss << "Writable check failed during cleanup for " << path << ": " << ec.message();
-		return Status::Warning(ss.str());
+		return Status::Warning(
+			std::format("Writable check failed during cleanup for {}: {}", fs::u8string(path), ec.message()));
 	}
 
 	return Status::Ok();
