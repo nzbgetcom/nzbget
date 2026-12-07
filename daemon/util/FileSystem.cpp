@@ -376,11 +376,20 @@ bool FileSystem::AllocateFile(const char* filename, int64 size, [[maybe_unused]]
 	// there are no reliable function to expand file on POSIX, so we must try different approaches,
 	// starting with the fastest one and hoping it will work
 	// 1) set file size using function "truncate" (this is fast, if it works)
-	truncate(filename, size);
+	const int truncated = truncate(filename, size);
+	const int truncateErrno = errno;
 	// check if it worked
 	ok = FileSize(filename) == size;
 	if (!ok)
 	{
+		// EFBIG: the file system cannot hold this size (FAT32 above 4 GB); writing zeros would only fail at the same limit
+		if (truncated != 0 && truncateErrno == EFBIG)
+		{
+			DeleteFile(filename);
+			errno = truncateErrno;
+			errmsg = GetLastErrorMessage();
+			return false;
+		}
 		// 2) truncate did not work, expanding the file by writing to it (that's slow)
 		truncate(filename, 0);
 		file = fopen(filename, FOPEN_AB);
@@ -1527,7 +1536,7 @@ bool DiskFile::Close()
 	{
 		int ret = fclose(m_file);
 		m_file = nullptr;
-		return ret;
+		return ret == 0;
 	}
 	else
 	{
