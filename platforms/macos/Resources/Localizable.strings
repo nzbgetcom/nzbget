@@ -60,7 +60,7 @@
 "FactoryResetted.InformativeText"="";
 
 "FactoryReset.MessageText"="Reset to factory defaults?";
-"FactoryReset.InformativeText"="All settings will be reset to defaults. The download queue, history, statistics, log-file, default incoming nzb-directory will be erased. ";
+"FactoryReset.InformativeText"="All settings will be reset to defaults. The download queue, history, statistics, log-file and default nzb and tmp directories will be erased. ";
 "FactoryReset.Cancel"="Cancel";
 "FactoryReset.Reset"="Erase and Reset";
 
