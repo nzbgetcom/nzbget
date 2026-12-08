@@ -3146,15 +3146,8 @@ var ConfigBackupRestore = (new function($)
 		var reader = new FileReader();
 		reader.onload = function (event)
 		{
-			if (reader.readAsBinaryString)
-			{
-				settings = event.target.result;
-			}
-			else
-			{
-				var base64str = event.target.result.slice(event.target.result.indexOf(',') + 1);
-				settings = atob(base64str);
-			}
+			// Decoded as text: a binary read would turn each UTF-8 byte into a separate character.
+			settings = event.target.result;
 			filename = file.name;
 
 			if (settings.indexOf('MainDir=') < 0)
@@ -3166,14 +3159,7 @@ var ConfigBackupRestore = (new function($)
 			RestoreSettingsDialog.showModal(Config.config(), restoreExecute);
 		};
 
-		if (reader.readAsBinaryString)
-		{
-			reader.readAsBinaryString(file);
-		}
-		else
-		{
-			reader.readAsDataURL(file);
-		}
+		reader.readAsText(file, 'UTF-8');
 	}
 
 	function restoreExecute(selectedSections)

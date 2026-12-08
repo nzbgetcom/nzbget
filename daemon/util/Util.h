@@ -218,6 +218,10 @@ public:
 	/* replace all occurences of szFrom to szTo in string szStr with a limitation that szTo must be shorter than szFrom */
 	static char* ReduceStr(char* str, const char* from, const char* to);
 
+	/* Set "name=value" for each listed option in config text; other lines and line endings are kept as is. */
+	static std::string ReplaceOptionValues(std::string_view config,
+		const std::vector<std::pair<std::string_view, std::string_view>>& options);
+
 	/* Calculate Hash using Bob Jenkins (1996) algorithm */
 	static uint32 HashBJ96(const char* buffer, int bufSize, uint32 initValue);
 
@@ -231,6 +235,9 @@ public:
 
 #ifdef WIN32
 	static bool RegReadStr(HKEY keyRoot, const char* keyName, const char* valueName, char* buffer, int* bufLen);
+	static bool IsSessionZero();
+	/* Empty string if the folder cannot be resolved. */
+	static CString GetKnownFolderPath(const GUID& folderId);
 #endif
 
 	static void SetStandByMode(bool standBy);

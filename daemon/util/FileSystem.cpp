@@ -1416,7 +1416,7 @@ CString FileSystem::WidePathToUtfPath(const wchar_t* wpath)
 {
 	char utfstr[1024];
 	int copied = WideCharToMultiByte(CP_UTF8, 0, wpath, -1, utfstr, 1024, nullptr, nullptr);
-	return utfstr;
+	return copied ? utfstr : "";
 }
 #endif
 

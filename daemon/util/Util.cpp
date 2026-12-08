@@ -606,6 +606,42 @@ char* Util::ReduceStr(char* str, const char* from, const char* to)
 	return str;
 }
 
+std::string Util::ReplaceOptionValues(std::string_view config,
+	const std::vector<std::pair<std::string_view, std::string_view>>& options)
+{
+	std::string result;
+	result.reserve(config.size());
+
+	while (!config.empty())
+	{
+		size_t lineLen = config.find('\n');
+		lineLen = lineLen == std::string_view::npos ? config.size() : lineLen + 1;
+		std::string_view line = config.substr(0, lineLen);
+		config.remove_prefix(lineLen);
+
+		// the line ending is kept as written: "\r\n", "\n" or none at end of file
+		size_t bodyLen = line.find_last_not_of("\r\n") + 1;
+		std::string_view body = line.substr(0, bodyLen);
+		std::string_view ending = line.substr(bodyLen);
+
+		auto option = std::find_if(options.begin(), options.end(), [&](const auto& opt)
+		{
+			return body.size() > opt.first.size() && body.starts_with(opt.first) && body[opt.first.size()] == '=';
+		});
+
+		if (option == options.end())
+		{
+			result.append(line);
+		}
+		else
+		{
+			result.append(option->first).append("=").append(option->second).append(ending);
+		}
+	}
+
+	return result;
+}
+
 std::vector<CString> Util::SplitStr(const char* str, const char* separators)
 {
 	std::vector<CString> result;
@@ -793,6 +829,26 @@ bool Util::RegReadStr(HKEY keyRoot, const char* keyName, const char* valueName, 
 		return ret == 0;
 	}
 	return false;
+}
+
+bool Util::IsSessionZero()
+{
+	DWORD sessionId = 0;
+	return ProcessIdToSessionId(GetCurrentProcessId(), &sessionId) != FALSE && sessionId == 0;
+}
+
+CString Util::GetKnownFolderPath(const GUID& folderId)
+{
+	// non-null even on failure, callers format the result with "%s"
+	CString path = "";
+	PWSTR widePath = nullptr;
+	if (SUCCEEDED(SHGetKnownFolderPath(folderId, KF_FLAG_DEFAULT, nullptr, &widePath)))
+	{
+		std::string utf8Path = fs::u8string(fs::path(widePath));
+		CoTaskMemFree(widePath);
+		path = utf8Path.c_str();
+	}
+	return path;
 }
 #endif
 

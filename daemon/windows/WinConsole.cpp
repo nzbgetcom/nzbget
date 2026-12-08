@@ -20,6 +20,7 @@
 
 
 #include "nzbget.h"
+#include <format>
 #include "Log.h"
 #include "Options.h"
 #include "WorkState.h"
@@ -868,50 +869,53 @@ void WinConsole::OpenConfigFileInTextEdit()
 	ShellExecute(0, "open", "notepad.exe", BString<1024>("\"%s\"", g_Options->GetConfigFilename()), nullptr, SW_SHOWNORMAL);
 }
 
-void WinConsole::SetupFirstStart()
+// True for a junction or symbolic link: deleting such a folder would follow it outside.
+static bool IsLink(const std::string& path)
 {
-	SetupConfigFile();
+	DWORD attributes = GetFileAttributesW(FileSystem::UtfPathToWidePath(path.c_str()));
+	return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT);
 }
 
-void WinConsole::SetupConfigFile()
+void WinConsole::SetupFirstStart(const char* configFilename)
 {
 	// create new config-file from config template
+	auto [mainDir, _] = FileSystem::SplitPathAndFilename(configFilename);
+	FileSystem::CreateDirectory(mainDir.c_str());
 
-	char commonAppDataPath[MAX_PATH];
-	SHGetFolderPath(nullptr, CSIDL_COMMON_APPDATA, nullptr, 0, commonAppDataPath);
+	std::string confTemplateFilename = std::format("{}\\nzbget.conf.template", g_Options->GetAppDir());
+	FileSystem::CopyFile(confTemplateFilename.c_str(), configFilename);
 
-	BString<1024> filename("%s\\NZBGet\\nzbget.conf", commonAppDataPath);
-
-	BString<1024> appDataPath("%s\\NZBGet", commonAppDataPath);
-	FileSystem::CreateDirectory(appDataPath);
-
-	BString<1024> confTemplateFilename("%s\\nzbget.conf.template", g_Options->GetAppDir());
-	CopyFile(confTemplateFilename, filename, FALSE);
-
-	// set MainDir in the config-file
-	int size = 0;
-	CharBuffer config;
-	if (FileSystem::LoadFileIntoBuffer(filename, config, true))
+	// Downloads go to the user's Downloads folder only for the per-user config. A service
+	// (session 0) has no user profile, and a shared config keeps its folders in ProgramData.
+	// The path must match the one InitOptFile searches (daemon/main/Options.cpp).
+	std::string baseDir = mainDir;
+	std::string userConfig = std::format("{}\\NZBGet\\nzbget.conf", Util::GetKnownFolderPath(FOLDERID_LocalAppData).Str());
+	if (!Util::IsSessionZero() && FileSystem::SameFilename(configFilename, userConfig.c_str()))
 	{
-		const char* SIGNATURE = "MainDir=${AppDir}\\downloads";
-		char* p = strstr(config, SIGNATURE);
-		if (p)
+		CString downloadsDir = Util::GetKnownFolderPath(FOLDERID_Downloads);
+		if (!downloadsDir.Empty())
 		{
-			DiskFile outfile;
-			if (outfile.Open(filename, DiskFile::omWrite))
-			{
-				outfile.Write(config, p - config);
-				outfile.Write("MainDir=", 8);
-				outfile.Write(appDataPath, strlen(appDataPath));
-				outfile.Write(p + strlen(SIGNATURE), config.Size() - 1 - (p + strlen(SIGNATURE) - config) - 1);
-				outfile.Close();
-			}
+			baseDir = std::format("{}\\NZBGet", downloadsDir.Str());
 		}
 	}
 
-	// create default destination directory (which is not created on start automatically)
-	BString<1024> completeDir("%s\\NZBGet\\complete", commonAppDataPath);
-	FileSystem::CreateDirectory(completeDir);
+	std::string destDir = std::format("{}\\complete", baseDir);
+	std::string interDir = std::format("{}\\intermediate", baseDir);
+	std::string nzbDir = std::format("{}\\nzb", baseDir);
+	std::string tempDir = std::format("{}\\tmp", baseDir);
+
+	CharBuffer config;
+	if (FileSystem::LoadFileIntoBuffer(configFilename, config, true))
+	{
+		std::string content = Util::ReplaceOptionValues(std::string_view(config, config.Size() - 1), {
+			{"MainDir", mainDir},
+			{"DestDir", destDir},
+			{"InterDir", interDir},
+			{"NzbDir", nzbDir},
+			{"TempDir", tempDir},
+		});
+		FileSystem::SaveBufferIntoFile(configFilename, content.data(), (int)content.size());
+	}
 }
 
 void WinConsole::ShowFactoryResetDialog()
@@ -958,78 +962,128 @@ INT_PTR WinConsole::FactoryResetDialogProc(HWND hwndDlg, UINT uMsg, WPARAM wPara
 
 void WinConsole::ResetFactoryDefaults()
 {
-	BString<1024> path;
 	CString errmsg;
+
+	// Only the default NZBGet folders of the running instance are ever erased: its config and
+	// the folders it actually uses. A config given with "-c" in some other folder is refused,
+	// and custom paths are never touched.
+	CString rootDir = Util::GetKnownFolderPath(FOLDERID_ProgramData);
+	CString userDir = Util::GetKnownFolderPath(FOLDERID_LocalAppData);
+	std::string userConfig = std::format("{}\\NZBGet\\nzbget.conf", userDir.Str());
+	std::string sharedConfig = std::format("{}\\NZBGet\\nzbget.conf", rootDir.Str());
+	std::string appConfig = std::format("{}\\nzbget.conf", g_Options->GetAppDir());
+	const char* configFilename = g_Options->GetConfigFilename();
+	bool resetsAppConfig = configFilename && FileSystem::SameFilename(configFilename, appConfig.c_str());
+	bool resetsSharedConfig = configFilename && FileSystem::SameFilename(configFilename, sharedConfig.c_str());
+	bool resetsUserConfig = !userDir.Empty() && configFilename && FileSystem::SameFilename(configFilename, userConfig.c_str());
+	if (!resetsAppConfig && !resetsSharedConfig && !resetsUserConfig)
+	{
+		MessageBox(m_trayWindow,
+			"Reset is only available for a config file in the program's folder, in ProgramData "
+			"or in the user's AppData folder. Nothing was reset.",
+			"NZBGet", MB_ICONINFORMATION);
+		return;
+	}
+	if (resetsUserConfig)
+	{
+		rootDir = userDir.Str();
+	}
+	if (rootDir.Empty())
+	{
+		MessageBox(m_trayWindow, "Could not find the data folder of the program. Nothing was reset.",
+			"NZBGet", MB_ICONERROR);
+		return;
+	}
+	std::string dataDir = std::format("{}\\NZBGet", rootDir.Str());
 
 	g_WorkState->SetPauseDownload(true);
 	g_WorkState->SetPausePostProcess(true);
 
-	char commonAppDataPath[MAX_PATH];
-	SHGetFolderPath(nullptr, CSIDL_COMMON_APPDATA, nullptr, 0, commonAppDataPath);
-
-	// delete default directories
-	const char* DefDirs[] = {"nzb", "tmp", "queue", "scripts"};
-	for (int i=0; i < 4; i++)
+	// Erase a default folder only when the running instance uses it. Scripts are
+	// user-installed extensions, not settings, so they are kept.
+	std::vector<std::string> defDirs;
+	auto addDefaultDir = [&defDirs](const std::string& dir, const char* usedDir)
 	{
-		path.Format("%s\\NZBGet\\%s", commonAppDataPath, DefDirs[i]);
+		if (usedDir && FileSystem::SameFilename(dir.c_str(), usedDir))
+		{
+			defDirs.push_back(dir);
+		}
+	};
+	addDefaultDir(std::format("{}\\nzb", dataDir), g_Options->GetNzbDir());
+	addDefaultDir(std::format("{}\\tmp", dataDir), g_Options->GetTempDir());
+	addDefaultDir(std::format("{}\\queue", dataDir), g_Options->GetQueueDir());
+	// Downloads\NZBGet is a default only for the per-user layout; elsewhere a path there is custom.
+	CString downloadsDir = Util::GetKnownFolderPath(FOLDERID_Downloads);
+	if (resetsUserConfig && !downloadsDir.Empty())
+	{
+		addDefaultDir(std::format("{}\\NZBGet\\nzb", downloadsDir.Str()), g_Options->GetNzbDir());
+		addDefaultDir(std::format("{}\\NZBGet\\tmp", downloadsDir.Str()), g_Options->GetTempDir());
+	}
+
+	for (const std::string& dir : defDirs)
+	{
+		if (IsLink(dir))
+		{
+			MessageBox(m_trayWindow,
+				std::format("{} is a junction or symbolic link. Please delete it manually and try again.", dir).c_str(),
+				"NZBGet", MB_ICONERROR);
+			return;
+		}
 
 		// try to delete the directory
 		int retry = 10;
-		while (retry > 0 && FileSystem::DirectoryExists(path) &&
-			!FileSystem::DeleteDirectoryWithContent(path, errmsg))
+		while (retry > 0 && FileSystem::DirectoryExists(dir.c_str()) &&
+			!FileSystem::DeleteDirectoryWithContent(dir.c_str(), errmsg))
 		{
 			Util::Sleep(200);
 			retry--;
 		}
 
-		if (FileSystem::DirectoryExists(path))
+		if (FileSystem::DirectoryExists(dir.c_str()))
 		{
 			MessageBox(m_trayWindow,
-				BString<1024>("Could not delete directory %s:\n%s.\nPlease delete the directory manually and try again.", *path, *errmsg),
+				std::format("Could not delete directory {}:\n{}.\nPlease delete the directory manually and try again.", dir, errmsg.Str()).c_str(),
 				"NZBGet", MB_ICONERROR);
 			return;
 		}
 	}
 
-	// delete old config file in the program's directory
-	path.Format("%s\\nzbget.conf", g_Options->GetAppDir());
-
-	FileSystem::DeleteFile(path);
+	// delete the config of the running instance only
+	std::string configFile = resetsAppConfig ? appConfig : std::format("{}\\nzbget.conf", dataDir);
+	FileSystem::DeleteFile(configFile.c_str());
 	errmsg = FileSystem::GetLastErrorMessage();
 
-	if (FileSystem::FileExists(path))
+	if (FileSystem::FileExists(configFile.c_str()))
 	{
 		MessageBox(m_trayWindow,
-			BString<1024>("Could not delete file %s:\n%s.\nPlease delete the file manually and try again.", *path, *errmsg),
+			std::format("Could not delete file {}:\n{}.\nPlease delete the file manually and try again.", configFile, errmsg.Str()).c_str(),
 			"NZBGet", MB_ICONERROR);
 		return;
 	}
 
-	// delete config file in default directory
-	path.Format("%s\\NZBGet\\nzbget.conf", commonAppDataPath);
-
-	FileSystem::DeleteFile(path);
-	errmsg = FileSystem::GetLastErrorMessage();
-
-	if (FileSystem::FileExists(path))
+	// log files belong to the data directory layout only
+	if (!resetsAppConfig)
 	{
-		MessageBox(m_trayWindow,
-			BString<1024>("Could not delete file %s:\n%s.\nPlease delete the file manually and try again.", *path, *errmsg),
-			"NZBGet", MB_ICONERROR);
-		return;
-	}
-
-	// delete log files in default directory
-	path.Format("%s\\NZBGet", commonAppDataPath);
-
-	DirBrowser dir(path);
-	while (const char* filename = dir.Next())
-	{
-		if (Util::MatchFileExt(filename, ".log", ","))
+		DirBrowser dir(dataDir.c_str());
+		while (const char* filename = dir.Next())
 		{
-			BString<1024> fullFilename("%s%c%s", *path, PATH_SEPARATOR, filename);
-			FileSystem::DeleteFile(fullFilename);
-			// ignore errors
+			if (Util::MatchFileExt(filename, ".log", ","))
+			{
+				FileSystem::DeleteFile(std::format("{}\\{}", dataDir, filename).c_str());
+				// ignore errors
+			}
+		}
+	}
+
+	// Recreated in place: otherwise the reload would create a per-user config.
+	if (resetsSharedConfig)
+	{
+		SetupFirstStart(sharedConfig.c_str());
+		if (!FileSystem::FileExists(sharedConfig.c_str()))
+		{
+			MessageBox(m_trayWindow,
+				std::format("Could not create config file {}. A new config will be created in your user folder.", sharedConfig).c_str(),
+				"NZBGet", MB_ICONWARNING);
 		}
 	}
 
