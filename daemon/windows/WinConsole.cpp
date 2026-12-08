@@ -964,16 +964,27 @@ void WinConsole::ResetFactoryDefaults()
 {
 	CString errmsg;
 
-	// Only the two default NZBGet folders are ever erased: the per-user one when the running
-	// config is the per-user config, the shared ProgramData one otherwise. A config given with
-	// "-c" in some other folder is never touched.
+	// Only the default NZBGet folders of the running instance are ever erased: its config and
+	// the folders it actually uses. A config given with "-c" in some other folder is refused,
+	// and custom paths are never touched.
 	CString rootDir = Util::GetKnownFolderPath(FOLDERID_ProgramData);
 	CString userDir = Util::GetKnownFolderPath(FOLDERID_LocalAppData);
 	std::string userConfig = std::format("{}\\NZBGet\\nzbget.conf", userDir.Str());
 	std::string sharedConfig = std::format("{}\\NZBGet\\nzbget.conf", rootDir.Str());
+	std::string appConfig = std::format("{}\\nzbget.conf", g_Options->GetAppDir());
 	const char* configFilename = g_Options->GetConfigFilename();
+	bool resetsAppConfig = configFilename && FileSystem::SameFilename(configFilename, appConfig.c_str());
 	bool resetsSharedConfig = configFilename && FileSystem::SameFilename(configFilename, sharedConfig.c_str());
-	if (!userDir.Empty() && configFilename && FileSystem::SameFilename(configFilename, userConfig.c_str()))
+	bool resetsUserConfig = !userDir.Empty() && configFilename && FileSystem::SameFilename(configFilename, userConfig.c_str());
+	if (!resetsAppConfig && !resetsSharedConfig && !resetsUserConfig)
+	{
+		MessageBox(m_trayWindow,
+			"Reset is only available for a config file in the program's folder, in ProgramData "
+			"or in the user's AppData folder. Nothing was reset.",
+			"NZBGet", MB_ICONINFORMATION);
+		return;
+	}
+	if (resetsUserConfig)
 	{
 		rootDir = userDir.Str();
 	}
@@ -988,18 +999,25 @@ void WinConsole::ResetFactoryDefaults()
 	g_WorkState->SetPauseDownload(true);
 	g_WorkState->SetPausePostProcess(true);
 
-	// delete default directories; nzb and tmp of a per-user install are in the Downloads folder.
-	// Scripts are user-installed extensions, not settings, so they are kept.
+	// Erase a default folder only when the running instance uses it. Scripts are
+	// user-installed extensions, not settings, so they are kept.
 	std::vector<std::string> defDirs;
-	for (const char* name : {"nzb", "tmp", "queue"})
+	auto addDefaultDir = [&defDirs](const std::string& dir, const char* usedDir)
 	{
-		defDirs.push_back(std::format("{}\\{}", dataDir, name));
-	}
+		if (usedDir && FileSystem::SameFilename(dir.c_str(), usedDir))
+		{
+			defDirs.push_back(dir);
+		}
+	};
+	addDefaultDir(std::format("{}\\nzb", dataDir), g_Options->GetNzbDir());
+	addDefaultDir(std::format("{}\\tmp", dataDir), g_Options->GetTempDir());
+	addDefaultDir(std::format("{}\\queue", dataDir), g_Options->GetQueueDir());
+	// Downloads\NZBGet is a default only for the per-user layout; elsewhere a path there is custom.
 	CString downloadsDir = Util::GetKnownFolderPath(FOLDERID_Downloads);
-	if (!downloadsDir.Empty())
+	if (resetsUserConfig && !downloadsDir.Empty())
 	{
-		defDirs.push_back(std::format("{}\\NZBGet\\nzb", downloadsDir.Str()));
-		defDirs.push_back(std::format("{}\\NZBGet\\tmp", downloadsDir.Str()));
+		addDefaultDir(std::format("{}\\NZBGet\\nzb", downloadsDir.Str()), g_Options->GetNzbDir());
+		addDefaultDir(std::format("{}\\NZBGet\\tmp", downloadsDir.Str()), g_Options->GetTempDir());
 	}
 
 	for (const std::string& dir : defDirs)
@@ -1030,8 +1048,8 @@ void WinConsole::ResetFactoryDefaults()
 		}
 	}
 
-	// delete old config file in the program's directory
-	std::string configFile = std::format("{}\\nzbget.conf", g_Options->GetAppDir());
+	// delete the config of the running instance only
+	std::string configFile = resetsAppConfig ? appConfig : std::format("{}\\nzbget.conf", dataDir);
 	FileSystem::DeleteFile(configFile.c_str());
 	errmsg = FileSystem::GetLastErrorMessage();
 
@@ -1043,27 +1061,17 @@ void WinConsole::ResetFactoryDefaults()
 		return;
 	}
 
-	// delete config file in the data directory
-	configFile = std::format("{}\\nzbget.conf", dataDir);
-	FileSystem::DeleteFile(configFile.c_str());
-	errmsg = FileSystem::GetLastErrorMessage();
-
-	if (FileSystem::FileExists(configFile.c_str()))
+	// log files belong to the data directory layout only
+	if (!resetsAppConfig)
 	{
-		MessageBox(m_trayWindow,
-			std::format("Could not delete file {}:\n{}.\nPlease delete the file manually and try again.", configFile, errmsg.Str()).c_str(),
-			"NZBGet", MB_ICONERROR);
-		return;
-	}
-
-	// delete log files in the data directory
-	DirBrowser dir(dataDir.c_str());
-	while (const char* filename = dir.Next())
-	{
-		if (Util::MatchFileExt(filename, ".log", ","))
+		DirBrowser dir(dataDir.c_str());
+		while (const char* filename = dir.Next())
 		{
-			FileSystem::DeleteFile(std::format("{}\\{}", dataDir, filename).c_str());
-			// ignore errors
+			if (Util::MatchFileExt(filename, ".log", ","))
+			{
+				FileSystem::DeleteFile(std::format("{}\\{}", dataDir, filename).c_str());
+				// ignore errors
+			}
 		}
 	}
 
