@@ -26,38 +26,65 @@
 #include <boost/asio/cancel_after.hpp>
 #include <boost/asio/cancellation_type.hpp>
 #include <boost/asio/this_coro.hpp>
+#include <cstdint>
+#include <limits>
 
 namespace network
 {
 
+namespace
+{
+
+/// Zero or less means no deadline; cancel_after(0) would cancel at once.
+/// shortcut: a year instead of an unbounded wait, upgrade if Asio takes "no deadline" directly.
+std::chrono::milliseconds DeadlineOf(std::chrono::milliseconds timeout) noexcept
+{
+	return timeout > std::chrono::milliseconds::zero() ? timeout : std::chrono::hours{24 * 365};
+}
+
+}
+
 Awaitable<Result<Endpoints>> ResolveHost(Executor executor, std::string_view host, int port,
 	IPVersion ipVersion, std::chrono::milliseconds timeout)
 {
-	// A literal address is parsed locally: the system resolver can stall on it and ignore the deadline.
+	if (port < 0 || port > std::numeric_limits<uint16_t>::max())
+	{
+		co_return Result<Endpoints>{Error::ResolveFailed};
+	}
+
+	// Literal addresses skip the resolver: its single worker per io_context would queue them behind a stalled lookup.
 	ErrorCode addressEc;
-	std::ignore = asio::ip::make_address(host, addressEc);
-	const auto flags = addressEc
-		? tcp::resolver::numeric_service
-		: tcp::resolver::numeric_host | tcp::resolver::numeric_service;
-
-	tcp::resolver resolver{executor};
-	auto [ec, results] = co_await resolver.async_resolve(host, std::to_string(port), flags,
-			asio::cancel_after(timeout, asio::as_tuple(asio::deferred)));
-
-	if (ec == asio::error::operation_aborted)
-	{
-		const auto state = co_await asio::this_coro::cancellation_state;
-		co_return Result<Endpoints>{state.cancelled() != asio::cancellation_type::none ? Error::Canceled : Error::ResolveFailed};
-	}
-	if (ec)
-	{
-		co_return Result<Endpoints>{FromAsio(ec)};
-	}
-
+	const auto address = asio::ip::make_address(host, addressEc);
 	Endpoints resolved;
-	for (const auto& entry : results)
+	if (!addressEc)
 	{
-		resolved.push_back(entry.endpoint());
+		resolved.emplace_back(address, static_cast<uint16_t>(port));
+	}
+	else
+	{
+		tcp::resolver resolver{executor};
+		auto [ec, results] = co_await resolver.async_resolve(host, std::to_string(port), tcp::resolver::numeric_service,
+				asio::cancel_after(DeadlineOf(timeout), asio::as_tuple(asio::deferred)));
+
+		if (ec == asio::error::operation_aborted)
+		{
+			const auto state = co_await asio::this_coro::cancellation_state;
+			co_return Result<Endpoints>{state.cancelled() != asio::cancellation_type::none ? Error::Canceled : Error::Timeout};
+		}
+		// Temporary failure says nothing about the host, so it must not be negatively cached.
+		if (ec == asio::error::host_not_found_try_again)
+		{
+			co_return Result<Endpoints>{Error::Timeout};
+		}
+		if (ec)
+		{
+			co_return Result<Endpoints>{FromAsio(ec)};
+		}
+
+		for (const auto& entry : results)
+		{
+			resolved.push_back(entry.endpoint());
+		}
 	}
 
 	auto endpoints = OrderEndpoints(resolved, ipVersion);

@@ -177,13 +177,13 @@ BOOST_AUTO_TEST_CASE(Create_ReusesDecoderForNextArticle)
 
 BOOST_AUTO_TEST_CASE(Decoder_ProgressesWithMinBufferSize)
 {
-	BOOST_CHECK_EQUAL(nntp::ArticleDecoder::MinBufferSize, nntp::UuDecoder::MAX_LINE);
+	BOOST_CHECK_EQUAL(nntp::ArticleDecoder::MIN_BUFFER_SIZE, nntp::UuDecoder::MAX_LINE);
 
 	const std::string payload = yenc_fixtures::MakePayload();
 	const std::string article = yenc_fixtures::MakeArticle(payload);
 	nntp::ArticleDecoder decoder;
 	decoder.Create(nntp::ArticleFormat::Yenc, true);
-	std::vector<char> dest(nntp::ArticleDecoder::MinBufferSize);
+	std::vector<char> dest(nntp::ArticleDecoder::MIN_BUFFER_SIZE);
 
 	BOOST_CHECK(DecodeAll(decoder, article, dest, 64) == payload);
 	BOOST_CHECK(decoder.Finish() == nntp::DecodeStatus::Finished);
@@ -287,7 +287,7 @@ BOOST_AUTO_TEST_CASE(Decoder_SplitAtAnyPositionGivesSameResult)
 	for (const auto& [format, articleAndExpected] : cases)
 	{
 		const auto& [article, expected] = articleAndExpected;
-		for (const size_t destSize : {nntp::ArticleDecoder::MinBufferSize, std::max(nntp::ArticleDecoder::MinBufferSize, article.size() + 1)})
+		for (const size_t destSize : {nntp::ArticleDecoder::MIN_BUFFER_SIZE, std::max(nntp::ArticleDecoder::MIN_BUFFER_SIZE, article.size() + 1)})
 		{
 			for (size_t piece = 1; piece <= article.size(); piece++)
 			{
@@ -316,7 +316,7 @@ BOOST_AUTO_TEST_CASE(Decoder_IgnoresInputAfterComplete)
 		const auto& [article, expected] = articleAndExpected;
 		nntp::ArticleDecoder decoder;
 		decoder.Create(format, true);
-		std::vector<char> dest(nntp::ArticleDecoder::MinBufferSize);
+		std::vector<char> dest(nntp::ArticleDecoder::MIN_BUFFER_SIZE);
 
 		BOOST_REQUIRE_EQUAL(DecodeAll(decoder, article, dest, 7), expected);
 		BOOST_REQUIRE(decoder.Finish() == nntp::DecodeStatus::Finished);

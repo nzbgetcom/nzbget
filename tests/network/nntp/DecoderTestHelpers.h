@@ -45,7 +45,7 @@ template <network::nntp::DecoderImpl T> Run Decode(T& decoder, const std::string
 {
 	Run run;
 	std::vector<char> src(article.size() + 1);
-	std::vector<char> dest(std::max<size_t>(T::MinBufferSize, 256));
+	std::vector<char> dest(std::max<size_t>(T::MIN_BUFFER_SIZE, 256));
 	size_t fed = 0;
 	size_t end = 0;
 	while (fed < article.size() || end > 0)

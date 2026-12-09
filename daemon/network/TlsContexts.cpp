@@ -95,8 +95,8 @@ bool ApplyCipher(SSL_CTX* ctx, std::string_view cipher)
 
 }
 
-TlsContexts::TlsContexts(Config config)
-	: m_certCheck(config.certCheck)
+TlsContexts::TlsContexts(Config config, Strand strand)
+	: m_strand(std::move(strand)), m_certCheck(config.certCheck)
 {
 	if (OPENSSL_init_ssl(0, nullptr) == 0)
 	{
@@ -113,30 +113,52 @@ TlsContexts::TlsContexts(Config config)
 	}
 }
 
-Result<std::shared_ptr<ssl::context>> TlsContexts::Get(CertVerification verification, std::string_view cipher)
+Awaitable<Result<std::shared_ptr<ssl::context>>> TlsContexts::Get(CertVerification verification, std::string cipher)
+{
+	if (m_closed.load(std::memory_order_acquire))
+	{
+		co_return Error::Canceled;
+	}
+	// The port reports exceptions as a Result: a cancelled caller gets Canceled, SSL_CTX_new or allocation failure LocalFailure.
+	try
+	{
+		co_return co_await asio::co_spawn(m_strand, GetOnStrand(verification, std::move(cipher)), asio::use_awaitable);
+	}
+	catch (const boost::system::system_error& e)
+	{
+		co_return FromAsio(e.code());
+	}
+	catch (...)
+	{
+		co_return Error::LocalFailure;
+	}
+}
+
+// Runs on m_strand and never awaits, so no other call can interleave with it.
+Awaitable<Result<std::shared_ptr<ssl::context>>> TlsContexts::GetOnStrand(CertVerification verification, std::string cipher)
 {
 	const bool verify = m_certCheck && verification != CertVerification::None;
 	if (verify && !m_certStore)
 	{
-		return Error::TlsVerifyFailed;
+		co_return Error::TlsVerifyFailed;
 	}
 
-	std::lock_guard lock(m_mutex);
-	Key key{verification, std::string(cipher)};
+	Key key{verification, std::move(cipher)};
 	if (auto it = m_contexts.find(key); it != m_contexts.end())
 	{
-		return it->second;
+		co_return it->second;
 	}
 
 	auto context = BuildContext(verify ? m_certStore.get() : nullptr, verify);
-	if (!cipher.empty() && !ApplyCipher(context->native_handle(), cipher))
+	if (!key.second.empty() && !ApplyCipher(context->native_handle(), key.second))
 	{
 		error("Could not set TLS cipher suite %s", key.second.c_str());
-		return Error::LocalFailure;
+		co_return Error::LocalFailure;
 	}
 
+	// The cipher is applied before publication: a context handed out is never modified afterwards.
 	m_contexts.emplace(std::move(key), context);
-	return context;
+	co_return context;
 }
 
 }

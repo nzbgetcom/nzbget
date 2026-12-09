@@ -204,8 +204,16 @@ void Connection::Cancel() noexcept
 		return;
 	}
 
-	auto self = shared_from_this();
-	asio::post(m_executor, [self] { self->CloseNow(); });
+	if (auto self = weak_from_this().lock())
+	{
+		try
+		{
+			asio::post(m_executor, [self = std::move(self)] { self->CloseNow(); });
+		}
+		catch (...)
+		{
+		}
+	}
 }
 
 void Connection::ForceCloseSocket() noexcept

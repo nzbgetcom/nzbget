@@ -32,7 +32,7 @@ class RawDecoder final
 {
 public:
 	/// A possible ".\r\n" terminator must fit; 3 bytes guarantee progress.
-	static constexpr size_t MinBufferSize = 3;
+	static constexpr size_t MIN_BUFFER_SIZE = 3;
 
 	RawDecoder() noexcept { m_meta.format = ArticleFormat::Raw; }
 

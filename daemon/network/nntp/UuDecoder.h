@@ -38,7 +38,7 @@ public:
 
 	/// A whole encoded line must fit in dest. An in-place caller needs a window of at
 	/// least MAX_LINE and must keep the unconsumed tail between calls.
-	static constexpr size_t MinBufferSize = MAX_LINE;
+	static constexpr size_t MIN_BUFFER_SIZE = MAX_LINE;
 
 	UuDecoder() noexcept { m_meta.format = ArticleFormat::Ux; }
 

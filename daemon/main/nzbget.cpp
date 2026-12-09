@@ -225,6 +225,7 @@ private:
 	std::unique_ptr<ScriptConfig> m_scriptConfig;
 	std::unique_ptr<CommandScriptLog> m_commandScriptLog;
 	std::unique_ptr<ExtensionManager::Manager> m_extensionManager;
+	// Declared before the objects holding strands on its io_context, so they are destroyed while it is still alive.
 	std::unique_ptr<async::ExecutorPool> m_networkPool;
 	std::shared_ptr<network::http::HttpClient> m_httpClient;
 	std::unique_ptr<System::SystemInfo> m_systemInfo;

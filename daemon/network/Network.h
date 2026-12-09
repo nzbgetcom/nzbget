@@ -32,6 +32,7 @@ using async::ConstBuffer;
 using async::ErrorCode;
 using async::Executor;
 using async::MutableBuffer;
+using async::Strand;
 using async::SteadyTimer;
 namespace asio = boost::asio;
 namespace ip   = boost::asio::ip;

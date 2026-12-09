@@ -124,7 +124,7 @@ DecodeStep UuDecoder::Decode(std::span<const char> src, std::span<char> dest)
 		const size_t rest = src.size() - pos;
 		if (nl == std::string_view::npos && rest < MAX_LINE)
 		{
-			break; // the rest of the line is in the next chunk
+			break;
 		}
 		const size_t take = nl == std::string_view::npos ? rest : nl + 1;
 		if (nl == std::string_view::npos || take > MAX_LINE)

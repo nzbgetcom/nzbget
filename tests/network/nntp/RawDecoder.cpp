@@ -263,13 +263,13 @@ BOOST_AUTO_TEST_CASE(RawDecoder_InSituWaitsForTerminatorLookalikeAcrossChunks)
 
 BOOST_AUTO_TEST_CASE(RawDecoder_DecodesWithMinimalWindow)
 {
-	// ".\r" at the start of a full window must not stall: MinBufferSize leaves room for the third byte.
+	// ".\r" at the start of a full window must not stall: MIN_BUFFER_SIZE leaves room for the third byte.
 	const std::string article = ".\rx\r\n.\r\n";
 
 	for (size_t piece : {size_t(1), size_t(3)})
 	{
 		const Run run =
-			DecodeAtSourceStart<network::nntp::RawDecoder>(article, network::nntp::RawDecoder::MinBufferSize, piece);
+			DecodeAtSourceStart<network::nntp::RawDecoder>(article, network::nntp::RawDecoder::MIN_BUFFER_SIZE, piece);
 		BOOST_REQUIRE_MESSAGE(run.complete, "piece=" << piece);
 		BOOST_REQUIRE_EQUAL(run.out, ".\rx\r\n");
 	}
@@ -348,7 +348,7 @@ BOOST_AUTO_TEST_CASE(RawDecoder_MatchesReferenceOnRandomInput)
 		const Run ref = ReferenceRaw(article);
 		for (size_t piece : {size_t(1), size_t(2), size_t(3), size_t(7), size_t(4096)})
 		{
-			for (size_t destSize : {network::nntp::RawDecoder::MinBufferSize, size_t(256)})
+			for (size_t destSize : {network::nntp::RawDecoder::MIN_BUFFER_SIZE, size_t(256)})
 			{
 				const Run run = DecodeFed(article, piece, destSize);
 				BOOST_REQUIRE_MESSAGE(run.complete == ref.complete,
@@ -362,7 +362,7 @@ BOOST_AUTO_TEST_CASE(RawDecoder_MatchesReferenceOnRandomInput)
 			{
 				continue;
 			}
-			for (size_t capacity : {network::nntp::RawDecoder::MinBufferSize, size_t(4), size_t(64)})
+			for (size_t capacity : {network::nntp::RawDecoder::MIN_BUFFER_SIZE, size_t(4), size_t(64)})
 			{
 				const Run run = DecodeAtSourceStart<network::nntp::RawDecoder>(article, capacity, piece);
 				BOOST_REQUIRE_MESSAGE(run.complete && run.out == ref.out,
