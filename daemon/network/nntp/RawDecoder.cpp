@@ -48,7 +48,7 @@ DecodeStep RawDecoder::Decode(std::span<const char> src, std::span<char> dest)
 			const size_t left = src.size() - pos;
 			if (left < 2 || (src[pos + 1] == '\r' && left < 3))
 			{
-				break; // the rest of a possible terminator is in the next chunk
+				break;
 			}
 			if (src[pos + 1] == '\r' && src[pos + 2] == '\n')
 			{

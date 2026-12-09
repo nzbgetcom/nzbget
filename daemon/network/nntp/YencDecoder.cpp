@@ -22,27 +22,14 @@
 #include "Util.h"
 
 #include <algorithm>
-#include <array>
 #include <charconv>
-#include <cstring>
 #include <system_error>
 
 namespace
 {
 
-/// rapidyenc_crc loads words without aligning short inputs, so the unaligned head goes through a copy.
 uint32_t UpdateCrc(uint32_t crc, const char* data, size_t size) noexcept
 {
-	constexpr size_t ALIGN = alignof(uint64_t);
-	alignas(ALIGN) std::array<char, ALIGN> head{};
-	const size_t headSize = std::min(size, (ALIGN - reinterpret_cast<uintptr_t>(data) % ALIGN) % ALIGN);
-	if (headSize > 0)
-	{
-		std::memcpy(head.data(), data, headSize);
-		crc = rapidyenc_crc(head.data(), headSize, crc);
-		data += headSize;
-		size -= headSize;
-	}
 	return size > 0 ? rapidyenc_crc(data, size, crc) : crc;
 }
 
@@ -293,7 +280,7 @@ DecodeStep YencDecoder::Decode(std::span<const char> src, std::span<char> dest)
 		if (m_stage == Stage::Trailer)
 		{
 			ConsumeEndSequence(src, step.consumed);
-			break; // without the end sequence the caller must read more
+			break;
 		}
 
 		const std::span<const char> input = src.subspan(step.consumed);
@@ -307,7 +294,7 @@ DecodeStep YencDecoder::Decode(std::span<const char> src, std::span<char> dest)
 			const LineStart kind = ClassifyLine(std::string_view(input.data() + 1, input.size() - 1));
 			if (kind == LineStart::NeedMore)
 			{
-				break; // the caller keeps 'y' and reads more
+				break;
 			}
 			if (kind == LineStart::Control)
 			{
@@ -319,7 +306,7 @@ DecodeStep YencDecoder::Decode(std::span<const char> src, std::span<char> dest)
 			// Data: "=y" is the escape for 0x0F; write it and consume the 'y'.
 			if (destPos >= dest.size())
 			{
-				break; // keep 'y' for the next call
+				break;
 			}
 			const char escape = '\x0f';
 			dest[destPos++] = escape;
@@ -351,7 +338,7 @@ DecodeStep YencDecoder::Decode(std::span<const char> src, std::span<char> dest)
 
 			if (nl == std::string_view::npos)
 			{
-				continue; // the rest of the line is in the next chunk
+				continue;
 			}
 
 			ResolveControlLine();
@@ -441,7 +428,7 @@ void YencDecoder::ConsumeEndSequence(std::span<const char> src, size_t& pos) noe
 					m_term = Term::MidLine;
 				}
 				break;
-			case Term::MidLine: // ignore dots until the next line
+			case Term::MidLine:
 				if (ch == '\n')
 				{
 					m_term = Term::AtLineStart;

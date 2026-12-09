@@ -548,4 +548,17 @@ BOOST_AUTO_TEST_CASE(Connection_CancelFromForeignThread_ReturnsCanceled)
 	BOOST_CHECK(!conn->IsConnected());
 }
 
+// Cancel() on a non-owned object only sets the flag and must not throw; later operations still return Canceled.
+BOOST_AUTO_TEST_CASE(Connection_CancelWithoutSharedOwnerDoesNotTerminate)
+{
+	asio::io_context ctx;
+	Connection conn(ctx.get_executor(), TestOptions(), nullptr);
+	conn.Cancel();
+
+	auto connected = RunBlocking(ctx, conn.Connect(tcp::endpoint(asio::ip::make_address("127.0.0.1"), 9)));
+
+	BOOST_REQUIRE(!connected);
+	BOOST_CHECK(connected.error() == Error::Canceled);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

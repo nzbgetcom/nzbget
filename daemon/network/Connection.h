@@ -23,6 +23,7 @@
 #include <atomic>
 
 #include "Network.h"
+#include "Transport.h"
 
 namespace network
 {
@@ -31,7 +32,7 @@ namespace network
  * Thread-confined: Connect, Close, Send and Read must run on the connection's executor.
  * Only Cancel() may be called from any thread.
  */
-class Connection final : public std::enable_shared_from_this<Connection>
+class Connection final : public Transport, public std::enable_shared_from_this<Connection>
 {
 public:
 	enum class State : uint8_t
@@ -52,12 +53,12 @@ public:
 
 	Awaitable<Result<void>>   Connect(tcp::endpoint endpoint);
 	Awaitable<Result<void>>   Close();
-	Awaitable<Result<void>>   Send(ConstBuffer buffer);
+	Awaitable<Result<void>>   Send(ConstBuffer buffer) override;
 	Awaitable<Result<void>>   Send(std::span<const ConstBuffer> buffer);
-	Awaitable<Result<size_t>> Read(MutableBuffer buffer);
+	Awaitable<Result<size_t>> Read(MutableBuffer buffer) override;
 
-	/** Thread-safe: closes the socket on the connection's executor. */
-	void Cancel() noexcept;
+	/** Thread-safe: sets the cancel flag. With a shared owner the socket closes on the connection's executor; without one, pending operations end by their own timers and the socket is released on destruction. */
+	void Cancel() noexcept override;
 
 	/** Local address of the socket; default-constructed when not connected. */
 	tcp::endpoint LocalEndpoint() noexcept;

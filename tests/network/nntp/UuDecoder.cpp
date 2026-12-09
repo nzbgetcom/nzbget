@@ -185,7 +185,7 @@ BOOST_AUTO_TEST_CASE(UuDecoder_DecodesWithMinimalOutputBuffer)
 
 	// The decoder needs room for one whole encoded line (MAX_LINE bytes).
 	network::nntp::UuDecoder decoder;
-	char buf[network::nntp::UuDecoder::MinBufferSize];
+	char buf[network::nntp::UuDecoder::MIN_BUFFER_SIZE];
 	std::string decoded;
 	size_t pos = 0;
 	while (pos < article.size())

@@ -97,7 +97,8 @@ auto RunBlocking(asio::io_context& ctx, Awaitable&& awaitable)
 
 std::string WriteTemp(const char* name, const char* pem)
 {
-	const auto path = std::filesystem::temp_directory_path() / name;
+	const auto unique = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+	const auto path = std::filesystem::temp_directory_path() / (unique + "_" + name);
 	std::ofstream(path) << pem;
 	return path.string();
 }
@@ -134,8 +135,10 @@ struct TlsFixture
 
 	Result<HttpResponse> Get(bool certCheck, const std::string& certStore, bool redirectToHttp = false)
 	{
-		auto tls = std::make_shared<TlsContexts>(TlsContexts::Config{.certStore = certStore, .certCheck = certCheck});
-		auto client = std::make_shared<HttpClient>(ctx.get_executor(), tls, std::make_shared<DnsCache>());
+		auto tls = std::make_shared<TlsContexts>(TlsContexts::Config{.certStore = certStore, .certCheck = certCheck},
+			asio::make_strand(ctx.get_executor()));
+		auto client = std::make_shared<HttpClient>(ctx.get_executor(), tls,
+			std::make_shared<DnsCache>(asio::make_strand(ctx.get_executor())));
 		const std::string reply = redirectToHttp
 			? "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1/\r\nContent-Length: 0\r\n\r\n"
 			: "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";

@@ -127,6 +127,25 @@ void CheckStopCancelsStalledRequest(NetworkComponent& component, StallServer& se
 	BOOST_CHECK_LT(elapsed, 5s);
 }
 
+// Awaits `awaitable` on a live executor of another thread; a call stuck on a stopped strand fails the run instead of hanging it.
+template <typename A>
+auto AwaitFromLiveExecutor(A awaitable)
+{
+	asio::io_context caller(1);
+	auto guard = asio::make_work_guard(caller);
+	std::thread runner{[&caller] { caller.run(); }};
+	auto future = asio::co_spawn(caller, std::move(awaitable), asio::use_future);
+	if (future.wait_for(10s) != std::future_status::ready)
+	{
+		std::fprintf(stderr, "call on a closed network component did not return within 10 s\n");
+		std::_Exit(EXIT_FAILURE);
+	}
+	guard.reset();
+	caller.stop();
+	runner.join();
+	return future.get();
+}
+
 // Application that keeps a request in flight across its own shutdown, as a real caller of the client would.
 class FetchApp
 {
@@ -163,7 +182,7 @@ BOOST_AUTO_TEST_CASE(NetworkComponent_HasNetworkIdAndName)
 
 BOOST_AUTO_TEST_CASE(NetworkComponent_CertStoreFollowsCertCheck)
 {
-	const fs::path dir = fs::temp_directory_path() / "nzbget_network_store_test";
+	const fs::path dir = fs::temp_directory_path() / ("nzbget_network_store_test_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
 	fs::create_directories(dir);
 	async::ExecutorPool pool{1};
 	NetworkComponent checked{NetworkComponent::Config{.certStore = dir, .certCheck = true}, pool.Next()};
@@ -172,6 +191,17 @@ BOOST_AUTO_TEST_CASE(NetworkComponent_CertStoreFollowsCertCheck)
 	BOOST_CHECK(checked.GetCertStore());
 	BOOST_CHECK(!unchecked.GetCertStore());
 	fs::remove_all(dir);
+}
+
+BOOST_AUTO_TEST_CASE(NetworkComponent_VendsOneDnsCacheAndTlsContexts)
+{
+	async::ExecutorPool pool{1};
+	NetworkComponent component{NetworkComponent::Config{.certCheck = false}, pool.Next()};
+
+	BOOST_REQUIRE(component.GetDnsCache());
+	BOOST_REQUIRE(component.GetTlsContexts());
+	BOOST_CHECK(component.GetDnsCache() == component.GetDnsCache());
+	BOOST_CHECK(component.GetTlsContexts() == component.GetTlsContexts());
 }
 
 BOOST_FIXTURE_TEST_CASE(NetworkComponent_StopReleasesClientAndIsIdempotent, ComponentFixture)
@@ -240,6 +270,37 @@ BOOST_FIXTURE_TEST_CASE(NetworkComponent_RequestAfterStopIsCanceledPromptly, Com
 	BOOST_REQUIRE(result.has_error());
 	BOOST_CHECK(result.error() == Error::Canceled);
 	BOOST_CHECK_LT(elapsed, 1s);
+}
+
+BOOST_FIXTURE_TEST_CASE(NetworkComponent_StopClosesCachesForLaterCallers, ComponentFixture)
+{
+	const auto tls = component.GetTlsContexts();
+	const auto dns = component.GetDnsCache();
+	const auto now = DnsCache::Clock::now();
+	const Endpoints endpoints{tcp::endpoint{asio::ip::make_address_v4("127.0.0.1"), 119}};
+	AwaitFromLiveExecutor(dns->Store("news.example", 119, IPVersion::Auto, endpoints, now));
+	component.Stop();
+
+	auto context = AwaitFromLiveExecutor(tls->Get(CertVerification::None));
+	BOOST_REQUIRE(!context.has_value());
+	BOOST_CHECK(context.error() == Error::Canceled);
+	BOOST_CHECK(!AwaitFromLiveExecutor(dns->Find("news.example", 119, IPVersion::Auto, now)));
+}
+
+// The closed gate must hold even when the network pool is already gone: a call must not post to its strand.
+BOOST_AUTO_TEST_CASE(NetworkComponent_CachesCloseBeforePoolStops)
+{
+	async::ExecutorPool pool{1};
+	NetworkComponent component{NetworkComponent::Config{.certCheck = false}, pool.Next()};
+	const auto tls = component.GetTlsContexts();
+	const auto dns = component.GetDnsCache();
+	component.Stop();
+	pool.Stop();
+
+	auto context = AwaitFromLiveExecutor(tls->Get(CertVerification::None));
+	BOOST_REQUIRE(!context.has_value());
+	BOOST_CHECK(context.error() == Error::Canceled);
+	BOOST_CHECK(!AwaitFromLiveExecutor(dns->Find("news.example", 119, IPVersion::Auto, DnsCache::Clock::now())));
 }
 
 BOOST_FIXTURE_TEST_CASE(NetworkComponent_SyncGetTimeoutReturnsTimeoutPromptly, ComponentFixture)

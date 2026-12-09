@@ -20,39 +20,30 @@
 #ifndef NETWORK_TLS_CONTEXTS_H
 #define NETWORK_TLS_CONTEXTS_H
 
+#include <atomic>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <string>
-#include <string_view>
 #include <utility>
 
 #include <openssl/x509.h>
 
-#include "FileSystem.h"
 #include "Error.h"
+#include "FileSystem.h"
 #include "Network.h"
+#include "TlsProvider.h"
 
 namespace network
 {
-
-/** Mirrors Options::ECertVerifLevel (daemon/main/Options.h) without depending on it. */
-enum class CertVerification
-{
-	None,    // no verification at all
-	Minimal, // verify the chain, not the hostname
-	Strict   // verify the chain and that the hostname matches the certificate
-};
 
 /** Attaches the trust store (if any) and sets peer verification on a client context. */
 void ConfigureVerification(SSL_CTX* ctx, X509_STORE* store, bool verify);
 
 /**
- * Owns the CA trust store and client TLS contexts, created lazily per
- * (verification, cipher). Thread-safe; contexts are cached for the lifetime of
- * this object.
+ * Owns the CA trust store and client TLS contexts, created lazily per (verification, cipher).
+ * Only the cache is touched on the strand given at construction; a returned context is immutable and may be used on any thread.
  */
-class TlsContexts final
+class TlsContexts final : public TlsProvider
 {
 public:
 	struct Config
@@ -61,21 +52,31 @@ public:
 		bool certCheck{true};
 	};
 
-	explicit TlsContexts(Config config);
+	/** The executor pool that owns @p strand must outlive this object: the strand's implementation lives in its io_context. */
+	TlsContexts(Config config, Strand strand);
 
 	TlsContexts(const TlsContexts&) = delete;
 	TlsContexts& operator=(const TlsContexts&) = delete;
 
-	/** Returns the cached context for the key, creating it on first use. */
-	Result<std::shared_ptr<ssl::context>> Get(CertVerification verification, std::string_view cipher = {});
+	/** Returns the cached context for the key, creating it on first use; Canceled after Close(). */
+	Awaitable<Result<std::shared_ptr<ssl::context>>> Get(CertVerification verification, std::string cipher = {}) override;
 	std::shared_ptr<X509_STORE> GetCertStore() const noexcept { return m_certStore; }
+
+	/**
+	 * After Close(), Get returns at once. A call that already passed the check is not cancelled:
+	 * its owner must finish it before the strand's executor stops.
+	 */
+	void Close() noexcept { m_closed.store(true, std::memory_order_release); }
 
 private:
 	using Key = std::pair<CertVerification, std::string>;
 
+	Awaitable<Result<std::shared_ptr<ssl::context>>> GetOnStrand(CertVerification verification, std::string cipher);
+
+	Strand m_strand;
+	std::atomic<bool> m_closed{false};
 	bool m_certCheck{true};
 	std::shared_ptr<X509_STORE> m_certStore;
-	std::mutex m_mutex;
 	std::map<Key, std::shared_ptr<ssl::context>> m_contexts;
 };
 

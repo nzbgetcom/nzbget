@@ -86,8 +86,8 @@ struct Fixture
 {
 	asio::io_context ctx;
 	tcp::acceptor acceptor{ctx, tcp::endpoint(asio::ip::make_address("127.0.0.1"), 0)};
-	std::shared_ptr<TlsContexts> tls = std::make_shared<TlsContexts>(TlsContexts::Config{.certCheck = false});
-	std::shared_ptr<DnsCache> dns = std::make_shared<DnsCache>();
+	std::shared_ptr<TlsContexts> tls = std::make_shared<TlsContexts>(TlsContexts::Config{.certCheck = false}, asio::make_strand(ctx.get_executor()));
+	std::shared_ptr<DnsCache> dns = std::make_shared<DnsCache>(asio::make_strand(ctx.get_executor()));
 	std::string lastRequest;
 
 	std::string Url(const std::string& path = "/") const

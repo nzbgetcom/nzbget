@@ -42,7 +42,7 @@ class YencDecoder final
 {
 public:
 	/// rapidyenc writes at most one byte per input byte, so one free dest byte always makes progress.
-	static constexpr size_t MinBufferSize = 1;
+	static constexpr size_t MIN_BUFFER_SIZE = 1;
 
 	explicit YencDecoder(bool crcCheck) noexcept;
 
@@ -108,7 +108,7 @@ private:
 	bool m_crcCheck;
 	bool m_headerValid{true};
 	Part m_part{Part::None};
-	bool m_complete{false}; // the NNTP "." terminator has been consumed
+	bool m_complete{false};
 	Stage m_stage{Stage::Header};
 	Line m_line{Line::Data};
 	Term m_term{Term::AtLineStart};

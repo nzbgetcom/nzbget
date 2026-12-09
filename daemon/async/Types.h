@@ -36,6 +36,7 @@ using MutableBuffer = asio::mutable_buffer;
 using SteadyTimer = asio::steady_timer;
 template <typename T, typename Exec = Executor>
 using Awaitable = asio::awaitable<T, Exec>;
+using Strand = asio::strand<Executor>;
 
 }
 

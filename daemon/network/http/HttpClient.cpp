@@ -28,9 +28,7 @@
 
 #include "HttpClient.h"
 #include "Dial.h"
-#include "DnsCache.h"
 #include "HostResolver.h"
-#include "TlsContexts.h"
 #include "Util.h"
 
 using namespace network;
@@ -86,12 +84,9 @@ Error ClassifyCurrentException()
 
 }
 
-HttpClient::HttpClient(Executor executor, std::shared_ptr<TlsContexts> tls, std::shared_ptr<DnsCache> dns,
-	HttpOptions options)
-	: m_executor{std::move(executor)}
-	, m_tls{std::move(tls)}
-	, m_dns{std::move(dns)}
-	, m_options{options}
+HttpClient::HttpClient(Executor executor, std::shared_ptr<TlsProvider> tls, std::shared_ptr<EndpointCache> dns,
+					   HttpOptions options)
+	: m_executor{std::move(executor)}, m_tls{std::move(tls)}, m_dns{std::move(dns)}, m_options{options}
 {
 }
 
@@ -227,7 +222,8 @@ Awaitable<Result<HttpResponse>> HttpClient::Run(std::string url, std::chrono::mi
 		co_return ClassifyCurrentException();
 	}
 
-	// Canceled means either the request deadline or the caller's slot.
+	// Canceled comes from the request deadline, a signal on the request slot, or a TlsProvider closed during shutdown.
+	// When no cancellation signal reached this coroutine, all of them are reported as Timeout.
 	if (result.has_error() && result.error() == Error::Canceled)
 	{
 		const auto state = co_await asio::this_coro::cancellation_state;
@@ -285,7 +281,7 @@ Awaitable<Result<HttpResponse>> HttpClient::GetOnce(const Url& url)
 	std::shared_ptr<ssl::context> tls;
 	if (url.tls)
 	{
-		auto context = m_tls->Get(CertVerification::Strict);
+		auto context = co_await m_tls->Get(CertVerification::Strict);
 		if (context.has_error())
 		{
 			co_return context.error();
@@ -304,7 +300,7 @@ Awaitable<Result<HttpResponse>> HttpClient::GetOnce(const Url& url)
 	const auto port = static_cast<uint16_t>(url.port);
 
 	Endpoints endpoints;
-	if (auto cached = m_dns->Find(url.host, port, version))
+	if (auto cached = co_await m_dns->Find(url.host, port, version, EndpointCache::Clock::now()))
 	{
 		endpoints = std::move(*cached);
 		if (endpoints.empty())
@@ -317,17 +313,21 @@ Awaitable<Result<HttpResponse>> HttpClient::GetOnce(const Url& url)
 		auto resolved = co_await ResolveHost(m_executor, url.host, url.port, version, options.connectTimeout);
 		if (resolved.has_error())
 		{
-			m_dns->Store(url.host, port, version, Endpoints{});
+			// Only a definitive DNS failure is cached.
+			if (resolved.error() == Error::ResolveFailed)
+			{
+				co_await m_dns->Store(url.host, port, version, Endpoints{}, EndpointCache::Clock::now());
+			}
 			co_return resolved.error();
 		}
-		m_dns->Store(url.host, port, version, resolved.value());
+		co_await m_dns->Store(url.host, port, version, resolved.value(), EndpointCache::Clock::now());
 		endpoints = std::move(resolved.value());
 	}
 
 	auto dialed = co_await Dial(m_executor, std::move(endpoints), std::move(options), std::move(tls));
 	if (dialed.has_error())
 	{
-		m_dns->Invalidate(url.host, port, version);
+		co_await m_dns->Invalidate(url.host, port, version);
 		co_return dialed.error();
 	}
 	auto connection = std::move(dialed.value());

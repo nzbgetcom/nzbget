@@ -7,7 +7,7 @@ target_sources(libnzbget PRIVATE
 	${CMAKE_SOURCE_DIR}/daemon/connect/NetworkSpeedTest.cpp
 
 	${CMAKE_SOURCE_DIR}/daemon/network/Connection.cpp
-	${CMAKE_SOURCE_DIR}/daemon/network/LineReader.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/LineReader.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/Url.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/Dial.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/HostResolver.cpp

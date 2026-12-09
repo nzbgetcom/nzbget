@@ -34,11 +34,11 @@
 namespace network::nntp
 {
 
-/// MinBufferSize: smallest free dest space with which Decode() always makes progress.
+/// MIN_BUFFER_SIZE: smallest free dest space with which Decode() always makes progress.
 template <typename T>
 concept DecoderImpl = std::movable<T> &&
 	requires(T& decoder, std::span<const char> src, std::span<char> dest) {
-		{ T::MinBufferSize } -> std::convertible_to<size_t>;
+		{ T::MIN_BUFFER_SIZE } -> std::convertible_to<size_t>;
 		{ decoder.Decode(src, dest) } -> std::same_as<DecodeStep>;
 		{ decoder.Finish() } -> std::same_as<DecodeStatus>;
 		{ decoder.Meta() } -> std::same_as<const ArticleMeta&>;
@@ -49,7 +49,7 @@ class ArticleDecoder
 {
 public:
 	/// Worst case over all formats: the format is known only after Create().
-	static constexpr size_t MinBufferSize = std::max({YencDecoder::MinBufferSize, UuDecoder::MinBufferSize, RawDecoder::MinBufferSize});
+	static constexpr size_t MIN_BUFFER_SIZE = std::max({YencDecoder::MIN_BUFFER_SIZE, UuDecoder::MIN_BUFFER_SIZE, RawDecoder::MIN_BUFFER_SIZE});
 
 	/// Picks the format from the first line of the article. Raw mode always yields Raw.
 	/// The line must be complete, including its line ending: a cut uu line is not recognized.

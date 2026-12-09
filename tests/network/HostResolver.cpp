@@ -63,6 +63,14 @@ BOOST_AUTO_TEST_CASE(HostResolver_LiteralIPv4NeedsNoDns)
 	BOOST_CHECK(result.value().front() == Ep("127.0.0.1", 119));
 }
 
+BOOST_AUTO_TEST_CASE(HostResolver_LiteralWithPortOutOfRangeFails)
+{
+	asio::io_context ctx;
+	auto result = RunBlocking(ctx, ResolveHost(ctx.get_executor(), "127.0.0.1", 65536, IPVersion::Auto, 5s));
+	BOOST_REQUIRE(!result);
+	BOOST_CHECK(result.error() == Error::ResolveFailed);
+}
+
 BOOST_AUTO_TEST_CASE(HostResolver_LiteralIPv6)
 {
 	asio::io_context ctx;

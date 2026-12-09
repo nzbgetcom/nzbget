@@ -22,42 +22,95 @@
 #include <algorithm>
 
 #include "DnsCache.h"
+#include "Log.h"
 
 namespace network
 {
 
-std::optional<Endpoints> DnsCache::Find(std::string_view host, uint16_t port, IPVersion version, Clock::time_point now)
+DnsCache::DnsCache(Strand strand) : m_strand(std::move(strand))
 {
-	std::lock_guard lock(m_mutex);
-	auto it = m_entries.find(Key{std::string(host), port, version});
+}
+
+Awaitable<std::optional<Endpoints>> DnsCache::Find(std::string host, uint16_t port, IPVersion version, Clock::time_point now)
+{
+	if (m_closed.load(std::memory_order_acquire))
+	{
+		co_return std::nullopt;
+	}
+	try
+	{
+		co_return co_await asio::co_spawn(m_strand, FindOnStrand(std::move(host), port, version, now), asio::use_awaitable);
+	}
+	catch (...)
+	{
+		co_return std::nullopt;
+	}
+}
+
+Awaitable<void> DnsCache::Store(std::string host, uint16_t port, IPVersion version, Endpoints endpoints, Clock::time_point now)
+{
+	if (m_closed.load(std::memory_order_acquire))
+	{
+		co_return;
+	}
+	try
+	{
+		co_await asio::co_spawn(m_strand, StoreOnStrand(std::move(host), port, version, std::move(endpoints), now), asio::use_awaitable);
+	}
+	catch (...)
+	{
+		co_return;
+	}
+}
+
+Awaitable<void> DnsCache::Invalidate(std::string host, uint16_t port, IPVersion version)
+{
+	if (m_closed.load(std::memory_order_acquire))
+	{
+		co_return;
+	}
+	try
+	{
+		co_await asio::co_spawn(m_strand, InvalidateOnStrand(std::move(host), port, version), asio::use_awaitable);
+	}
+	catch (...)
+	{
+		co_return;
+	}
+}
+
+// Bodies below run on m_strand and never await, so no other call can interleave with them.
+Awaitable<std::optional<Endpoints>> DnsCache::FindOnStrand(std::string host, uint16_t port, IPVersion version, Clock::time_point now)
+{
+	auto it = m_entries.find(Key{std::move(host), port, version});
 	if (it == m_entries.end())
 	{
-		return std::nullopt;
+		co_return std::nullopt;
 	}
 	if (now >= it->second.expiresAt)
 	{
 		m_entries.erase(it);
-		return std::nullopt;
+		co_return std::nullopt;
 	}
-	return it->second.endpoints;
+	co_return it->second.endpoints;
 }
 
-void DnsCache::Store(std::string_view host, uint16_t port, IPVersion version, Endpoints endpoints, Clock::time_point now)
+Awaitable<void> DnsCache::StoreOnStrand(std::string host, uint16_t port, IPVersion version, Endpoints endpoints, Clock::time_point now)
 {
-	std::lock_guard lock(m_mutex);
-	Key key{std::string(host), port, version};
+	Key key{std::move(host), port, version};
 	if (!m_entries.contains(key) && m_entries.size() >= MAX_ENTRIES)
 	{
 		Evict(now);
 	}
 	const auto ttl = endpoints.empty() ? NEGATIVE_TTL : POSITIVE_TTL;
 	m_entries.insert_or_assign(std::move(key), Entry{std::move(endpoints), now + ttl, m_sequence++});
+	co_return;
 }
 
-void DnsCache::Invalidate(std::string_view host, uint16_t port, IPVersion version)
+Awaitable<void> DnsCache::InvalidateOnStrand(std::string host, uint16_t port, IPVersion version)
 {
-	std::lock_guard lock(m_mutex);
-	m_entries.erase(Key{std::string(host), port, version});
+	m_entries.erase(Key{std::move(host), port, version});
+	co_return;
 }
 
 void DnsCache::Evict(Clock::time_point now)

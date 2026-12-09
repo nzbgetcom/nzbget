@@ -20,15 +20,15 @@
 #ifndef NETWORK_DNS_CACHE_H
 #define NETWORK_DNS_CACHE_H
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <map>
-#include <mutex>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <tuple>
 
+#include "EndpointCache.h"
 #include "HostResolver.h"
 #include "Network.h"
 
@@ -37,23 +37,33 @@ namespace network
 
 /**
  * Short-lived host:port to endpoints cache. An empty answer is cached as a
- * failure for a shorter time. Thread-safe.
+ * failure for a shorter time. The cache is best effort:
+ * a call that fails with an exception behaves as a miss, and a miss is always correct.
  */
-class DnsCache final
+class DnsCache final : public EndpointCache
 {
 public:
-	using Clock = std::chrono::steady_clock;
+	using Clock = EndpointCache::Clock;
 
 	static constexpr size_t MAX_ENTRIES = 64;
 	static constexpr auto POSITIVE_TTL = std::chrono::seconds{60};
 	static constexpr auto NEGATIVE_TTL = std::chrono::seconds{5};
 
+	/** The executor pool that owns @p strand must outlive this cache: the strand's implementation lives in its io_context. */
+	explicit DnsCache(Strand strand);
+
 	/** Returns std::nullopt on a miss or an expired entry; a cached failure returns an empty Endpoints. */
-	std::optional<Endpoints> Find(std::string_view host, uint16_t port, IPVersion version,
-		Clock::time_point now = Clock::now());
-	void Store(std::string_view host, uint16_t port, IPVersion version, Endpoints endpoints,
-		Clock::time_point now = Clock::now());
-	void Invalidate(std::string_view host, uint16_t port, IPVersion version);
+	Awaitable<std::optional<Endpoints>> Find(std::string host, uint16_t port, IPVersion version,
+											 Clock::time_point now) override;
+	Awaitable<void> Store(std::string host, uint16_t port, IPVersion version, Endpoints endpoints,
+						  Clock::time_point now) override;
+	Awaitable<void> Invalidate(std::string host, uint16_t port, IPVersion version) override;
+
+	/**
+	 * After Close(), new calls return at once: a miss, or no effect. A call that already passed the check
+	 * is not cancelled: its owner must finish it before the strand's executor stops.
+	 */
+	void Close() noexcept { m_closed.store(true, std::memory_order_release); }
 
 private:
 	using Key = std::tuple<std::string, uint16_t, IPVersion>;
@@ -65,9 +75,15 @@ private:
 		uint64_t sequence;
 	};
 
+	Awaitable<std::optional<Endpoints>> FindOnStrand(std::string host, uint16_t port, IPVersion version,
+													 Clock::time_point now);
+	Awaitable<void> StoreOnStrand(std::string host, uint16_t port, IPVersion version, Endpoints endpoints,
+								  Clock::time_point now);
+	Awaitable<void> InvalidateOnStrand(std::string host, uint16_t port, IPVersion version);
 	void Evict(Clock::time_point now);
 
-	std::mutex m_mutex;
+	Strand m_strand;
+	std::atomic<bool> m_closed{false};
 	std::map<Key, Entry> m_entries;
 	uint64_t m_sequence{0};
 };
