@@ -44,6 +44,17 @@ BOOST_AUTO_TEST_CASE(ExecutorPool_NextRotatesShards)
 	BOOST_CHECK(&asio::query(pool.Next(), asio::execution::context) == a);
 }
 
+BOOST_AUTO_TEST_CASE(ExecutorPool_AtWrapsAroundSize)
+{
+	ExecutorPool pool{3};
+	auto contextOf = [&pool](size_t index) { return &asio::query(pool.At(index), asio::execution::context); };
+
+	BOOST_CHECK_EQUAL(pool.Size(), 3U);
+	BOOST_CHECK(contextOf(0) == contextOf(3));
+	BOOST_CHECK(contextOf(1) == contextOf(4));
+	BOOST_CHECK(contextOf(0) != contextOf(1));
+}
+
 BOOST_AUTO_TEST_CASE(ExecutorPool_PostedWorkRuns)
 {
 	ExecutorPool pool{2};

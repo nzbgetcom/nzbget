@@ -25,6 +25,18 @@
 
 #include "FileSystem.h"
 
+#include <cerrno>
+#include <system_error>
+
+#ifndef WIN32
+#include <csignal>
+#include <cstdio>
+#include <filesystem>
+#include <string>
+#include <sys/resource.h>
+#include <unistd.h>
+#endif
+
 BOOST_AUTO_TEST_SUITE(UtilTest)
 
 #ifdef WIN32
@@ -374,5 +386,84 @@ BOOST_AUTO_TEST_CASE(SanitizePathSegmentCapsAtUtf8Boundary)
 	const std::string name = head + "\xC3\xA9" + std::string(100, 'b');
 	BOOST_CHECK_EQUAL(FileSystem::SanitizePathSegment(name), FileSystem::SanitizePathSegment(head));
 }
+
+BOOST_AUTO_TEST_CASE(MakeUniqueFilenameKeepsDirectoryDotOutOfExtension)
+{
+	Utf8TempDir dir;
+	fs::create_directories(dir.path / "my.dir");
+	std::ofstream(dir.path / "my.dir" / "file.bin", std::ios::binary) << "x";
+
+	const CString unique = FileSystem::MakeUniqueFilename(dir.Str().c_str(), "my.dir/file.bin");
+
+	BOOST_CHECK_EQUAL(unique.Str(), dir.Str() + PATH_SEPARATOR + "my.dir" + PATH_SEPARATOR + "file.duplicate1.bin");
+}
+
+BOOST_AUTO_TEST_CASE(MakeUniqueFilenameKeepsDirectoryNameWhenLeafHasNoExtension)
+{
+	Utf8TempDir dir;
+	fs::create_directories(dir.path / "my.dir");
+	std::ofstream(dir.path / "my.dir" / "file", std::ios::binary) << "x";
+
+	const CString unique = FileSystem::MakeUniqueFilename(dir.Str().c_str(), "my.dir/file");
+
+	BOOST_CHECK_EQUAL(unique.Str(), dir.Str() + PATH_SEPARATOR + "my.dir" + PATH_SEPARATOR + "file.duplicate1");
+}
+
+BOOST_AUTO_TEST_CASE(MakeUniqueFilenameDoesNotTakeVolFromDirectoryName)
+{
+	Utf8TempDir dir;
+	fs::create_directories(dir.path / "x.vol1");
+	std::ofstream(dir.path / "x.vol1" / "file.par2", std::ios::binary) << "x";
+
+	const CString unique = FileSystem::MakeUniqueFilename(dir.Str().c_str(), "x.vol1/file.par2");
+
+	BOOST_CHECK_EQUAL(unique.Str(), dir.Str() + PATH_SEPARATOR + "x.vol1" + PATH_SEPARATOR + "file.duplicate1.par2");
+}
+
+BOOST_AUTO_TEST_CASE(MakeUniqueFilenameUsesNativeSeparatorForNzbSubdirectory)
+{
+	const CString unique = FileSystem::MakeUniqueFilename("dest", "sub/file.bin");
+
+#ifdef WIN32
+	BOOST_CHECK_EQUAL(unique.Str(), std::string("dest\\sub\\file.bin"));
+#else
+	// On POSIX a backslash is an ordinary name character, not a separator.
+	BOOST_CHECK_EQUAL(unique.Str(), std::string("dest/sub/file.bin"));
+	BOOST_CHECK_EQUAL(FileSystem::MakeUniqueFilename("dest", "a\\b.bin").Str(), std::string("dest/a\\b.bin"));
+#endif
+}
+
+// The message must come from errno's text, not from an untouched buffer (GNU strerror_r returns its own pointer).
+BOOST_AUTO_TEST_CASE(GetLastErrorMessageReturnsErrnoText)
+{
+	errno = EFBIG;
+	BOOST_CHECK_EQUAL(std::string(FileSystem::GetLastErrorMessage()), std::generic_category().message(EFBIG));
+}
+
+#ifndef WIN32
+// RLIMIT_FSIZE makes truncate fail with EFBIG, as a FAT32 volume does above 4 GB; the file must not be filled with zeros.
+BOOST_AUTO_TEST_CASE(AllocateFileRejectsSizeBeyondFileSystemLimit)
+{
+	const auto savedHandler = std::signal(SIGXFSZ, SIG_IGN);
+	rlimit saved{};
+	BOOST_REQUIRE_EQUAL(getrlimit(RLIMIT_FSIZE, &saved), 0);
+	rlimit limit{1 << 20, saved.rlim_max};
+	BOOST_REQUIRE_EQUAL(setrlimit(RLIMIT_FSIZE, &limit), 0);
+
+	const std::string path =
+		(std::filesystem::temp_directory_path() / ("nzbget-allocate-limit-test-" + std::to_string(getpid()) + ".bin"))
+			.string();
+	CString errmsg;
+	const bool ok = FileSystem::AllocateFile(path.c_str(), 10 << 20, false, errmsg);
+
+	setrlimit(RLIMIT_FSIZE, &saved);
+	std::signal(SIGXFSZ, savedHandler);
+
+	BOOST_CHECK(!ok);
+	BOOST_CHECK_MESSAGE(std::string(errmsg).find("too large") != std::string::npos, "message: " << std::string(errmsg));
+	BOOST_CHECK(!FileSystem::FileExists(path.c_str()));
+	std::remove(path.c_str());
+}
+#endif
 
 BOOST_AUTO_TEST_SUITE_END()

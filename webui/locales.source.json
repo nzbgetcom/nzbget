@@ -1534,6 +1534,10 @@
     "message": "Unpack",
     "description": "Configuration section name for settings related to unpacking archived files (e.g., RAR, ZIP)."
   },
+  "config_section_performance": {
+    "message": "Performance",
+    "description": "Configuration section title for the thread count options."
+  },
   "config_section_extension_scripts": {
     "message": "Extension Scripts",
     "description": "Configuration section title for managing user-added scripts (Python, Bash, etc.) that extend the app's functionality. Use terms for 'Add-on','Plugin' or 'Extension'. Avoid terms meaning 'File extensions' (like .txt) or 'Movie screenplays'."
@@ -4325,6 +4329,14 @@
   "config_desc_postdownloadrename": {
     "message": "Rename downloaded non-archive files if obfuscated.\n\nRenames downloaded non-archive obfuscated files (such as standalone video)\nusing the NZB name or metadata.",
     "description": "Description for the option PostDownloadRename"
+  },
+  "config_desc_networkthreads": {
+    "message": "Number of threads for network I/O.\n\n0 - automatic: the CPU cores left after disk threads,\ncapped at the number of server connections (minimum 1).",
+    "description": "Description for the option NetworkThreads"
+  },
+  "config_desc_diskthreads": {
+    "message": "Number of threads for disk I/O.\n\n0 - automatic: a quarter of the CPU cores,\ncapped at the number of server connections (minimum 1).\nSet to 1 on a single hard disk to avoid seek contention from parallel writes.",
+    "description": "Description for the option DiskThreads"
   },
   "help_feed_filter_options_def": {
     "message": "Definition of an option: $1name:value$2",

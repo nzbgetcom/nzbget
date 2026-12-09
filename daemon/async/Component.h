@@ -27,10 +27,13 @@
 namespace async
 {
 
-/// One slot per component; Runtime stops them in reverse order.
+/// One slot per component. Runtime calls Stop() in reverse id order and destroys nothing until every Stop() returned:
+/// during Stop() a higher id is already stopped but alive, a lower id is still running.
 enum class ComponentId : std::size_t
 {
 	Network,
+	Disk,
+	Nntp,
 	Count
 };
 

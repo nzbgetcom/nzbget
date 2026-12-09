@@ -149,6 +149,8 @@ public:
 	static constexpr std::string_view TIMECORRECTION = "TimeCorrection";
 	static constexpr std::string_view PROPAGATIONDELAY = "PropagationDelay";
 	static constexpr std::string_view ARTICLECACHE = "ArticleCache";
+	static constexpr std::string_view NETWORKTHREADS = "NetworkThreads";
+	static constexpr std::string_view DISKTHREADS = "DiskThreads";
 	static constexpr std::string_view EVENTINTERVAL = "EventInterval";
 	static constexpr std::string_view SHELLOVERRIDE = "ShellOverride";
 	static constexpr std::string_view MONTHLYQUOTA = "MonthlyQuota";
@@ -504,6 +506,8 @@ public:
 	int GetTimeCorrection() const { return m_timeCorrection; }
 	int GetPropagationDelay() const { return m_propagationDelay; }
 	int GetArticleCache() const { return m_articleCache; }
+	int GetNetworkThreads() const { return m_networkThreads; }
+	int GetDiskThreads() const { return m_diskThreads; }
 	int GetEventInterval() const { return m_eventInterval; }
 	const std::string& GetShellOverride() const { return m_shellOverride; }
 	int GetMonthlyQuota() const { return m_monthlyQuota; }
@@ -691,6 +695,8 @@ private:
 	int m_timeCorrection = 0;
 	int m_propagationDelay = 0;
 	int m_articleCache = 0;
+	int m_networkThreads = 0;
+	int m_diskThreads = 0;
 	int m_eventInterval = 0;
 	std::string m_shellOverride;
 	int m_monthlyQuota = 0;
@@ -721,6 +727,8 @@ private:
 	void CheckOptions();
 	int ParseEnumValue(const char* OptName, int argc, const char* argn[], const int argv[]);
 	int ParseIntValue(const char* OptName, int base);
+	// Pool sizes are clamped to 0..MAX_POOL_THREADS with a config error, so a negative count cannot become a huge pool.
+	void ClampPoolThreads(std::string_view optName, int& threads);
 	FeedInfo::CategorySource ParseCategorySource(const char* value);
 	OptEntry* FindOption(const char* optname);
 	const char* GetOption(const char* optname);

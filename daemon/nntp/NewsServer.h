@@ -3,7 +3,7 @@
  *
  *  Copyright (C) 2004 Sven Henkel <sidddy@users.sourceforge.net>
  *  Copyright (C) 2007-2015 Andrey Prygunkov <hugbug@users.sourceforge.net>
- *  Copyright (C) 2025 Denis <denis@nzbget.com>
+ *  Copyright (C) 2025-2026 Denis <denis@nzbget.com>
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License as published by
@@ -86,5 +86,8 @@ private:
 };
 
 typedef std::vector<std::unique_ptr<NewsServer>> Servers;
+
+// Upper bound for sizing, not the number of live connections; inactive servers add none.
+size_t CountActiveConnections(const Servers& servers);
 
 #endif

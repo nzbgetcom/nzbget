@@ -139,6 +139,7 @@ public:
 	static std::string SanitizePathSegment(std::string_view name);
 	static std::string SanitizeRelativePath(std::string_view path);
 	static bool ReservedChar(char ch);
+	// basename comes from an NZB and is not sanitized here: the caller must reject or clean '..' and absolute paths.
 	static CString MakeUniqueFilename(const char* destDir, const char* basename);
 	static bool MoveFile(const char* srcFilename, const char* dstFilename);
 	static bool CopyFile(const char* srcFilename, const char* dstFilename);

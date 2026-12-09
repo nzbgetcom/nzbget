@@ -19,6 +19,9 @@
 
 #include "nzbget.h"
 
+#include <algorithm>
+#include <stdexcept>
+
 #include "ExecutorPool.h"
 
 using namespace async;
@@ -61,20 +64,13 @@ void ExecutorPool::Stop() noexcept
 	if (m_stopped.exchange(true)) return;
 
 	m_guards.clear();
-
-	for (auto& context : m_contexts)
-	{
-		context->stop();
-	}
-
-	for (auto& t : m_threads)
-	{
-		if (t.joinable())
+	std::ranges::for_each(m_contexts, [](auto& context) { context->stop(); });
+	std::ranges::for_each(m_threads, [](std::thread& thread) {
+		if (thread.joinable())
 		{
-			t.join();
+			thread.join();
 		}
-	}
-
+	});
 	m_threads.clear();
 }
 

@@ -28,6 +28,7 @@
 #include <format>
 #include <memory>
 #include <mutex>
+#include <ranges>
 #include <stdexcept>
 #include <utility>
 
@@ -208,17 +209,17 @@ private:
 		m_app->Init(reload, *this);
 	}
 
-	/// Stops and destroys components in reverse slot order.
+	/// Stops all components, then destroys them, both in reverse slot order: a stop may still reach a later-slot
+	/// component.
 	void StopComponents() noexcept
 	{
-		for (size_t i = m_components.size(); i-- > 0;)
-		{
-			if (m_components[i])
+		std::ranges::for_each(std::views::reverse(m_components), [](auto& component) {
+			if (component)
 			{
-				m_components[i]->Stop();
-				m_components[i].reset();
+				component->Stop();
 			}
-		}
+		});
+		std::ranges::for_each(std::views::reverse(m_components), [](auto& component) { component.reset(); });
 	}
 
 	template<ComponentType T>

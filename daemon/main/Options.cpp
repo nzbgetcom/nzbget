@@ -25,10 +25,12 @@
 #include <format>
 #include <algorithm>
 #include <array>
+#include <limits>
 #include "Util.h"
 #include "Options.h"
 #include "Log.h"
 #include "FileSystem.h"
+#include "ThreadPlan.h"
 
 #ifdef _WIN32
 #include "Utf8.h"
@@ -399,6 +401,8 @@ void Options::InitDefaults()
 	SetOption(TIMECORRECTION.data(), "0");
 	SetOption(PROPAGATIONDELAY.data(), "0");
 	SetOption(ARTICLECACHE.data(), "0");
+	SetOption(NETWORKTHREADS.data(), "0");
+	SetOption(DISKTHREADS.data(), "0");
 	SetOption(EVENTINTERVAL.data(), "0");
 	SetOption(SHELLOVERRIDE.data(), "");
 	SetOption(MONTHLYQUOTA.data(), "0");
@@ -676,6 +680,8 @@ void Options::InitOptions()
 	m_timeCorrection *= 60;
 	m_propagationDelay		= ParseIntValue(PROPAGATIONDELAY.data(), 10) * 60;
 	m_articleCache			= ParseIntValue(ARTICLECACHE.data(), 10);
+	m_networkThreads		= ParseIntValue(NETWORKTHREADS.data(), 10);
+	m_diskThreads			= ParseIntValue(DISKTHREADS.data(), 10);
 	m_eventInterval			= ParseIntValue(EVENTINTERVAL.data(), 10);
 	m_parBuffer				= ParseIntValue(PARBUFFER.data(), 10);
 	m_parThreads			= ParseIntValue(PARTHREADS.data(), 10);
@@ -809,6 +815,19 @@ int Options::ParseEnumValue(const char* OptName, int argc, const char * argn[], 
 	return argv[defNum];
 }
 
+void Options::ClampPoolThreads(std::string_view optName, int& threads)
+{
+	constexpr int max = static_cast<int>(async::MAX_POOL_THREADS);
+	if (0 <= threads && threads <= max)
+	{
+		return;
+	}
+	const int clamped = threads < 0 ? 0 : max;
+	ConfigError("Invalid value for option \"%.*s\": %i. Changed to %i", static_cast<int>(optName.size()), optName.data(),
+				threads, clamped);
+	threads = clamped;
+}
+
 int Options::ParseIntValue(const char* OptName, int base)
 {
 	OptEntry* optEntry = FindOption(OptName);
@@ -819,7 +838,9 @@ int Options::ParseIntValue(const char* OptName, int base)
 	}
 
 	char *endptr;
-	int val = strtol(optEntry->GetValue(), &endptr, base);
+	// Saturated to int: a value wider than int must not wrap, e.g. 4294967296 would become 0.
+	const long parsed = strtol(optEntry->GetValue(), &endptr, base);
+	int val = static_cast<int>(std::clamp<long>(parsed, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
 
 	if (endptr && *endptr != '\0')
 	{
@@ -1861,6 +1882,12 @@ void Options::CheckOptions()
 			m_configTemplate = "";
 		}
 	}
+
+	// A negative count would become a huge pool size, so out-of-range values are clamped here; the
+	// advisory for counts above the core count is reported by SystemHealthCheck.
+	ClampPoolThreads(NETWORKTHREADS, m_networkThreads);
+	ClampPoolThreads(DISKTHREADS, m_diskThreads);
+	ClampPoolThreads(PARTHREADS, m_parThreads);
 
 	if (m_articleCache < 0)
 	{

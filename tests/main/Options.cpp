@@ -22,11 +22,19 @@
 #include "nzbget.h"
 
 #include "boost/test/unit_test.hpp"
+#include <algorithm>
 #include <fstream>
+#include <iterator>
+#include <string_view>
 #include <iostream>
+#include <numeric>
+#include <regex>
+#include <string>
+#include <vector>
 #include "Options.h"
 #include "FeedInfo.h"
 #include "FileSystem.h"
+#include "ThreadPlan.h"
 
 std::ostream& operator<<(std::ostream& os, FeedInfo::CategorySource categorySource)
 {
@@ -388,6 +396,140 @@ BOOST_AUTO_TEST_CASE(ToolPathOptionIgnoresSurroundingBlanks)
 
 	std::error_code ec;
 	fs::remove(tool, ec);
+}
+
+BOOST_AUTO_TEST_CASE(ThreadOptionsDefaultToAutomatic)
+{
+	Options options(nullptr, nullptr);
+
+	BOOST_CHECK_EQUAL(options.GetNetworkThreads(), 0);
+	BOOST_CHECK_EQUAL(options.GetDiskThreads(), 0);
+}
+
+BOOST_AUTO_TEST_CASE(ThreadOptionsAreClampedToPoolLimit)
+{
+	Options::CmdOptList cmdOpts;
+	cmdOpts.push_back("NetworkThreads=1000");
+	cmdOpts.push_back("DiskThreads=-3");
+	cmdOpts.push_back("ParThreads=1000");
+	Options options(&cmdOpts, nullptr);
+
+	BOOST_CHECK_EQUAL(options.GetNetworkThreads(), static_cast<int>(async::MAX_POOL_THREADS));
+	BOOST_CHECK_EQUAL(options.GetDiskThreads(), 0);
+	BOOST_CHECK_EQUAL(options.GetParThreads(), static_cast<int>(async::MAX_POOL_THREADS));
+}
+
+// A value wider than int saturates and then clamps; it must not wrap to 0, which would mean automatic.
+BOOST_AUTO_TEST_CASE(ThreadOptionOutOfIntRangeIsClampedNotWrapped)
+{
+	Options::CmdOptList cmdOpts;
+	cmdOpts.push_back("NetworkThreads=4294967296");
+	Options options(&cmdOpts, nullptr);
+
+	BOOST_CHECK_EQUAL(options.GetNetworkThreads(), static_cast<int>(async::MAX_POOL_THREADS));
+}
+
+BOOST_AUTO_TEST_CASE(ThreadOptionNotANumberFallsBackToAutomatic)
+{
+	Options::CmdOptList cmdOpts;
+	cmdOpts.push_back("DiskThreads=abc");
+	Options options(&cmdOpts, nullptr);
+
+	BOOST_CHECK_EQUAL(options.GetDiskThreads(), 0);
+}
+
+// The range in each option's comment is documentation for users; it must match the clamp applied at load.
+BOOST_AUTO_TEST_CASE(ShippedConfigDocumentsThreadRangeAndAutomaticDefault)
+{
+	std::ifstream in(std::string(NZBGET_SOURCE_DIR) + "/nzbget.conf");
+	BOOST_REQUIRE(in.is_open());
+	std::vector<std::string> lines;
+	for (std::string line; std::getline(in, line);)
+	{
+		lines.push_back(line);
+	}
+	const std::regex range(R"(\(0-(\d+)\))");
+
+	for (const char* key : {"NetworkThreads", "DiskThreads"})
+	{
+		const std::string assignment = std::string(key) + "=";
+		const auto option =
+			std::ranges::find_if(lines, [&](const std::string& line) { return line.starts_with(assignment); });
+		BOOST_REQUIRE(option != lines.end());
+		BOOST_CHECK_EQUAL(*option, assignment + "0");
+
+		auto first = option;
+		while (first != lines.begin() && (first - 1)->starts_with('#'))
+		{
+			--first;
+		}
+		const std::string comment = std::accumulate(first, option, std::string(),
+													[](std::string joined, const std::string& line) { return joined + line + "\n"; });
+		std::smatch match;
+		BOOST_REQUIRE(std::regex_search(comment, match, range));
+		BOOST_CHECK_EQUAL(std::stoul(match[1].str()), async::MAX_POOL_THREADS);
+		BOOST_CHECK(comment.find("capped at the number of server connections") != std::string::npos);
+	}
+}
+
+// The WebUI texts repeat the option comments, so they must describe the same rule.
+BOOST_AUTO_TEST_CASE(ShippedLocalesDescribeThreadOptions)
+{
+	std::ifstream in(std::string(NZBGET_SOURCE_DIR) + "/webui/locales.source.json");
+	BOOST_REQUIRE(in.is_open());
+	const std::string locales((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+	for (const char* key : {"config_desc_networkthreads", "config_desc_diskthreads"})
+	{
+		const size_t entry = locales.find(std::string("\"") + key + "\"");
+		BOOST_REQUIRE(entry != std::string::npos);
+		const std::string block = locales.substr(entry, locales.find('}', entry) - entry);
+		BOOST_CHECK(block.find("capped at the number of server connections") != std::string::npos);
+	}
+}
+
+// The WebUI shows an option under the section header it sits below in the shipped config.
+BOOST_AUTO_TEST_CASE(ShippedConfigPlacesParThreadsInPerformance)
+{
+	std::ifstream in(std::string(NZBGET_SOURCE_DIR) + "/nzbget.conf");
+	BOOST_REQUIRE(in.is_open());
+	std::vector<std::string> lines;
+	for (std::string line; std::getline(in, line);)
+	{
+		lines.push_back(line);
+	}
+	const auto header = [&lines](std::string_view name)
+	{
+		return std::ranges::find_if(lines, [name](const std::string& line)
+									{ return line.starts_with("### ") && line.find(name) != std::string::npos; });
+	};
+	const auto performance = header("PERFORMANCE");
+	const auto extensions = header("EXTENSION SCRIPTS");
+	const auto parThreads =
+		std::ranges::find_if(lines, [](const std::string& line) { return line.starts_with("ParThreads="); });
+	BOOST_REQUIRE(performance != lines.end());
+	BOOST_REQUIRE(extensions != lines.end());
+	BOOST_REQUIRE(parThreads != lines.end());
+	BOOST_CHECK(performance < parThreads);
+	BOOST_CHECK(parThreads < extensions);
+
+	auto first = parThreads;
+	while (first != lines.begin() && (first - 1)->starts_with('#'))
+	{
+		--first;
+	}
+	const std::string comment = std::accumulate(first, parThreads, std::string(),
+												[](std::string joined, const std::string& line) { return joined + line + "\n"; });
+	std::smatch match;
+	BOOST_REQUIRE(std::regex_search(comment, match, std::regex(R"(\(0-(\d+)\))")));
+	BOOST_CHECK_EQUAL(std::stoul(match[1].str()), async::MAX_POOL_THREADS);
+}
+
+BOOST_AUTO_TEST_CASE(ShippedLocalesNameThePerformanceSection)
+{
+	std::ifstream in(std::string(NZBGET_SOURCE_DIR) + "/webui/locales.source.json");
+	BOOST_REQUIRE(in.is_open());
+	const std::string locales((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+	BOOST_CHECK(locales.find("\"config_section_performance\"") != std::string::npos);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

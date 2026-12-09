@@ -24,6 +24,7 @@
 #include "Util.h"
 #include "Log.h"
 #include <openssl/sha.h>
+#include <system_error>
 
 #ifdef WIN32
 #include "utf8.h"
@@ -45,11 +46,13 @@ static void SetCloseOnExecFile(FILE* file)
 
 CString FileSystem::GetLastErrorMessage()
 {
+	// The GNU strerror_r may return a static string and leave the buffer untouched, so take the returned text.
+	const int err = errno;
 	BString<1024> msg;
-	strerror_r(errno, msg, msg.Capacity());
+	msg = std::generic_category().message(err).c_str();
 
 #ifdef WIN32
-	if (!errno)
+	if (!err)
 	{
 		FormatMessage(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
 			nullptr, GetLastError(), MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
@@ -699,8 +702,18 @@ std::string FileSystem::SanitizeRelativePath(std::string_view path)
 	return clean;
 }
 
-CString FileSystem::MakeUniqueFilename(const char* destDir, const char* basename)
+CString FileSystem::MakeUniqueFilename(const char* destDir, const char* rawBasename)
 {
+	// NZB names use '/' as the separator. Windows needs its own to form a path; on POSIX '\' is a name character.
+	std::string normalized = rawBasename;
+#ifdef WIN32
+	NormalizePathSeparators(normalized.data());
+#endif
+	const char* basename = normalized.c_str();
+	// The leaf starts after the last '/' of the NZB name; the normalized copy has the same offsets.
+	const char* rawLeaf = strrchr(rawBasename, '/');
+	const int leafStart = rawLeaf ? static_cast<int>(rawLeaf - rawBasename) + 1 : 0;
+
 	CString result;
 	result.Format("%s%c%s", destDir, PATH_SEPARATOR, basename);
 
@@ -709,8 +722,10 @@ CString FileSystem::MakeUniqueFilename(const char* destDir, const char* basename
 	{
 		dupeNumber++;
 
-		const char* extension = strrchr(basename, '.');
-		if (extension && extension != basename)
+		// The extension belongs to the leaf: a dot in a subdirectory name is not one.
+		const char* leaf = basename + leafStart;
+		const char* extension = strrchr(leaf, '.');
+		if (extension && extension != leaf)
 		{
 			BString<1024> filenameWithoutExt = basename;
 			int end = (int)(extension - basename);
@@ -719,7 +734,7 @@ CString FileSystem::MakeUniqueFilename(const char* destDir, const char* basename
 			if (!strcasecmp(extension, ".par2"))
 			{
 				char* volExtension = strrchr(filenameWithoutExt, '.');
-				if (volExtension && volExtension != filenameWithoutExt &&
+				if (volExtension && static_cast<int>(volExtension - filenameWithoutExt) > leafStart &&
 					!strncasecmp(volExtension, ".vol", 4))
 				{
 					*volExtension = '\0';

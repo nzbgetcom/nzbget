@@ -24,6 +24,7 @@
 #include <atomic>
 #include <csignal>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -56,6 +57,46 @@ public:
 	void Stop() noexcept override {}
 };
 
+std::vector<std::string> g_order;
+bool g_diskDestroyed = false;
+bool g_nntpDestroyed = false;
+
+class OrderNntp final : public ::async::Component
+{
+public:
+	~OrderNntp() override
+	{
+		g_nntpDestroyed = true;
+		g_order.push_back("destroy:nntp");
+	}
+	void Stop() noexcept override { g_order.push_back("stop:nntp"); }
+};
+
+class OrderNetwork final : public ::async::Component
+{
+public:
+	~OrderNetwork() override { g_order.push_back("destroy:network"); }
+	void Stop() noexcept override
+	{
+		g_order.push_back("stop:network");
+		g_order.push_back(g_diskDestroyed ? "network-stop:disk-destroyed" : "network-stop:disk-alive");
+	}
+};
+
+class OrderDisk final : public ::async::Component
+{
+public:
+	~OrderDisk() override
+	{
+		g_diskDestroyed = true;
+		g_order.push_back("destroy:disk");
+	}
+	void Stop() noexcept override
+	{
+		g_order.push_back("stop:disk");
+		g_order.push_back(g_nntpDestroyed ? "disk-stop:nntp-destroyed" : "disk-stop:nntp-alive");
+	}
+};
 }
 
 namespace async
@@ -69,6 +110,21 @@ template<> struct ComponentTraits<BrokenComponent>
 {
 	static constexpr ComponentId Id = ComponentId::Network;
 	static constexpr std::string_view Name = "broken";
+};
+template <> struct ComponentTraits<OrderNetwork>
+{
+	static constexpr ComponentId Id = ComponentId::Network;
+	static constexpr std::string_view Name = "order-network";
+};
+template <> struct ComponentTraits<OrderDisk>
+{
+	static constexpr ComponentId Id = ComponentId::Disk;
+	static constexpr std::string_view Name = "order-disk";
+};
+template <> struct ComponentTraits<OrderNntp>
+{
+	static constexpr ComponentId Id = ComponentId::Nntp;
+	static constexpr std::string_view Name = "order-nntp";
 };
 }
 
@@ -370,6 +426,35 @@ BOOST_AUTO_TEST_CASE(Runtime_ComponentFailureIsReportedWithItsName)
 		BOOST_CHECK_EQUAL(std::string(e.what()), "'broken' component failed to start: boom");
 	}
 	BOOST_CHECK_EQUAL(FakeApp::runs.load(), 0);
+}
+
+class OrderApp
+{
+public:
+	void Init(bool, ::async::Runtime<OrderApp>& runtime)
+	{
+		runtime.AddComponent<OrderNetwork>();
+		runtime.AddComponent<OrderDisk>();
+		runtime.AddComponent<OrderNntp>();
+	}
+
+	void Run() {}
+};
+
+// Every component is stopped before any is destroyed, and a stop still finds every later-slot component alive.
+BOOST_AUTO_TEST_CASE(Runtime_StopsAllComponentsBeforeDestroyingAny)
+{
+	g_order.clear();
+	g_diskDestroyed = false;
+	g_nntpDestroyed = false;
+	::async::Runtime<OrderApp> runtime;
+
+	runtime.Run();
+
+	const std::vector<std::string> expected{
+		"stop:nntp",	"stop:disk",	"disk-stop:nntp-alive", "stop:network", "network-stop:disk-alive",
+		"destroy:nntp", "destroy:disk", "destroy:network"};
+	BOOST_CHECK(g_order == expected);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
