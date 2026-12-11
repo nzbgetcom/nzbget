@@ -1,5 +1,5 @@
 # build stage
-FROM alpine:3.22.2 AS build
+FROM alpine:3.24.4 AS build
 
 # args
 ARG UNRAR7_NATIVE=false
@@ -82,7 +82,7 @@ RUN \
   /app/nzbget/share/nzbget/nzbget.conf
 
 # runtime stage
-FROM alpine:3.22.2
+FROM alpine:3.24.4
 ARG NZBGET_RELEASE=develop
 
 # labels
