@@ -1663,7 +1663,7 @@ var LimitDialog = (new function($)
 			var selected = checkedRows[server.ID] !== undefined;
 			if (server.Active != selected)
 			{
-				servers.push([server.ID, selected]);
+				servers.push(server.ID, selected);
 			}
 		}
 
@@ -1737,11 +1737,11 @@ var LimitDialog = (new function($)
 		for (var i=0; i < Status.status.NewsServers.length; i++)
 		{
 			var server = Status.status.NewsServers[i];
-			var defActive = Options.option('Server' + (i + 1) + '.Active') === 'yes';
+			var defActive = Options.option('Server' + server.ID + '.Active') === 'yes';
 			var newActive = limited ? true : defActive;
 			if (server.Active != newActive)
 			{
-				servers.push([server.ID, newActive]);
+				servers.push(server.ID, newActive);
 			}
 		}
 
