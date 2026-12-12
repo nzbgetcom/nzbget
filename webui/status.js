@@ -1737,7 +1737,7 @@ var LimitDialog = (new function($)
 		for (var i=0; i < Status.status.NewsServers.length; i++)
 		{
 			var server = Status.status.NewsServers[i];
-			var defActive = Options.option('Server' + (i + 1) + '.Active') === 'yes';
+			var defActive = Options.option('Server' + server.ID + '.Active') === 'yes';
 			var newActive = limited ? true : defActive;
 			if (server.Active != newActive)
 			{
