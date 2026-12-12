@@ -199,7 +199,7 @@ var History = (new function($)
 			var kind = hist.Kind;
 			hist.status = HistoryUI.buildStatusText(hist);
 			hist.name = hist.Name;
-			hist.size = kind === 'URL' && hist.FileSizeLo == 0 && hist.FileSizeHi == 0 ? '' : Util.formatSizeMB(hist.FileSizeMB);
+			hist.size = kind === 'URL' && hist.FileSizeLo == 0 && hist.FileSizeHi == 0 ? '' : Util.formatSizeMB(hist.FileSizeMB, hist.FileSizeLo);
 			hist.sizemb = hist.FileSizeMB;
 			hist.sizegb = hist.FileSizeMB / 1024;
 			hist.time = Util.formatDateTime(hist.HistoryTime + UISettings.timeZoneCorrection*60*60);
