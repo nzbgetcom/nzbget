@@ -54,10 +54,10 @@ class NntpServer : public Thread
 public:
 	NntpServer(int id, const char* host, int port, const char* secureCert,
 		const char* secureKey, const char* dataDir, const char* cacheDir,
-		int latency, int speed, NntpCache* cache) :
+		int latency, int pipelineDepth, int speed, NntpCache* cache) :
 		m_id(id), m_host(host), m_port(port), m_secureCert(secureCert),
 		m_secureKey(secureKey), m_dataDir(dataDir), m_cacheDir(cacheDir),
-		m_latency(latency), m_speed(speed), m_cache(cache) {}
+		m_latency(latency), m_pipelineDepth(pipelineDepth), m_speed(speed), m_cache(cache) {}
 	virtual void Run();
 	virtual void Stop();
 
@@ -71,6 +71,7 @@ private:
 	CString m_dataDir;
 	CString m_cacheDir;
 	int m_latency;
+	int m_pipelineDepth;
 	int m_speed;
 	NntpCache* m_cache;
 };
