@@ -54,6 +54,8 @@ public:
 	void Close();
 	int Send(const char* buffer, int size);
 	int Recv(char* buffer, int size);
+	// Decrypted bytes already read from the socket and waiting for Recv.
+	int Pending();
 	void SetSuppressErrors(bool suppressErrors) { m_suppressErrors = suppressErrors; }
 
 protected:

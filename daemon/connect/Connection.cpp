@@ -897,6 +897,34 @@ void Connection::ReadBuffer(char** buffer, int *bufLen)
 	m_bufAvail = 0;
 }
 
+bool Connection::HasBufferedInput()
+{
+	return m_bufAvail > 0 || (m_tlsSocket && m_tlsSocket->Pending() > 0);
+}
+
+bool Connection::WaitReadable(int timeoutMs)
+{
+	if (HasBufferedInput() || m_socket == INVALID_SOCKET)
+	{
+		return true;
+	}
+
+#ifndef WIN32
+	// FD_SET cannot represent these descriptors; let the read use the socket timeout instead.
+	if (m_socket >= FD_SETSIZE)
+	{
+		return true;
+	}
+#endif
+
+	fd_set rset;
+	FD_ZERO(&rset);
+	FD_SET(m_socket, &rset);
+	timeval ts{ timeoutMs / 1000, (timeoutMs % 1000) * 1000 };
+	// An error also returns true: the following read reports it.
+	return select((int)m_socket + 1, &rset, nullptr, nullptr, timeoutMs < 0 ? nullptr : &ts) != 0;
+}
+
 void Connection::Cancel()
 {
 	debug("Cancelling connection");

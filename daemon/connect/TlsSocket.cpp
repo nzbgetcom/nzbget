@@ -267,6 +267,11 @@ int TlsSocket::Send(const char* buffer, int size)
 	return m_retCode;
 }
 
+int TlsSocket::Pending()
+{
+	return SSL_pending(m_session.get());
+}
+
 int TlsSocket::Recv(char* buffer, int size)
 {
 	m_retCode = SSL_read(m_session.get(), buffer, size);

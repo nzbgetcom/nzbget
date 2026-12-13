@@ -26,15 +26,44 @@
 #include "YEncoder.h"
 #include "OpenSSL.h"
 
+#include <chrono>
+#include <deque>
+#include <thread>
+
+// Same receive timeout as accepted sockets: an idle client is dropped after it.
+constexpr int IDLE_TIMEOUT_MS = 10000;
+
+static bool IsQuit(const char* line)
+{
+	return !strcasecmp(line, "QUIT");
+}
+
+static bool IsQuitWithArguments(const char* line)
+{
+	return !strncasecmp(line, "QUIT", 4) && (line[4] == ' ' || line[4] == '\t');
+}
+
+static bool IsArticleCommand(const char* line)
+{
+	return !strncasecmp(line, "ARTICLE ", 8) || !strncasecmp(line, "BODY ", 5) || !strncasecmp(line, "STAT ", 5);
+}
+
+struct NntpCommand
+{
+	std::string line;
+	std::chrono::steady_clock::time_point arrived;
+};
+
 class NntpProcessor : public Thread
 {
 public:
 	NntpProcessor(int id, int serverId, const char* dataDir, const char* cacheDir,
-		const char* secureCert, const char* secureKey, int latency, int speed, NntpCache* cache) :
+		const char* secureCert, const char* secureKey, int latency, int pipelineDepth,
+		int speed, NntpCache* cache) :
 		m_id(id), m_serverId(serverId), m_dataDir(dataDir), m_cacheDir(cacheDir),
 		m_secureCert(secureCert), m_secureKey(secureKey), m_latency(latency),
-		m_speed(speed), m_messageid(nullptr), m_part(0), m_offset(0), m_size(0),
-		m_sendHeaders(false), m_sendStat(false), m_start(0), m_cache(cache) {}
+		m_pipelineDepth(pipelineDepth), m_speed(speed), m_messageid(nullptr), m_part(0),
+		m_offset(0), m_size(0), m_sendHeaders(false), m_sendStat(false), m_start(0), m_cache(cache) {}
 	~NntpProcessor()
 	{
 		m_connection->Disconnect();
@@ -53,6 +82,7 @@ private:
 	const char* m_secureCert;
 	const char* m_secureKey;
 	int m_latency;
+	int m_pipelineDepth;
 	int m_speed;
 	const char* m_messageid;
 	CString m_filename;
@@ -64,6 +94,9 @@ private:
 	int64 m_start;
 	NntpCache* m_cache;
 
+	void Serve();
+	bool ReadCommand(CharBuffer& buf, NntpCommand& command);
+	bool Answer(const NntpCommand& command); // true when the session must end (QUIT)
 	void ServArticle();
 	void SendSegment();
 	bool ServerInList(const char* servList);
@@ -117,7 +150,7 @@ void NntpServer::Run()
 		}
 		
 		NntpProcessor* commandThread = new NntpProcessor(num++, m_id, m_dataDir,
-			m_cacheDir, m_secureCert, m_secureKey, m_latency, m_speed, m_cache);
+			m_cacheDir, m_secureCert, m_secureKey, m_latency, m_pipelineDepth, m_speed, m_cache);
 		commandThread->SetAutoDestroy(true);
 		commandThread->SetConnection(std::move(acceptedConnection));
 		commandThread->Start();
@@ -158,61 +191,144 @@ void NntpProcessor::Run()
 	info("%s [%i] Incoming connection from: %s", *Util::FormatTime(Util::CurrentTime()),m_id, m_connection->GetHost() );
 	m_connection->WriteLine("200 Welcome (NServ)\r\n");
 
-	CharBuffer buf(1024);
-	int bytesRead = 0;
-	while (CString line = m_connection->ReadLine(buf, 1024, &bytesRead))
-	{
-		line.TrimRight();
-		detail("%s [%i] Received: %s", *Util::FormatTime(Util::CurrentTime()), m_id, *line);
-
-		if (!strncasecmp(line, "ARTICLE ", 8))
-		{
-			m_messageid = line + 8;
-			m_sendHeaders = true;
-			m_sendStat = false;
-			ServArticle();
-		}
-		else if (!strncasecmp(line, "BODY ", 5))
-		{
-			m_messageid = line + 5;
-			m_sendHeaders = false;
-			m_sendStat = false;
-			ServArticle();
-		}
-		else if (!strncasecmp(line, "STAT ", 5))
-		{
-			m_messageid = line + 5;
-			m_sendHeaders = false;
-			m_sendStat = true;
-			ServArticle();
-		}
-		else if (!strncasecmp(line, "GROUP ", 6))
-		{
-			m_connection->WriteLine(CString::FormatStr("211 0 0 0 %s\r\n", line + 6));
-		}
-		else if (!strncasecmp(line, "AUTHINFO USER", 13))
-		{
-			m_connection->WriteLine("381 Enter passphrase\r\n");
-		}
-		else if (!strncasecmp(line, "AUTHINFO PASS", 13))
-		{
-			m_connection->WriteLine("281 Authentication accepted\r\n");
-		}
-		else if (!strcasecmp(line, "QUIT"))
-		{
-			detail("%s [%i] Closing connection", *Util::FormatTime(Util::CurrentTime()), m_id);
-			m_connection->WriteLine("205 Connection closing\r\n");
-			break;
-		}
-		else
-		{
-			warn("[%i] Unknown command: %s", m_id, *line);
-			m_connection->WriteLine("500 Unknown command\r\n");
-		}
-	}
+	Serve();
 
 	m_connection->SetGracefull(true);
 	m_connection->Disconnect();
+}
+
+void NntpProcessor::Serve()
+{
+	CharBuffer buf(1024);
+	std::deque<NntpCommand> unanswered; // read, not yet answered, in arrival order
+	bool inputEnded = false;
+	auto hasRoom = [&] { return (int)unanswered.size() < m_pipelineDepth; };
+
+	while (true)
+	{
+		while (!inputEnded && hasRoom() && m_connection->WaitReadable(0))
+		{
+			NntpCommand command;
+			if (!ReadCommand(buf, command))
+			{
+				inputEnded = true;
+				break;
+			}
+			bool quit = IsQuit(command.line.c_str());
+			unanswered.push_back(std::move(command));
+			if (quit)
+			{
+				// Nothing behind QUIT is read; it stays in the connection buffer.
+				inputEnded = true;
+				break;
+			}
+		}
+
+		if (unanswered.empty())
+		{
+			if (inputEnded || !m_connection->WaitReadable(IDLE_TIMEOUT_MS))
+			{
+				break;
+			}
+			continue;
+		}
+
+		const NntpCommand& front = unanswered.front();
+		auto due = front.arrived;
+		if (IsArticleCommand(front.line.c_str()))
+		{
+			due += std::chrono::milliseconds(m_latency);
+		}
+		auto now = std::chrono::steady_clock::now();
+		if (now < due)
+		{
+			if (!inputEnded && hasRoom())
+			{
+				// A command may arrive before the due time; its latency starts when it is read.
+				auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(due - now).count();
+				m_connection->WaitReadable((int)remaining + 1);
+				continue;
+			}
+			std::this_thread::sleep_until(due);
+		}
+
+		bool quit = Answer(front);
+		unanswered.pop_front();
+		if (quit || m_connection->GetStatus() != Connection::csConnected)
+		{
+			break;
+		}
+	}
+}
+
+bool NntpProcessor::ReadCommand(CharBuffer& buf, NntpCommand& command)
+{
+	if (!m_connection->ReadLine(buf, 1024, nullptr))
+	{
+		return false;
+	}
+	std::string line(static_cast<char*>(buf));
+	Util::TrimRight(line);
+	detail("%s [%i] Received: %s", *Util::FormatTime(Util::CurrentTime()), m_id, line.c_str());
+	command.line = std::move(line);
+	command.arrived = std::chrono::steady_clock::now();
+	return true;
+}
+
+bool NntpProcessor::Answer(const NntpCommand& command)
+{
+	const char* line = command.line.c_str();
+
+	if (!strncasecmp(line, "ARTICLE ", 8))
+	{
+		m_messageid = line + 8;
+		m_sendHeaders = true;
+		m_sendStat = false;
+		ServArticle();
+	}
+	else if (!strncasecmp(line, "BODY ", 5))
+	{
+		m_messageid = line + 5;
+		m_sendHeaders = false;
+		m_sendStat = false;
+		ServArticle();
+	}
+	else if (!strncasecmp(line, "STAT ", 5))
+	{
+		m_messageid = line + 5;
+		m_sendHeaders = false;
+		m_sendStat = true;
+		ServArticle();
+	}
+	else if (!strncasecmp(line, "GROUP ", 6))
+	{
+		m_connection->WriteLine(("211 0 0 0 " + std::string(line + 6) + "\r\n").c_str());
+	}
+	else if (!strncasecmp(line, "AUTHINFO USER", 13))
+	{
+		m_connection->WriteLine("381 Enter passphrase\r\n");
+	}
+	else if (!strncasecmp(line, "AUTHINFO PASS", 13))
+	{
+		m_connection->WriteLine("281 Authentication accepted\r\n");
+	}
+	else if (IsQuit(line))
+	{
+		detail("%s [%i] Closing connection", *Util::FormatTime(Util::CurrentTime()), m_id);
+		m_connection->WriteLine("205 Connection closing\r\n");
+		return true;
+	}
+	else if (IsQuitWithArguments(line))
+	{
+		m_connection->WriteLine("501 Syntax error\r\n");
+	}
+	else
+	{
+		warn("[%i] Unknown command: %s", m_id, line);
+		m_connection->WriteLine("500 Unknown command\r\n");
+	}
+
+	return false;
 }
 
 /* 
@@ -233,11 +349,6 @@ where:
 void NntpProcessor::ServArticle()
 {
 	detail("%s [%i] Serving: %s", *Util::FormatTime(Util::CurrentTime()), m_id, m_messageid);
-
-	if (m_latency)
-	{
-		Util::Sleep(m_latency);
-	}
 
 	bool ok = false;
 

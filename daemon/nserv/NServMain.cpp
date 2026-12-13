@@ -30,6 +30,22 @@
 #include "NzbGenerator.h"
 #include "Options.h"
 
+#include <cerrno>
+
+// The whole string must be a number in [min, max].
+static bool ParseIntInRange(const char* text, int min, int max, int& value)
+{
+	char* end = nullptr;
+	errno = 0;
+	long parsed = strtol(text, &end, 10);
+	if (end == text || *end != '\0' || errno == ERANGE || parsed < min || parsed > max)
+	{
+		return false;
+	}
+	value = (int)parsed;
+	return true;
+}
+
 struct NServOpts
 {
 	CString dataDir;
@@ -45,6 +61,7 @@ struct NServOpts
 	int segmentSize;
 	bool quit;
 	int latency;
+	int pipelineDepth;
 	int speed;
 	bool memCache;
 	bool paramError;
@@ -115,7 +132,7 @@ int NServMain(int argc, char* argv[])
 	{
 		instances.emplace_back(std::make_unique<NntpServer>(i + 1, opts.bindAddress,
 			opts.firstPort + i, opts.secureCert, opts.secureKey, opts.dataDir, opts.cacheDir,
-			opts.latency, opts.speed, opts.memCache ? &cache : nullptr));
+			opts.latency, opts.pipelineDepth, opts.speed, opts.memCache ? &cache : nullptr));
 		instances.back()->Start();
 	}
 
@@ -156,7 +173,8 @@ void NServPrintUsage(const char* com)
 		"    -p <port>       - port number for the first instance (default is 6791)\n"
 		"    -s <cert> <key> - paths to SSL certificate and key files\n"
 		"    -v <verbose>    - verbosity level 0..3 (default is 2)\n"
-		"    -w <msec>       - response latency (in milliseconds)\n"
+		"    -w <msec>       - response latency, 0..60000 (in milliseconds)\n"
+		"    -P <depth>      - pipelined commands read ahead, 1..64 (default is 1: pipelining off)\n"
 		"    -r <KB/s>       - speed throttling (in kilobytes per second)\n"
 		"    -z <seg-size>   - generate nzbs for all files in data-dir (size in bytes)\n"
 		"    -q              - quit after generating nzbs (in combination with -z)\n"
@@ -172,12 +190,13 @@ NServOpts::NServOpts(int argc, char* argv[], Options::CmdOptList& cmdOpts)
 	segmentSize = 500000;
 	quit = false;
 	latency = 0;
+	pipelineDepth = 1;
 	memCache = false;
 	speed = 0;
 	paramError = false;
 	int verbosity = 2;
 
-	char short_options[] = "b:c:d:l:p:i:ms:v:w:r:z:q";
+	char short_options[] = "b:c:d:l:p:i:ms:v:w:P:r:z:q";
 
 	optind = 2;
 	while (true)
@@ -225,7 +244,11 @@ NServOpts::NServOpts(int argc, char* argv[], Options::CmdOptList& cmdOpts)
 				break;
 
 			case 'w':
-				latency = atoi(optind > argc ? "0" : argv[optind - 1]);
+				paramError |= !ParseIntInRange(optarg, 0, 60000, latency);
+				break;
+
+			case 'P':
+				paramError |= !ParseIntInRange(optarg, 1, 64, pipelineDepth);
 				break;
 
 			case 'r':
