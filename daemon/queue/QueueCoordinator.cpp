@@ -245,6 +245,12 @@ void QueueCoordinator::Run()
 						fileInfo->GetNzbInfo()->GetName(), fileInfo->GetNzbInfo()->GetDesiredServerId());
 				}
 			}
+
+			if (!articeDownloadsRunning)
+			{
+				std::lock_guard<std::mutex> guard(m_waitMutex);
+				m_hasMoreJobs = false;
+			}
 		}
 
 		if (!downloadsChecked)
@@ -352,10 +358,31 @@ void QueueCoordinator::AdjustDownloadsLimit()
 	// two extra threads for completing files (when connections are not needed)
 	int downloadsLimit = 2;
 
-	// allow one thread per 0-level (main) and 1-level (backup) server connection
+	int firstLevel = 0;
+	while (firstLevel <= g_ServerPool->GetMaxNormLevel())
+	{
+		bool hasUsable = false;
+		for (NewsServer* newsServer : g_ServerPool->GetServers())
+		{
+			if (newsServer->GetNormLevel() == firstLevel &&
+				newsServer->GetActive() && !newsServer->GetQuotaReached() &&
+				newsServer->GetMaxConnections() > 0)
+			{
+				hasUsable = true;
+				break;
+			}
+		}
+		if (hasUsable)
+		{
+			break;
+		}
+		firstLevel++;
+	}
+
+	// allow one thread per primary and first-backup active server connection
 	for (NewsServer* newsServer : g_ServerPool->GetServers())
 	{
-		if ((newsServer->GetNormLevel() == 0 || newsServer->GetNormLevel() == 1) &&
+		if ((newsServer->GetNormLevel() == firstLevel || newsServer->GetNormLevel() == firstLevel + 1) &&
 			newsServer->GetActive() && !newsServer->GetQuotaReached())
 		{
 			downloadsLimit += newsServer->GetMaxConnections();

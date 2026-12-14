@@ -362,20 +362,123 @@ BOOST_AUTO_TEST_CASE(ServerQuotaReachedTest)
 	serv1->SetQuotaReached(true);
 	pool.Changed();
 
-	// Level 0 should now yield no connections from serv1, and serv2 should normalize or be used
+	// Requesting serv1 specifically must not substitute serv2
 	BOOST_CHECK(pool.GetConnection(0, serv1, nullptr) == nullptr);
-	NntpConnection* conFallback = pool.GetConnection(serv2->GetNormLevel(), nullptr, nullptr);
+	// Requesting a level-0 connection with no wantServer must fail over to level-1 serv2
+	NntpConnection* conFallback = pool.GetConnection(0, nullptr, nullptr);
 	BOOST_REQUIRE(conFallback != nullptr);
 	BOOST_CHECK(conFallback->GetNewsServer() == serv2);
+	// Once serv2's single connection is busy, another request must return nullptr
+	BOOST_CHECK(pool.GetConnection(0, nullptr, nullptr) == nullptr);
 	pool.FreeConnection(conFallback, false);
 
-	// Lifting quota restores serv1 connections
+	// Lifting quota restores serv1 connections on level 0
 	serv1->SetQuotaReached(false);
 	pool.Changed();
-	NntpConnection* conRestored = pool.GetConnection(0, serv1, nullptr);
+	NntpConnection* conRestored = pool.GetConnection(0, nullptr, nullptr);
 	BOOST_REQUIRE(conRestored != nullptr);
 	BOOST_CHECK(conRestored->GetNewsServer() == serv1);
 	pool.FreeConnection(conRestored, false);
+}
+
+BOOST_AUTO_TEST_CASE(ServerQuotaPartialLevelTest)
+{
+	ServerPool pool;
+	AddTestServer(&pool, 1, true, 0, false, 0, 2);
+	AddTestServer(&pool, 2, true, 0, false, 0, 2);
+	AddTestServer(&pool, 3, true, 1, false, 0, 2);
+	pool.InitConnections();
+
+	NewsServer* serv1 = pool.GetServers()->at(0).get();
+	NewsServer* serv2 = pool.GetServers()->at(1).get();
+
+	// Only serv1 reaches quota on level 0; serv2 remains active on level 0
+	serv1->SetQuotaReached(true);
+	pool.Changed();
+
+	NntpConnection* con1 = pool.GetConnection(0, nullptr, nullptr);
+	NntpConnection* con2 = pool.GetConnection(0, nullptr, nullptr);
+	BOOST_REQUIRE(con1 != nullptr);
+	BOOST_REQUIRE(con2 != nullptr);
+	BOOST_CHECK(con1->GetNewsServer() == serv2);
+	BOOST_CHECK(con2->GetNewsServer() == serv2);
+
+	// Both connections on serv2 are busy; must wait on level 0 instead of jumping to level 1
+	BOOST_CHECK(pool.GetConnection(0, nullptr, nullptr) == nullptr);
+
+	pool.FreeConnection(con1, false);
+	pool.FreeConnection(con2, false);
+}
+
+BOOST_AUTO_TEST_CASE(ServerQuotaAllExhaustedTest)
+{
+	ServerPool pool;
+	AddTestServer(&pool, 1, true, 0, false, 0, 2);
+	AddTestServer(&pool, 2, true, 1, false, 0, 2);
+	pool.InitConnections();
+
+	NewsServer* serv1 = pool.GetServers()->at(0).get();
+	NewsServer* serv2 = pool.GetServers()->at(1).get();
+
+	serv1->SetQuotaReached(true);
+	serv2->SetQuotaReached(true);
+	pool.Changed();
+
+	BOOST_CHECK(pool.GetConnection(0, nullptr, nullptr) == nullptr);
+	BOOST_CHECK(pool.GetConnection(-1, nullptr, nullptr) == nullptr);
+}
+
+BOOST_AUTO_TEST_CASE(ServerQuotaDoesNotBypassInactiveLevel0Test)
+{
+	ServerPool pool;
+	AddTestServer(&pool, 1, false, 0, false, 0, 2);
+	AddTestServer(&pool, 2, true, 1, false, 0, 2);
+	pool.InitConnections();
+
+	// Manually deactivated level-0 server must still prevent backup level-1 from acting as main
+	BOOST_CHECK(pool.GetConnection(0, nullptr, nullptr) == nullptr);
+}
+
+BOOST_AUTO_TEST_CASE(ServerQuotaMidDownloadFailoverTest)
+{
+	ServerPool pool;
+	AddTestServer(&pool, 1, true, 0, false, 0, 2);
+	AddTestServer(&pool, 2, true, 1, false, 0, 1);
+	AddTestServer(&pool, 3, true, 2, false, 0, 1);
+	pool.InitConnections();
+
+	NewsServer* serv1 = pool.GetServers()->at(0).get();
+	NewsServer* serv2 = pool.GetServers()->at(1).get();
+	NewsServer* serv3 = pool.GetServers()->at(2).get();
+
+	// Simulate an in-flight download on level-0 serv1
+	NntpConnection* inFlight = pool.GetConnection(0, nullptr, nullptr);
+	BOOST_REQUIRE(inFlight != nullptr);
+	BOOST_CHECK(inFlight->GetNewsServer() == serv1);
+
+	// serv1 reaches quota mid-download
+	serv1->SetQuotaReached(true);
+	pool.Changed();
+
+	// New download requests immediately fail over to level-1 serv2
+	NntpConnection* conL1 = pool.GetConnection(0, nullptr, nullptr);
+	BOOST_REQUIRE(conL1 != nullptr);
+	BOOST_CHECK(conL1->GetNewsServer() == serv2);
+
+	// Freeing the old in-flight serv1 connection must not re-enable serv1
+	pool.FreeConnection(inFlight, true);
+	// serv2's single connection is busy -> must wait on level 1, not jump to level 2
+	BOOST_CHECK(pool.GetConnection(0, nullptr, nullptr) == nullptr);
+	pool.FreeConnection(conL1, true);
+
+	// When level-1 serv2 also reaches quota, requests advance to level-2 serv3
+	serv2->SetQuotaReached(true);
+	pool.Changed();
+
+	NntpConnection* conL2 = pool.GetConnection(0, nullptr, nullptr);
+	BOOST_REQUIRE(conL2 != nullptr);
+	BOOST_CHECK(conL2->GetNewsServer() == serv3);
+	pool.FreeConnection(conL2, true);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

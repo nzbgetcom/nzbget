@@ -158,28 +158,52 @@ void ServerPool::InitConnections()
 }
 
 /* Returns connection from any server on a given level or nullptr if there is no free connection at the moment.
- * If all servers are blocked and all are optional a connection from the next level is returned instead.
+ * If all servers are blocked and all are optional, or all active servers have reached their quota,
+ * a connection from the next level is returned instead.
  */
 NntpConnection* ServerPool::GetConnection(int level, NewsServer* wantServer, RawServerList* ignoreServers)
 {
 	Guard guard(m_connectionsMutex);
 
-	for (; level < (int)m_levels.size() && m_levels[level] > 0; level++)
+	if (level < 0)
 	{
-		NntpConnection* connection = LockedGetConnection(level, wantServer, ignoreServers);
-		if (connection)
+		return nullptr;
+	}
+
+	for (; level < (int)m_levels.size(); level++)
+	{
+		if (m_levels[level] > 0)
 		{
-			return connection;
+			NntpConnection* connection = LockedGetConnection(level, wantServer, ignoreServers);
+			if (connection)
+			{
+				return connection;
+			}
 		}
 
+		if (wantServer)
+		{
+			return nullptr;
+		}
+
+		bool hasActiveServer = false;
 		for (NewsServer* newsServer : m_sortedServers)
 		{
 			if (newsServer->GetNormLevel() == level && newsServer->GetActive() &&
-				!newsServer->GetQuotaReached() &&
-				!(newsServer->GetOptional() && IsServerBlocked(newsServer)))
+				newsServer->GetMaxConnections() > 0)
 			{
-				return nullptr;
+				hasActiveServer = true;
+				if (!newsServer->GetQuotaReached() &&
+					!(newsServer->GetOptional() && IsServerBlocked(newsServer)))
+				{
+					return nullptr;
+				}
 			}
+		}
+
+		if (!hasActiveServer)
+		{
+			return nullptr;
 		}
 	}
 
@@ -188,7 +212,7 @@ NntpConnection* ServerPool::GetConnection(int level, NewsServer* wantServer, Raw
 
 NntpConnection* ServerPool::LockedGetConnection(int level, NewsServer* wantServer, RawServerList* ignoreServers)
 {
-	if (level >= (int)m_levels.size() || m_levels[level] == 0)
+	if (level < 0 || level >= (int)m_levels.size() || m_levels[level] == 0)
 	{
 		return nullptr;
 	}

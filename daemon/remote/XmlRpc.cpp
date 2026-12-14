@@ -3950,7 +3950,7 @@ void ResetServerVolumeXmlCommand::Execute()
 
 	if (ok)
 	{
-		g_StatMeter->IntervalCheck();
+		g_StatMeter->CheckQuota();
 	}
 
 	BuildBoolResponse(ok);
