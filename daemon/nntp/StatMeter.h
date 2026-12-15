@@ -119,6 +119,7 @@ public:
 	void CalcTotalStat(int* upTimeSec, int* dnTimeSec, int64* allBytes, bool* standBy);
 	void CalcQuotaUsage(int64& monthBytes, int64& dayBytes);
 	void IntervalCheck();
+	void CheckQuota();
 	void EnterLeaveStandBy(bool enter);
 	GuardedServerVolumes GuardServerVolumes();
 	void Save();
@@ -157,7 +158,6 @@ private:
 
 	void ResetSpeedStat();
 	void AdjustTimeOffset();
-	void CheckQuota();
 	int CalcMonthSlots(const ServerVolume& volume);
 };
 

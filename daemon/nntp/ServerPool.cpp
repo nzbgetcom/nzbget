@@ -92,7 +92,7 @@ void ServerPool::NormalizeLevels()
 	int lastLevel = minLevel;
 	for (NewsServer* newsServer : m_sortedServers)
 	{
-		if ((newsServer->GetActive() && newsServer->GetMaxConnections() > 0) ||
+		if ((newsServer->GetActive() && !newsServer->GetQuotaReached() && newsServer->GetMaxConnections() > 0) ||
 			(newsServer->GetLevel() == minLevel))
 		{
 			if (newsServer->GetLevel() != lastLevel)
@@ -129,7 +129,7 @@ void ServerPool::InitConnections()
 				m_levels.push_back(0);
 			}
 
-			if (newsServer->GetActive())
+			if (newsServer->GetActive() && !newsServer->GetQuotaReached())
 			{
 				int connections = 0;
 
@@ -158,27 +158,52 @@ void ServerPool::InitConnections()
 }
 
 /* Returns connection from any server on a given level or nullptr if there is no free connection at the moment.
- * If all servers are blocked and all are optional a connection from the next level is returned instead.
+ * If all servers are blocked and all are optional, or all active servers have reached their quota,
+ * a connection from the next level is returned instead.
  */
 NntpConnection* ServerPool::GetConnection(int level, NewsServer* wantServer, RawServerList* ignoreServers)
 {
 	Guard guard(m_connectionsMutex);
 
-	for (; level < (int)m_levels.size() && m_levels[level] > 0; level++)
+	if (level < 0)
 	{
-		NntpConnection* connection = LockedGetConnection(level, wantServer, ignoreServers);
-		if (connection)
+		return nullptr;
+	}
+
+	for (; level < (int)m_levels.size(); level++)
+	{
+		if (m_levels[level] > 0)
 		{
-			return connection;
+			NntpConnection* connection = LockedGetConnection(level, wantServer, ignoreServers);
+			if (connection)
+			{
+				return connection;
+			}
 		}
 
+		if (wantServer)
+		{
+			return nullptr;
+		}
+
+		bool hasActiveServer = false;
 		for (NewsServer* newsServer : m_sortedServers)
 		{
 			if (newsServer->GetNormLevel() == level && newsServer->GetActive() &&
-				!(newsServer->GetOptional() && IsServerBlocked(newsServer)))
+				newsServer->GetMaxConnections() > 0)
 			{
-				return nullptr;
+				hasActiveServer = true;
+				if (!newsServer->GetQuotaReached() &&
+					!(newsServer->GetOptional() && IsServerBlocked(newsServer)))
+				{
+					return nullptr;
+				}
 			}
+		}
+
+		if (!hasActiveServer)
+		{
+			return nullptr;
 		}
 	}
 
@@ -187,7 +212,7 @@ NntpConnection* ServerPool::GetConnection(int level, NewsServer* wantServer, Raw
 
 NntpConnection* ServerPool::LockedGetConnection(int level, NewsServer* wantServer, RawServerList* ignoreServers)
 {
-	if (level >= (int)m_levels.size() || m_levels[level] == 0)
+	if (level < 0 || level >= (int)m_levels.size() || m_levels[level] == 0)
 	{
 		return nullptr;
 	}
@@ -200,6 +225,7 @@ NntpConnection* ServerPool::LockedGetConnection(int level, NewsServer* wantServe
 	{
 		NewsServer* candidateServer = candidateConnection->GetNewsServer();
 		if (!candidateConnection->GetInUse() && candidateServer->GetActive() &&
+			!candidateServer->GetQuotaReached() &&
 			candidateServer->GetNormLevel() == level &&
 			(!wantServer || candidateServer == wantServer ||
 			 (wantServer->GetGroup() > 0 && wantServer->GetGroup() == candidateServer->GetGroup())) &&
@@ -264,7 +290,9 @@ void ServerPool::FreeConnection(NntpConnection* connection, bool used)
 		((PooledConnection*)connection)->SetFreeTimeNow();
 	}
 
-	if (connection->GetNewsServer()->GetNormLevel() > -1 && connection->GetNewsServer()->GetActive())
+	if (connection->GetNewsServer()->GetNormLevel() > -1 &&
+		connection->GetNewsServer()->GetActive() &&
+		!connection->GetNewsServer()->GetQuotaReached())
 	{
 		m_levels[connection->GetNewsServer()->GetNormLevel()]++;
 	}
@@ -311,7 +339,8 @@ void ServerPool::CloseUnusedConnections()
 		{
 			if (!connection->GetInUse() &&
 				(connection->GetNewsServer()->GetNormLevel() == -1 ||
-				 !connection->GetNewsServer()->GetActive()))
+				 !connection->GetNewsServer()->GetActive() ||
+				 connection->GetNewsServer()->GetQuotaReached()))
 			{
 				debug("Closing (and deleting) unused connection to server%i", connection->GetNewsServer()->GetId());
 				if (connection->GetStatus() == Connection::csConnected)
