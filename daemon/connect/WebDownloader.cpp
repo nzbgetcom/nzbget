@@ -333,7 +333,7 @@ WebDownloader::EStatus WebDownloader::DownloadBody()
 	m_outFile.Close();
 	bool end = false;
 	CharBuffer lineBuf(1024*10);
-	int writtenLen = 0;
+	int64 writtenLen = 0;
 
 #ifndef DISABLE_GZIP
 	m_gUnzipStream.reset();
@@ -464,7 +464,7 @@ void WebDownloader::ProcessHeader(const char* line)
 {
 	if (!strncasecmp(line, "Content-Length: ", 16))
 	{
-		m_contentLen = static_cast<int>(WebUtil::ParseContentLength(line + 16, std::numeric_limits<int>::max() - 1));
+		m_contentLen = WebUtil::ParseContentLength(line + 16, std::numeric_limits<int64>::max() - 1);
 		m_confirmedLength = true;
 	}
 	else if (!strncasecmp(line, "Content-Encoding: gzip", 22))

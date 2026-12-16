@@ -105,6 +105,7 @@ void WebProcessor::Execute()
 	m_forwardedProto.clear();
 
 	ParseHeaders();
+	m_bodyPending = m_httpMethod == hmPost && m_contentLen > 0;
 
 	ParseUrl();
 
@@ -127,7 +128,6 @@ void WebProcessor::Execute()
 
 	if (m_httpMethod == hmPost && m_contentLen > MAX_REQUEST_BODY_SIZE)
 	{
-		m_keepAlive = false;
 		SendErrorResponse(ERR_HTTP_PAYLOAD_TOO_LARGE, true);
 		return;
 	}
@@ -151,12 +151,8 @@ void WebProcessor::Execute()
 		return;
 	}
 
-	if (m_httpMethod == hmPost && !m_rpcRequest)
-	{
-		// Dispatch() rejects non-RPC POSTs without reading the body, so the connection cannot be reused.
-		m_keepAlive = false;
-	}
-	else if (m_httpMethod == hmPost)
+	// Only RPC requests use the body; other POSTs are rejected by Dispatch() and their body is drained by the caller.
+	if (m_httpMethod == hmPost && m_rpcRequest)
 	{
 		m_request.resize(m_contentLen);
 
@@ -165,12 +161,30 @@ void WebProcessor::Execute()
 			error("Invalid-request: could not read data");
 			return;
 		}
+		m_bodyPending = false;
 		debug("Request=%s", m_request.c_str());
 	}
 
 	debug("request received from %s", m_connection->GetRemoteAddr());
 
 	Dispatch();
+}
+
+void WebProcessor::DiscardUnreadBody()
+{
+	// Closing a socket with unread input can reset the connection and discard the reply still queued for the client.
+	char buffer[4096];
+	int remaining = m_contentLen;
+	while (remaining > 0)
+	{
+		const int chunk = std::min(remaining, static_cast<int>(sizeof(buffer)));
+		if (!m_connection->Recv(buffer, chunk))
+		{
+			return;
+		}
+		remaining -= chunk;
+	}
+	m_bodyPending = false;
 }
 
 void WebProcessor::ParseHeaders()

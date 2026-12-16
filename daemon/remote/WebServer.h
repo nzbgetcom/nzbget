@@ -44,6 +44,9 @@ public:
 	void SetUrl(const char* url) { m_url = url; }
 	void SetHttpMethod(EHttpMethod httpMethod) { m_httpMethod = httpMethod; }
 	bool GetKeepAlive() { return m_keepAlive; }
+	// The request body was not consumed; it must be drained before the socket is closed.
+	bool HasUnreadBody() const { return m_bodyPending; }
+	void DiscardUnreadBody();
 
 private:
 	enum EUserAccess
@@ -72,6 +75,7 @@ private:
 	CString m_oldETag;
 	bool m_uiClient = false;
 	bool m_keepAlive = false;
+	bool m_bodyPending = false;
 	std::hash<std::string> m_hasher;
 
 	void Dispatch();
