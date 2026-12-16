@@ -386,6 +386,12 @@ public:
 	static bool IsValidUtf8(std::string_view in) noexcept;
 
 	static time_t ParseRfc822DateTime(const char* dateTimeStr);
+
+	/*
+	* Parses an HTTP Content-Length value; spaces and tabs before the number are skipped.
+	* Values above maxValue, including out-of-range ones, return maxValue + 1; negative and non-numeric values return 0.
+	*/
+	static int64_t ParseContentLength(std::string_view value, int64_t maxValue);
 };
 
 class URL

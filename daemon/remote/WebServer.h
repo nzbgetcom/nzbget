@@ -54,7 +54,7 @@ private:
 	};
 
 	Connection* m_connection = nullptr;
-	CString m_request;
+	std::string m_request;
 	CString m_url;
 	EHttpMethod m_httpMethod;
 	EUserAccess m_userAccess;

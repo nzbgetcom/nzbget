@@ -24,6 +24,7 @@
 #include <optional>
 #include <sstream>
 #include <array>
+#include <charconv>
 #include <algorithm>
 #include "Util.h"
 
@@ -1858,6 +1859,17 @@ void WebUtil::DecodeName(std::string_view in, std::string& out)
 		return;
 	}
 	Latin1ToUtf8(in, out);
+}
+
+int64_t WebUtil::ParseContentLength(std::string_view value, int64_t maxValue)
+{
+	value.remove_prefix(std::min(value.find_first_not_of(" \t"), value.size()));
+	int64_t length = 0;
+	if (std::from_chars(value.data(), value.data() + value.size(), length).ec == std::errc::result_out_of_range)
+	{
+		return maxValue + 1;
+	}
+	return std::clamp(length, int64_t{0}, maxValue + 1);
 }
 
 /*

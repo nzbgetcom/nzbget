@@ -464,7 +464,7 @@ void WebDownloader::ProcessHeader(const char* line)
 {
 	if (!strncasecmp(line, "Content-Length: ", 16))
 	{
-		m_contentLen = atoi(line + 16);
+		m_contentLen = static_cast<int>(WebUtil::ParseContentLength(line + 16, std::numeric_limits<int>::max() - 1));
 		m_confirmedLength = true;
 	}
 	else if (!strncasecmp(line, "Content-Encoding: gzip", 22))
