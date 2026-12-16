@@ -79,7 +79,7 @@ private:
 	std::atomic<time_t> m_lastUpdateTime{0};
 	CString m_infoName;
 	DiskFile m_outFile;
-	int m_contentLen;
+	int64_t m_contentLen;
 	bool m_confirmedLength = false;
 	CString m_originalFilename;
 	bool m_force = false;
