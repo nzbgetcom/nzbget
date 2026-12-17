@@ -3,7 +3,7 @@
  *
  *  Copyright (C) 2005 Bo Cordes Petersen <placebodk@sourceforge.net>
  *  Copyright (C) 2007-2019 Andrey Prygunkov <hugbug@users.sourceforge.net>
- *  Copyright (C) 2025 Denis <denis@nzbget.com>
+ *  Copyright (C) 2025-2026 Denis <denis@nzbget.com>
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License as published by
@@ -22,6 +22,7 @@
 
 #include "nzbget.h"
 #include "BinRpc.h"
+#include "BinRpcValidate.h"
 #include "Log.h"
 #include "Options.h"
 #include "WorkState.h"
@@ -403,9 +404,15 @@ void DownloadBinCommand::Execute()
 	}
 
 	int bufLen = ntohl(DownloadRequest.m_trailingDataLength);
-	CharBuffer nzbContent(bufLen);
+	if (!binrpcvalidate::ValidTrailingLen(bufLen, binrpcvalidate::MAX_NZB_LEN))
+	{
+		SendBoolResponse(false, "Download Request failed: invalid data length");
+		return;
+	}
 
-	if (!m_connection->Recv(nzbContent, nzbContent.Size()))
+	std::string nzbContent(static_cast<size_t>(bufLen), '\0');
+
+	if (!m_connection->Recv(nzbContent.data(), bufLen))
 	{
 		error("invalid request");
 		return;
@@ -420,12 +427,12 @@ void DownloadBinCommand::Execute()
 
 	bool ok = false;
 
-	if (!strncasecmp(nzbContent, "http://", 6) || !strncasecmp(nzbContent, "https://", 7))
+	if (!strncasecmp(nzbContent.c_str(), "http://", 6) || !strncasecmp(nzbContent.c_str(), "https://", 7))
 	{
 		// add url
 		std::unique_ptr<NzbInfo> nzbInfo = std::make_unique<NzbInfo>();
 		nzbInfo->SetKind(NzbInfo::nkUrl);
-		nzbInfo->SetUrl(nzbContent);
+		nzbInfo->SetUrl(nzbContent.c_str());
 		nzbInfo->SetFilename(DownloadRequest.m_nzbFilename);
 		nzbInfo->SetCategory(DownloadRequest.m_category);
 		nzbInfo->SetAutoCategory(autoCategory);
@@ -454,7 +461,7 @@ void DownloadBinCommand::Execute()
 			addPaused,
 			nullptr,
 			nullptr,
-			nzbContent,
+			nzbContent.data(),
 			bufLen,
 			nullptr
 		) != Scanner::asFailed;
@@ -829,15 +836,15 @@ void EditQueueBinCommand::Execute()
 	int textLen = ntohl(EditQueueRequest.m_textLen);
 	uint32 bufLength = ntohl(EditQueueRequest.m_trailingDataLength);
 
-	if (nrIdEntries * sizeof(int32) + textLen + nameEntriesLen != bufLength)
+	if (!binrpcvalidate::ValidEditQueueLayout(nrIdEntries, nrNameEntries, nameEntriesLen, textLen, bufLength))
 	{
-		error("Invalid struct size");
+		SendBoolResponse(false, "Edit-Command failed: invalid request layout");
 		return;
 	}
 
-	CharBuffer buf(bufLength);
+	std::string buf(bufLength, '\0');
 
-	if (!m_connection->Recv(buf, buf.Size()))
+	if (!m_connection->Recv(buf.data(), static_cast<int>(bufLength)))
 	{
 		error("invalid request");
 		return;
@@ -849,9 +856,15 @@ void EditQueueBinCommand::Execute()
 		return;
 	}
 
-	char* text = textLen > 0 ? *buf : nullptr;
-	int32* ids = (int32*)(buf + textLen);
-	char* names = (buf + textLen + nrIdEntries * sizeof(int32));
+	char* text = textLen > 0 ? buf.data() : nullptr;
+	char* names = buf.data() + textLen + nrIdEntries * sizeof(int32);
+
+	if (!binrpcvalidate::TextTerminated(text, textLen) ||
+		!binrpcvalidate::NamesTerminated(names, nameEntriesLen, nrNameEntries))
+	{
+		SendBoolResponse(false, "Edit-Command failed: invalid text or name list");
+		return;
+	}
 
 	IdList cIdList;
 	NameList cNameList;
@@ -861,7 +874,9 @@ void EditQueueBinCommand::Execute()
 		cIdList.reserve(nrIdEntries);
 		for (int i = 0; i < nrIdEntries; i++)
 		{
-			cIdList.push_back(ntohl(ids[i]));
+			int32 id;
+			memcpy(&id, buf.data() + textLen + i * sizeof(int32), sizeof(id));
+			cIdList.push_back(ntohl(id));
 		}
 	}
 
@@ -1006,9 +1021,16 @@ void WriteLogBinCommand::Execute()
 		return;
 	}
 
-	CharBuffer recvBuffer(ntohl(WriteLogRequest.m_trailingDataLength));
+	int textLen = ntohl(WriteLogRequest.m_trailingDataLength);
+	if (!binrpcvalidate::ValidTrailingLen(textLen, binrpcvalidate::MAX_LOG_TEXT_LEN))
+	{
+		SendBoolResponse(false, "Log-Command failed: invalid message length");
+		return;
+	}
 
-	if (!m_connection->Recv(recvBuffer, recvBuffer.Size()))
+	std::string text(static_cast<size_t>(textLen), '\0');
+
+	if (!m_connection->Recv(text.data(), textLen))
 	{
 		error("invalid request");
 		return;
@@ -1018,19 +1040,19 @@ void WriteLogBinCommand::Execute()
 	switch ((Message::EKind)ntohl(WriteLogRequest.m_kind))
 	{
 		case Message::mkDetail:
-			detail("%s", *recvBuffer);
+			detail("%s", text.c_str());
 			break;
 		case Message::mkInfo:
-			info("%s", *recvBuffer);
+			info("%s", text.c_str());
 			break;
 		case Message::mkWarning:
-			warn("%s", *recvBuffer);
+			warn("%s", text.c_str());
 			break;
 		case Message::mkError:
-			error("%s", *recvBuffer);
+			error("%s", text.c_str());
 			break;
 		case Message::mkDebug:
-			debug("%s", *recvBuffer);
+			debug("%s", text.c_str());
 			break;
 		default:
 			OK = false;

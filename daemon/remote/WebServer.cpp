@@ -282,8 +282,9 @@ void WebProcessor::ParseUrl()
 
 	// authorization via URL in format:
 	// http://localhost:6789/username:password/jsonrpc
-	char* pauth1 = strchr(m_url + 1, ':');
-	char* pauth2 = strchr(m_url + 1, '/');
+	// an empty request target has no byte at m_url + 1 to search from
+	char* pauth1 = m_url.Empty() ? nullptr : strchr(m_url + 1, ':');
+	char* pauth2 = m_url.Empty() ? nullptr : strchr(m_url + 1, '/');
 	if (pauth1 && pauth1 < pauth2)
 	{
 		char* pstart = m_url + 1;
