@@ -137,7 +137,7 @@ jobs:
     - name: Install unpackers
       run: |
         . ./unpackers.env
-        curl -L "https://github.com/nzbgetcom/unrar/releases/download/v${UNRAR_VERSION}/unrar-macos-universal.tar.gz" | sudo tar -xzf - -C /usr/local/bin
+        curl -L "https://github.com/nzbgetcom/unrar/releases/download/v${UNRAR_MACOS_VERSION}/unrar-macos-universal.tar.gz" | sudo tar -xzf - -C /usr/local/bin
         curl -L "https://github.com/nzbgetcom/7zip/releases/download/v${ZIP7_VERSION}/7zip-macos-universal.tar.gz" | sudo tar -xzf - -C /usr/local/bin
         sudo ln -sf 7za /usr/local/bin/7z
 
