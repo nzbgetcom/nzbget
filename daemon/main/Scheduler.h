@@ -24,8 +24,11 @@
 
 #include "Thread.h"
 #include "Service.h"
+#include "Observer.h"
+#include <atomic>
+#include <mutex>
 
-class Scheduler : public Service
+class Scheduler : public Service, public Observer
 {
 public:
 	enum ECommand
@@ -79,18 +82,26 @@ public:
 
 	using TaskList = std::vector<std::unique_ptr<Task>>;
 
+	Scheduler();
+	~Scheduler() override;
+
 	const TaskList& GetTasks() const { return m_taskList; }
 	void AddTask(std::unique_ptr<Task> task);
 
 protected:
 	int ServiceInterval() override { return m_serviceInterval; }
 	void ServiceWork() override;
+	void Update(Subject* caller, void* aspect) override;
 
 private:
 	using ServerStatusList = std::vector<bool>;
 
 	TaskList m_taskList;
-	Mutex m_taskListMutex;
+	ServerStatusList m_serverStatusList;
+	std::mutex m_taskListMutex;
+	std::mutex m_serviceIntervalMutex;
+	std::atomic<time_t> m_seenResumeTime{0};
+	std::atomic<int> m_serviceInterval{1};
 	time_t m_lastCheck = 0;
 	bool m_downloadRateChanged;
 	bool m_executeProcess;
@@ -98,9 +109,7 @@ private:
 	bool m_pausePostProcessChanged;
 	bool m_pauseScanChanged;
 	bool m_serverChanged;
-	ServerStatusList m_serverStatusList;
 	bool m_firstChecked = false;
-	int m_serviceInterval = 1;
 
 	void ExecuteTask(Task* task);
 	void CheckTasks();
