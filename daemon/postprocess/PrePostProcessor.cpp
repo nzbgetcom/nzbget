@@ -21,6 +21,7 @@
 
 #include "nzbget.h"
 #include "PrePostProcessor.h"
+#include "QueueCoordinator.h"
 #include "Options.h"
 #include "WorkState.h"
 #include "Log.h"
@@ -60,6 +61,21 @@ void PrePostProcessor::Run()
 	if (g_Options->GetServerMode())
 	{
 		SanitisePostQueue();
+	}
+
+	// a group completed before a restart gets no article result to announce it, so every loaded group is checked once
+	{
+		GuardedDownloadQueue downloadQueue = DownloadQueue::Guard();
+		std::vector<NzbInfo*> loaded;
+		for (NzbInfo* nzbInfo : downloadQueue->GetQueue())
+		{
+			loaded.push_back(nzbInfo);
+		}
+		for (NzbInfo* nzbInfo : loaded)
+		{
+			DownloadQueue::Aspect aspect = { DownloadQueue::eaNzbDownloadsEnded, downloadQueue, nzbInfo, nullptr };
+			downloadQueue->Notify(&aspect);
+		}
 	}
 
 	while (!IsStopped())
@@ -254,6 +270,15 @@ void PrePostProcessor::DownloadQueueUpdate(void* aspect)
 	{
 		NzbCompleted(queueAspect->downloadQueue, queueAspect->nzbInfo, true);
 	}
+	else if (queueAspect->action == DownloadQueue::eaNzbDownloadsEnded &&
+		queueAspect->nzbInfo->GetDeleteStatus() != NzbInfo::dsHealth &&
+		!queueAspect->nzbInfo->GetDeleting() && !queueAspect->nzbInfo->GetPostInfo() &&
+		// a group that only had its pars downloaded is not complete: a user pause must not start post-processing
+		queueAspect->nzbInfo->GetCurrentSuccessSize() > queueAspect->nzbInfo->GetParCurrentSuccessSize() &&
+		queueAspect->nzbInfo->IsDownloadCompleted(true))
+	{
+		ReportNzbDownloaded(queueAspect->downloadQueue, queueAspect->nzbInfo);
+	}
 	else if ((queueAspect->action == DownloadQueue::eaFileCompleted ||
 		queueAspect->action == DownloadQueue::eaFileDeleted))
 	{
@@ -283,10 +308,7 @@ void PrePostProcessor::DownloadQueueUpdate(void* aspect)
 			!queueAspect->nzbInfo->GetPostInfo() &&
 			queueAspect->nzbInfo->IsDownloadCompleted(true))
 		{
-			queueAspect->nzbInfo->PrintMessage(Message::mkInfo,
-				"Collection %s completely downloaded", queueAspect->nzbInfo->GetName());
-			g_QueueScriptCoordinator->EnqueueScript(queueAspect->nzbInfo, QueueScriptCoordinator::qeNzbDownloaded);
-			NzbDownloaded(queueAspect->downloadQueue, queueAspect->nzbInfo);
+			ReportNzbDownloaded(queueAspect->downloadQueue, queueAspect->nzbInfo);
 		}
 		else if ((queueAspect->action == DownloadQueue::eaFileDeleted ||
 			(queueAspect->action == DownloadQueue::eaFileCompleted &&
@@ -333,6 +355,13 @@ void PrePostProcessor::NzbAdded(DownloadQueue* downloadQueue, NzbInfo* nzbInfo)
 	{
 		g_QueueScriptCoordinator->EnqueueScript(nzbInfo, QueueScriptCoordinator::qeNzbAdded);
 	}
+}
+
+void PrePostProcessor::ReportNzbDownloaded(DownloadQueue* downloadQueue, NzbInfo* nzbInfo)
+{
+	nzbInfo->PrintMessage(Message::mkInfo, "Collection %s completely downloaded", nzbInfo->GetName());
+	g_QueueScriptCoordinator->EnqueueScript(nzbInfo, QueueScriptCoordinator::qeNzbDownloaded);
+	NzbDownloaded(downloadQueue, nzbInfo);
 }
 
 void PrePostProcessor::NzbDownloaded(DownloadQueue* downloadQueue, NzbInfo* nzbInfo)
@@ -737,7 +766,8 @@ void PrePostProcessor::StartJob(DownloadQueue* downloadQueue, PostInfo* postInfo
 
 			EnterStage(downloadQueue, postInfo, PostInfo::ptLoadingPars);
 			postInfo->SetNeedParCheck(false);
-			RepairController::StartJob(postInfo);
+			RepairController::StartJob(postInfo, [](DownloadQueue* downloadQueue)
+				{ g_QueueCoordinator->WithdrawWaitingArticles(downloadQueue); });
 		}
 		else
 		{

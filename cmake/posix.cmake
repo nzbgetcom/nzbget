@@ -182,17 +182,17 @@ endif()
 include(${CMAKE_SOURCE_DIR}/cmake/rapidyenc.cmake)
 target_link_libraries(libnzbget PUBLIC rapidyenc::rapidyenc)
 
+check_include_files(regex.h HAVE_SYSTEM_REGEX_H)
+
+if(NOT HAVE_SYSTEM_REGEX_H)
+	list(APPEND EXTERNAL_DEPS regex)
+endif()
+
 include(${CMAKE_SOURCE_DIR}/lib/sources.cmake)
 
 if(NOT DISABLE_PARCHECK)
 	include(${CMAKE_SOURCE_DIR}/cmake/par2-turbo.cmake)
 	target_link_libraries(libnzbget PUBLIC par2-turbo::par2-turbo)
-endif()
-
-check_include_files(regex.h HAVE_SYSTEM_REGEX_H)
-
-if(NOT HAVE_SYSTEM_REGEX_H)
-	list(APPEND EXTERNAL_DEPS regex)
 endif()
 
 # Large File Support (LFS)
@@ -201,7 +201,7 @@ if (NOT ANDROID AND NOT TOOLCHAIN_PREFIX MATCHES "android")
 endif()
 
 check_include_files(sys/prctl.h HAVE_SYS_PRCTL_H)
-check_include_files(regex.h HAVE_REGEX_H)
+set(HAVE_REGEX_H ${HAVE_SYSTEM_REGEX_H})
 check_include_files(endian.h HAVE_ENDIAN_H)
 check_include_files(getopt.h HAVE_GETOPT_H)
 check_include_file(inttypes.h HAVE_INTTYPES_H)

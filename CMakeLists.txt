@@ -54,6 +54,7 @@ endif()
 
 option(BUILD_ONLY_TESTS "Build only tests (for CI)")
 option(ENABLE_TESTS "Enable unit tests")
+option(ENABLE_BENCHMARKS "Build benchmarks (nntp_bench)")
 set(USE_SANITIZERS "" CACHE STRING
     "Comma-separated sanitizers: address,undefined,thread,memory,leak (MSVC supports only address)")
 
@@ -70,6 +71,7 @@ include(cmake/common.cmake)
 add_library(libnzbget STATIC)
 set_target_properties(libnzbget PROPERTIES OUTPUT_NAME nzbget)
 target_include_directories(libnzbget PUBLIC ${CMAKE_SOURCE_DIR} ${CMAKE_BINARY_DIR})
+target_compile_definitions(libnzbget PUBLIC $<$<CONFIG:Debug>:DEBUG>)
 
 include(daemon/sources.cmake)
 
@@ -145,4 +147,8 @@ endif()
 if(ENABLE_TESTS OR BUILD_ONLY_TESTS)
 	include(CTest)
 	add_subdirectory(tests)
+endif()
+
+if(ENABLE_BENCHMARKS)
+	add_subdirectory(benchmarks)
 endif()

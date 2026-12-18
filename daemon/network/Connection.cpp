@@ -26,11 +26,22 @@
 #include <boost/asio/post.hpp>
 #include <boost/asio/ssl.hpp>
 #include <boost/version.hpp>
+#include <openssl/err.h>
+#include <openssl/ssl.h>
+#include <type_traits>
+#include "Log.h"
 
 using namespace network;
 
 namespace
 {
+
+/// True when OpenSSL can return more plaintext without reading the socket: it holds either decrypted bytes or
+/// ciphertext records in the BIO that Boost.Asio fed it.
+bool HasTlsPending(SSL* ssl) noexcept
+{
+	return SSL_has_pending(ssl) || BIO_ctrl_pending(SSL_get_rbio(ssl)) > 0;
+}
 
 bool SetPeerName(SSL* ssl, std::string_view host)
 {
@@ -55,7 +66,7 @@ Connection::Connection(Executor executor, Options options, std::shared_ptr<ssl::
 	, m_sslCtx{std::move(sslCtx)}
 	, m_socket{MakeSocket(m_executor, m_sslCtx)}
 	, m_connectTimer{m_executor}
-	, m_readTimer{m_executor}
+	, m_readWatch{m_executor}
 	, m_writeTimer{m_executor}
 {
 }
@@ -66,7 +77,7 @@ Socket Connection::MakeSocket(Executor executor, std::shared_ptr<ssl::context> s
 	{
 #if BOOST_VERSION >= 109200
 		// Per-stream TLS input buffer; the size argument exists only since Boost 1.92.
-		constexpr size_t SSL_INPUT_BUFFER_SIZE = size_t{64} * 1024;
+		constexpr size_t SSL_INPUT_BUFFER_SIZE = size_t{256} * 1024;
 		return Socket(std::in_place_type<ssl::stream<tcp::socket>>,
 			std::move(executor), *sslCtx, SSL_INPUT_BUFFER_SIZE);
 #else
@@ -85,6 +96,16 @@ Connection::~Connection()
 
 Awaitable<Result<void>> Connection::Connect(tcp::endpoint endpoint)
 {
+	if (auto connected = co_await ConnectTcp(endpoint); connected.has_error())
+	{
+		co_return connected.error();
+	}
+	co_return co_await Handshake();
+}
+
+// Leaves the connection Connecting: the TLS handshake, if any, is Handshake's step.
+Awaitable<Result<void>> Connection::ConnectTcp(tcp::endpoint endpoint)
+{
 	if (m_canceled.load(std::memory_order_acquire))
 	{
 		co_return Error::Canceled;
@@ -95,6 +116,7 @@ Awaitable<Result<void>> Connection::Connect(tcp::endpoint endpoint)
 	}
 
 	ResetSocket();
+	m_endpoint = endpoint;
 	m_state.store(State::Connecting, std::memory_order_release);
 
 	auto& socket = GetRawSocket();
@@ -135,8 +157,33 @@ Awaitable<Result<void>> Connection::Connect(tcp::endpoint endpoint)
 		co_return error == Error::Timeout ? Error::ConnectFailed : error;
 	}
 
+	if (m_canceled.load(std::memory_order_acquire))
+	{
+		CloseNow();
+		co_return Error::Canceled;
+	}
+
+	// The buffered-record drain relies on would_block; a blocking socket would hang it on a partial record.
+	GetRawSocket().non_blocking(true, ec);
+	if (ec)
+	{
+		ForceCloseSocket();
+		co_return FromAsio(ec);
+	}
+
+	co_return Result<void>{};
+}
+
+Awaitable<Result<void>> Connection::Handshake()
+{
+	if (m_state.load(std::memory_order_acquire) != State::Connecting)
+	{
+		co_return Error::InvalidState;
+	}
+
 	if (auto* stream = std::get_if<ssl::stream<tcp::socket>>(&m_socket))
 	{
+		ErrorCode ec;
 		m_state.store(State::Handshaking, std::memory_order_release);
 
 		SSL* ssl = stream->native_handle();
@@ -232,7 +279,7 @@ void Connection::ForceCloseSocket() noexcept
 void Connection::CloseNow() noexcept
 {
 	DisarmTimer(m_connectTimer);
-	DisarmTimer(m_readTimer);
+	DisarmReadWatch();
 	DisarmTimer(m_writeTimer);
 	ForceCloseSocket();
 }
@@ -265,14 +312,72 @@ void Connection::DisarmTimer(TimerSlot& slot) noexcept
 	slot.timer.cancel();
 }
 
+void Connection::ArmReadWatch(std::chrono::milliseconds timeout)
+{
+	m_readWatch.timedOut = false;
+	const auto now = std::chrono::steady_clock::now();
+	const bool limited = timeout > std::chrono::milliseconds::zero();
+	m_readWatch.active = limited || m_readCap.has_value();
+	m_readWatch.deadline = m_readCap && (!limited || *m_readCap < now + timeout) ? *m_readCap : now + timeout;
+	if (m_readWatch.active && (!m_readWatch.waiting || m_readWatch.deadline < m_readWatch.scheduled))
+	{
+		ScheduleReadWatch();
+	}
+}
+
+void Connection::SetReadCap(std::optional<std::chrono::steady_clock::time_point> cap)
+{
+	m_readCap = cap;
+	if (m_readWatch.active)
+	{
+		ArmReadWatch(m_options.readTimeout);
+	}
+}
+
+// Not a cancel: a cancel would complete the wait and cost a completion per read. The pending wait returns at its deadline and does nothing while inactive.
+void Connection::DisarmReadWatch() noexcept
+{
+	m_readWatch.active = false;
+}
+
+void Connection::ScheduleReadWatch()
+{
+	m_readWatch.waiting = true;
+	m_readWatch.scheduled = m_readWatch.deadline;
+	const uint64_t armed = ++m_readWatch.generation;
+	// expires_at cancels a pending wait; its handler then sees ec and returns without touching the state.
+	m_readWatch.timer.expires_at(m_readWatch.deadline);
+	m_readWatch.timer.async_wait([weak = weak_from_this(), armed](ErrorCode ec)
+	{
+		if (ec) return;
+		if (auto self = weak.lock()) self->OnReadWatch(armed);
+	});
+}
+
+void Connection::OnReadWatch(uint64_t armed)
+{
+	if (armed != m_readWatch.generation) return;
+	m_readWatch.waiting = false;
+	if (!m_readWatch.active) return;
+	if (std::chrono::steady_clock::now() < m_readWatch.deadline)
+	{
+		ScheduleReadWatch();
+		return;
+	}
+	m_readWatch.active = false;
+	m_readWatch.timedOut = true;
+	CloseNow();
+}
+
 void Connection::ResetSocket() noexcept
 {
 	CloseNow();
 	m_connectTimer.timedOut = false;
-	m_readTimer.timedOut = false;
+	m_readWatch.timedOut = false;
 	m_writeTimer.timedOut = false;
 	m_readPending = false;
 	m_writePending = false;
+	m_deferredReadError.reset();
 
 	if (auto* stream = std::get_if<ssl::stream<tcp::socket>>(&m_socket))
 	{
@@ -321,10 +426,14 @@ Awaitable<Result<void>> Connection::CloseConnection()
 	{
 		co_return Result<void>{};
 	}
-	if (m_canceled.load(std::memory_order_acquire)) co_return Error::Canceled;
-	if (m_writeTimer.timedOut) co_return Error::Timeout;
+	co_return FailureOf(ec, m_writeTimer.timedOut);
+}
 
-	co_return FromAsio(ec);
+Error Connection::FailureOf(ErrorCode ec, bool timedOut) const noexcept
+{
+	if (m_canceled.load(std::memory_order_acquire)) return Error::Canceled;
+	if (timedOut) return Error::Timeout;
+	return FromAsio(ec);
 }
 
 template <typename Stream>
@@ -338,36 +447,58 @@ Awaitable<Result<void>> Connection::WriteAll(
 		stream, buffers, asio::as_tuple(asio::use_awaitable));
 	DisarmTimer(m_writeTimer);
 
-	if (ec)
-	{
-		if (m_canceled.load(std::memory_order_acquire)) co_return Error::Canceled;
-		if (m_writeTimer.timedOut) co_return Error::Timeout;
-		co_return FromAsio(ec);
-	}
+	if (ec) co_return FailureOf(ec, m_writeTimer.timedOut);
 
 	co_return Result<void>{};
 }
 
 template <typename Stream>
-Awaitable<Result<size_t>> Connection::ReadSome(
-	Stream& stream, MutableBuffer buffer)
+Awaitable<Result<size_t>> Connection::ReadSome(Stream& stream, MutableBuffer buffer)
 {
+	if (m_deferredReadError)
+	{
+		co_return std::exchange(m_deferredReadError, std::nullopt).value();
+	}
+	if (m_readCap && std::chrono::steady_clock::now() >= *m_readCap)
+	{
+		CloseNow();
+		co_return FailureOf(ErrorCode{}, true);
+	}
 	ErrorCode ec;
 	size_t n = 0;
-	ArmTimer(m_readTimer, m_options.readTimeout);
+	ArmReadWatch(m_options.readTimeout);
 
-	std::tie(ec, n) = co_await stream.async_read_some(
-		buffer, asio::as_tuple(asio::use_awaitable));
-	DisarmTimer(m_readTimer);
+	std::tie(ec, n) = co_await stream.async_read_some(buffer, asio::as_tuple(asio::use_awaitable));
+	DisarmReadWatch();
 
-	if (ec)
+	if (ec) co_return FailureOf(ec, m_readWatch.timedOut);
+	if constexpr (std::is_same_v<Stream, ssl::stream<tcp::socket>>)
 	{
-		if (m_canceled.load(std::memory_order_acquire)) co_return Error::Canceled;
-		if (m_readTimer.timedOut) co_return Error::Timeout;
-		co_return FromAsio(ec);
+		// Pending TLS output (a key-update answer) would share the engine with an in-flight write.
+		if (!m_writePending) n += DrainTls(stream, buffer + n);
 	}
-
 	co_return n;
+}
+
+size_t Connection::DrainTls(ssl::stream<tcp::socket>& stream, MutableBuffer buffer)
+{
+	size_t total = 0;
+	// Only read while OpenSSL still holds plaintext or input: once the BIO is empty, a synchronous read would just
+	// make a socket call that returns would_block.
+	while (total < buffer.size() && HasTlsPending(stream.native_handle()))
+	{
+		ErrorCode ec;
+		total += stream.read_some(buffer + total, ec);
+		if (ec)
+		{
+			if (ec != asio::error::would_block)
+			{
+				m_deferredReadError = FailureOf(ec, false);
+			}
+			break;
+		}
+	}
+	return total;
 }
 
 template <typename Op>

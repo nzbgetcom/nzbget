@@ -148,6 +148,7 @@ Result<std::string_view> ReadOneLine(asio::io_context& ctx, tcp::acceptor& accep
 class OversizedTransport final : public Transport
 {
 public:
+	void SetReadCap(std::optional<std::chrono::steady_clock::time_point>) override {}
 	Awaitable<Result<size_t>> Read(MutableBuffer buffer) override
 	{
 		const size_t claimed = m_first ? buffer.size() + 1 : 0;
@@ -166,12 +167,12 @@ private:
 BOOST_AUTO_TEST_CASE(LineReader_TakeLineHandlesLfCrlfEmptyAndIncomplete)
 {
 	ReadBuffer buffer;
-	constexpr std::string_view input = "one\r\ntwo\n\r\nthree";
+	constexpr std::string_view INPUT = "one\r\ntwo\n\r\nthree";
 
 	auto space = buffer.Prepare();
-	BOOST_REQUIRE(space.size() >= input.size());
-	std::memcpy(space.data(), input.data(), input.size());
-	buffer.Commit(input.size());
+	BOOST_REQUIRE(space.size() >= INPUT.size());
+	std::memcpy(space.data(), INPUT.data(), INPUT.size());
+	buffer.Commit(INPUT.size());
 
 	auto line = TakeLine(buffer, 16);
 	BOOST_REQUIRE(line.status == LineStatus::Complete);
@@ -194,23 +195,23 @@ BOOST_AUTO_TEST_CASE(LineReader_TakeLineHandlesLfCrlfEmptyAndIncomplete)
 BOOST_AUTO_TEST_CASE(LineReader_TakeLineTooLong)
 {
 	ReadBuffer buffer;
-	constexpr std::string_view complete = "0123456789\r\n";
+	constexpr std::string_view COMPLETE = "0123456789\r\n";
 
 	auto space = buffer.Prepare();
-	BOOST_REQUIRE(space.size() >= complete.size());
-	std::memcpy(space.data(), complete.data(), complete.size());
-	buffer.Commit(complete.size());
+	BOOST_REQUIRE(space.size() >= COMPLETE.size());
+	std::memcpy(space.data(), COMPLETE.data(), COMPLETE.size());
+	buffer.Commit(COMPLETE.size());
 
 	auto line = TakeLine(buffer, 4);
 	BOOST_CHECK(line.status == LineStatus::TooLong);
 	BOOST_CHECK(line.text.empty());
 	BOOST_CHECK(View(buffer).empty());
 
-	constexpr std::string_view incomplete = "0123456789";
+	constexpr std::string_view INCOMPLETE = "0123456789";
 	space = buffer.Prepare();
-	BOOST_REQUIRE(space.size() >= incomplete.size());
-	std::memcpy(space.data(), incomplete.data(), incomplete.size());
-	buffer.Commit(incomplete.size());
+	BOOST_REQUIRE(space.size() >= INCOMPLETE.size());
+	std::memcpy(space.data(), INCOMPLETE.data(), INCOMPLETE.size());
+	buffer.Commit(INCOMPLETE.size());
 
 	line = TakeLine(buffer, 4);
 	BOOST_CHECK(line.status == LineStatus::TooLong);
@@ -220,12 +221,12 @@ BOOST_AUTO_TEST_CASE(LineReader_TakeLineTooLong)
 BOOST_AUTO_TEST_CASE(LineReader_TakeLineTooLongKeepsFollowingLines)
 {
 	ReadBuffer buffer;
-	constexpr std::string_view input = "0123456789\r\nOK\r\n";
+	constexpr std::string_view INPUT = "0123456789\r\nOK\r\n";
 
 	auto space = buffer.Prepare();
-	BOOST_REQUIRE(space.size() >= input.size());
-	std::memcpy(space.data(), input.data(), input.size());
-	buffer.Commit(input.size());
+	BOOST_REQUIRE(space.size() >= INPUT.size());
+	std::memcpy(space.data(), INPUT.data(), INPUT.size());
+	buffer.Commit(INPUT.size());
 
 	const auto line = TakeLine(buffer, 4);
 	BOOST_CHECK(line.status == LineStatus::TooLong);
@@ -235,12 +236,12 @@ BOOST_AUTO_TEST_CASE(LineReader_TakeLineTooLongKeepsFollowingLines)
 BOOST_AUTO_TEST_CASE(LineReader_TakeLineLengthBoundary)
 {
 	ReadBuffer buffer;
-	constexpr std::string_view input = "abcd\r\nabcde\r\n";
+	constexpr std::string_view INPUT = "abcd\r\nabcde\r\n";
 
 	auto space = buffer.Prepare();
-	BOOST_REQUIRE(space.size() >= input.size());
-	std::memcpy(space.data(), input.data(), input.size());
-	buffer.Commit(input.size());
+	BOOST_REQUIRE(space.size() >= INPUT.size());
+	std::memcpy(space.data(), INPUT.data(), INPUT.size());
+	buffer.Commit(INPUT.size());
 
 	auto line = TakeLine(buffer, 4);
 	BOOST_REQUIRE(line.status == LineStatus::Complete);

@@ -160,6 +160,7 @@ void YencDecoder::ParseControlLine(std::string_view line)
 			WebUtil::DecodeName(std::string_view(value, nameEnd - value), m_meta.name);
 		}
 
+		m_meta.multipart = m_part != Part::None;
 		if (m_part == Part::None)
 		{
 			m_meta.offset = 0;
@@ -182,6 +183,7 @@ void YencDecoder::ParseControlLine(std::string_view line)
 
 		// The =ypart range is the truth even when =ybegin size= carries the part size.
 		m_part = Part::Ranged;
+		m_meta.multipart = true;
 		m_meta.offset = first - 1;
 		m_meta.size = last - first + 1;
 		return;

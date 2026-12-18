@@ -34,7 +34,7 @@ BOOST_AUTO_TEST_SUITE(NetworkTest)
 
 BOOST_AUTO_TEST_CASE(Error_ToStringCoversAllValues)
 {
-	constexpr Error errors[] = {
+	constexpr Error ERRORS[] = {
 		Error::None,
 		Error::Canceled,
 		Error::Timeout,
@@ -48,6 +48,8 @@ BOOST_AUTO_TEST_CASE(Error_ToStringCoversAllValues)
 		Error::LocalFailure,
 		Error::ResourceExhausted,
 		Error::InvalidState,
+		Error::CrcMismatch,
+		Error::ArticleMismatch,
 		Error::Unknown,
 		Error::NntpServiceUnavailable,
 		Error::NntpNoSuchGroup,
@@ -59,10 +61,6 @@ BOOST_AUTO_TEST_CASE(Error_ToStringCoversAllValues)
 		Error::NntpUnexpectedResponse,
 		Error::NntpEncryptionRequired,
 		Error::NntpUnknownCommand,
-		Error::NntpNoGroupSelected,
-		Error::NntpNoArticleSelected,
-		Error::NntpNoNextArticle,
-		Error::NntpNoPreviousArticle,
 		Error::HttpBadRequest,
 		Error::HttpUnauthorized,
 		Error::HttpForbidden,
@@ -78,7 +76,7 @@ BOOST_AUTO_TEST_CASE(Error_ToStringCoversAllValues)
 		Error::ServerNameFailed,
 	};
 
-	for (const Error error : errors)
+	for (const Error error : ERRORS)
 	{
 		if (error == Error::None)
 		{
@@ -110,34 +108,16 @@ BOOST_AUTO_TEST_CASE(Error_ResultCarriesErrorAndValue)
 	BOOST_CHECK(failedValue.error() == Error::Canceled);
 }
 
-BOOST_AUTO_TEST_CASE(Error_FromNntpStatus)
+BOOST_AUTO_TEST_CASE(Error_NntpTextsFollowRfc)
 {
-	BOOST_CHECK(FromNntpStatus(200) == Error::None);
-	BOOST_CHECK(FromNntpStatus(211) == Error::None);
-	BOOST_CHECK(FromNntpStatus(222) == Error::None);
-	BOOST_CHECK(FromNntpStatus(281) == Error::None);
-	BOOST_CHECK(FromNntpStatus(400) == Error::NntpServiceUnavailable);
-	BOOST_CHECK(FromNntpStatus(411) == Error::NntpNoSuchGroup);
-	BOOST_CHECK(FromNntpStatus(412) == Error::NntpNoGroupSelected);
-	BOOST_CHECK(FromNntpStatus(420) == Error::NntpNoArticleSelected);
-	BOOST_CHECK(FromNntpStatus(421) == Error::NntpNoNextArticle);
-	BOOST_CHECK(FromNntpStatus(422) == Error::NntpNoPreviousArticle);
-	BOOST_CHECK(FromNntpStatus(423) == Error::NntpArticleNotFound);
-	BOOST_CHECK(FromNntpStatus(430) == Error::NntpArticleNotFound);
-	BOOST_CHECK(FromNntpStatus(480) == Error::NntpAuthRequired);
-	BOOST_CHECK(FromNntpStatus(481) == Error::NntpAuthRejected);
-	BOOST_CHECK(FromNntpStatus(482) == Error::NntpAuthRejected);
-	BOOST_CHECK(FromNntpStatus(483) == Error::NntpEncryptionRequired);
-	BOOST_CHECK(FromNntpStatus(499) == Error::NntpServiceUnavailable);
-	BOOST_CHECK(FromNntpStatus(500) == Error::NntpUnknownCommand);
-	BOOST_CHECK(FromNntpStatus(501) == Error::NntpSyntaxError);
-	BOOST_CHECK(FromNntpStatus(502) == Error::NntpPermissionDenied);
-	BOOST_CHECK(FromNntpStatus(503) == Error::NntpServiceUnavailable);
-	BOOST_CHECK(FromNntpStatus(504) == Error::NntpUnexpectedResponse);
-	// 381 is a continuation handled by the session, never a final reply.
-	BOOST_CHECK(FromNntpStatus(381) == Error::NntpUnexpectedResponse);
-	BOOST_CHECK(FromNntpStatus(451) == Error::NntpUnexpectedResponse);
-	BOOST_CHECK(FromNntpStatus(999) == Error::NntpUnexpectedResponse);
+	// RFC 3977 3.2.1 and 5.1.2: 503 is "feature not supported"; 400 is temporary, 502 permanent for the greeting.
+	// RFC 4643 2.3.1: 481 is a rejected login, 482 is out of sequence.
+	BOOST_CHECK_EQUAL(ToString(Error::NntpServiceUnavailable),
+					  "NNTP service unavailable or feature not supported (400/503)");
+	BOOST_CHECK_EQUAL(ToString(Error::NntpAuthRejected),
+					  "NNTP authentication rejected (481) or out of sequence (482)");
+	BOOST_CHECK_EQUAL(ToString(Error::NntpPermissionDenied),
+					  "NNTP service permanently unavailable or command not available (502)");
 }
 
 BOOST_AUTO_TEST_CASE(Error_FromHttpStatus)

@@ -48,6 +48,13 @@ public:
 	virtual Awaitable<void> Invalidate(std::string host, uint16_t port, IPVersion version) = 0;
 };
 
+/**
+ * Endpoints of host:port: the cache's answer when it has one, otherwise ResolveHost. Only a definitive DNS failure
+ * is cached, as an empty answer. A caller whose dial to the endpoints fails invalidates the entry.
+ */
+Awaitable<Result<Endpoints>> ResolveCached(EndpointCache& cache, Executor executor, std::string host, uint16_t port,
+	IPVersion version, std::chrono::milliseconds timeout);
+
 } // namespace network
 
 #endif // NETWORK_ENDPOINT_CACHE_H

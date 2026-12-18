@@ -2,6 +2,7 @@
 
 #include "ArticleDecoder.h"
 #include "DecoderTestHelpers.h"
+#include "UuFixtures.h"
 #include <boost/test/unit_test.hpp>
 #include <string>
 #include <utility>
@@ -13,32 +14,7 @@ namespace
 using nntp_test::Decode;
 using nntp_test::DecodeAtSourceStart;
 using nntp_test::Run;
-
-// Canonical uuencode: a length byte and 6-bit digits offset by 32, zero written as '`'.
-std::string EncodeUuLine(const std::string& data)
-{
-	BOOST_REQUIRE_LE(data.size(), 45u);
-
-	std::string line(1, static_cast<char>(data.size() + 32));
-	for (size_t i = 0; i < data.size(); i += 3)
-	{
-		uint32_t value = static_cast<unsigned char>(data[i]) << 16;
-		if (i + 1 < data.size())
-		{
-			value |= static_cast<unsigned char>(data[i + 1]) << 8;
-		}
-		if (i + 2 < data.size())
-		{
-			value |= static_cast<unsigned char>(data[i + 2]);
-		}
-		for (int shift = 18; shift >= 0; shift -= 6)
-		{
-			const uint32_t digit = (value >> shift) & 0x3f;
-			line += digit == 0 ? '`' : static_cast<char>(digit + 32);
-		}
-	}
-	return line;
-}
+using uu_fixtures::EncodeUuLine;
 } // namespace
 
 BOOST_AUTO_TEST_CASE(UuDecoder_DecodesOneByteAtATime)

@@ -29,8 +29,9 @@
 namespace network::nntp
 {
 
-/// Fixed-capacity buffer of unconsumed bytes in [begin, end); it never grows, so peer data cannot exceed CAPACITY.
-/// Spans from Pending() and Prepare() are invalidated by the next Prepare().
+/// Fixed-capacity buffer; it never grows, so peer data cannot exceed CAPACITY.
+/// Layout: [0, m_stagedEnd) holds decoded bytes not yet written out, [m_begin, m_end) holds unconsumed input,
+/// and m_stagedEnd <= m_begin. Spans from Pending(), DecodeDest() and Prepare() are invalidated by the next Prepare().
 class ReadBuffer final
 {
 public:
@@ -38,21 +39,23 @@ public:
 	static constexpr size_t COMPACT_THRESHOLD = size_t{64} * 1024;
 
 	std::span<char> Pending() noexcept { return {m_data.data() + m_begin, m_end - m_begin}; }
+	bool Empty() const noexcept { return m_begin == m_end; }
 
 	/// Consuming more than Pending() holds is clamped: an over-report must not move begin past end.
 	void Consume(size_t count) noexcept { m_begin += std::min(count, m_end - m_begin); }
 
-	/// Free space to read into. Pending bytes move to the front first only when the free tail is below COMPACT_THRESHOLD; empty when full.
+	/// Free space to read into. Pending bytes move to the front first only when nothing is staged and the free tail
+	/// is below COMPACT_THRESHOLD; empty when full.
 	std::span<char> Prepare() noexcept
 	{
-		if (m_begin == m_end)
+		if (m_begin == m_end && m_stagedEnd == 0)
 		{
 			m_begin = 0;
 			m_end = 0;
 			return {m_data.data(), CAPACITY};
 		}
 
-		if (m_begin > 0 && (CAPACITY - m_end) < COMPACT_THRESHOLD)
+		if (m_stagedEnd == 0 && m_begin > 0 && (CAPACITY - m_end) < COMPACT_THRESHOLD)
 		{
 			const size_t pending = m_end - m_begin;
 			std::memmove(m_data.data(), m_data.data() + m_begin, pending);
@@ -65,10 +68,31 @@ public:
 
 	void Commit(size_t count) noexcept { m_end += std::min(count, CAPACITY - m_end); }
 
+	/// Output space for a decoder: it starts after the staged bytes and runs to end, so it overlaps Pending().
+	/// A decoder may write only behind the input it consumes.
+	std::span<char> DecodeDest() noexcept { return {m_data.data() + m_stagedEnd, m_end - m_stagedEnd}; }
+
+	/// Marks the next `count` bytes of DecodeDest() as decoded and returns them. Call Consume() first: staged bytes
+	/// are clamped to lie behind begin.
+	std::span<char> Stage(size_t count) noexcept
+	{
+		const size_t first = m_stagedEnd;
+		m_stagedEnd += std::min(count, m_begin - m_stagedEnd);
+		return {m_data.data() + first, m_stagedEnd - first};
+	}
+
+	/// Frees the staged bytes; the caller must have written them out first.
+	void ReleaseStaged() noexcept { m_stagedEnd = 0; }
+	/// Decoded bytes waiting to be written out; they keep their space until ReleaseStaged().
+	std::span<char> Staged() noexcept { return {m_data.data(), m_stagedEnd}; }
+	/// Space after the last committed byte; Prepare() offers this to a read.
+	size_t FreeTail() const noexcept { return CAPACITY - m_end; }
+
 private:
 	std::array<char, CAPACITY> m_data{};
 	size_t m_begin{0};
 	size_t m_end{0};
+	size_t m_stagedEnd{0};
 };
 
 } // namespace network::nntp

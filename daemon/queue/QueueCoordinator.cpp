@@ -19,20 +19,23 @@
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-
 #include "nzbget.h"
+
 #include "QueueCoordinator.h"
-#include "Options.h"
-#include "WorkState.h"
-#include "ServerPool.h"
-#include "ArticleDownloader.h"
+#include "ArticleWriteSink.h"
 #include "ArticleWriter.h"
-#include "DiskState.h"
-#include "Util.h"
-#include "FileSystem.h"
-#include "Decoder.h"
-#include "StatMeter.h"
+#include "FileCompletion.h"
 #include "Deobfuscation.h"
+#include "DiskComponent.h"
+#include "DiskState.h"
+#include "FileSystem.h"
+#include "Options.h"
+#include "Reply.h"
+#include "ServerPool.h"
+#include "StatMeter.h"
+#include "Util.h"
+#include "WorkState.h"
+#include "nzbget.h"
 
 bool QueueCoordinator::CoordinatorDownloadQueue::EditEntry(
 	int ID, EEditAction action, const char* args)
@@ -63,6 +66,10 @@ void QueueCoordinator::CoordinatorDownloadQueue::Save()
 
 	if (g_Options->GetServerMode())
 	{
+		// the full save discards "progress" at its end; a progress commit still renaming would bring it back
+		// shortcut: the wait runs under the guard and behind any slow op queued on the commit's lane; upgrade by
+		// letting the full save mark itself pending and finish after the commit
+		m_owner->m_progressGate.WaitIdle();
 		g_DiskState->SaveDownloadQueue(this, m_historyChanged);
 		m_stateChanged = true;
 	}
@@ -83,29 +90,40 @@ void QueueCoordinator::CoordinatorDownloadQueue::SaveChanged()
 {
 	if (g_Options->GetServerMode())
 	{
-		g_DiskState->SaveDownloadProgress(this);
+		m_owner->CommitProgress(this);
 		m_stateChanged = true;
 	}
 }
 
-QueueCoordinator::QueueCoordinator()
+QueueCoordinator::QueueCoordinator(async::Executor control, network::nntp::NntpComponent& nntp,
+								   disk::DiskComponent& disk)
+	: m_directRenamer(this, disk.Files()), m_nntp(nntp), m_disk(disk), m_strand(boost::asio::make_strand(control)), m_tick(m_strand)
 {
 	debug("Creating QueueCoordinator");
 
 	CoordinatorDownloadQueue::Init(&m_downloadQueue);
 	g_WorkState->Attach(this);
+	m_nntp.SetProgressListener([this] { WakeUp(); });
+}
+
+void QueueCoordinator::Start()
+{
+	Load();
+	ApplyWorkState();
+	g_StatMeter->IntervalCheck();
+	WakeUp();
 }
 
 QueueCoordinator::~QueueCoordinator()
 {
 	debug("Destroying QueueCoordinator");
 
-	for (ArticleDownloader* articleDownloader : m_activeDownloads)
+	// Without Stop() the downloads are not waited for; the pump must still stop touching this object.
+	if (!m_stopping.exchange(true))
 	{
-		delete articleDownloader;
+		CloseStrand();
 	}
-	m_activeDownloads.clear();
-
+	g_WorkState->Detach(this);
 	CoordinatorDownloadQueue::Final();
 
 	debug("QueueCoordinator destroyed");
@@ -133,6 +151,7 @@ void QueueCoordinator::Load()
 		}
 	}
 
+	PublishAdmission(downloadQueue);
 	if (queueLoaded && statLoaded)
 	{
 		g_DiskState->CleanupTempDir(downloadQueue);
@@ -185,211 +204,184 @@ void QueueCoordinator::Load()
 	CoordinatorDownloadQueue::Loaded();
 }
 
-void QueueCoordinator::Run()
+// A pump starts at most this many articles, then posts itself again: results queued meanwhile are drained at the next
+// run, so a large queue cannot keep the strand busy.
+constexpr int MAX_ARTICLE_STARTS_PER_PUMP = 16;
+
+// Runs on m_strand. Starts up to MAX_ARTICLE_STARTS_PER_PUMP articles, collects the results and does the once-per-second
+// housekeeping.
+void QueueCoordinator::Pump()
 {
-	debug("Entering QueueCoordinator-loop");
+	// cleared before the drain: a result pushed after the drain finds it clear and queues the next pump
+	m_pumpPending.store(false, std::memory_order_release);
+	ProcessCompletions();
 
-	Load();
-	AdjustDownloadsLimit();
-	bool wasStandBy = true;
-	bool articeDownloadsRunning = false;
-	time_t lastReset = 0;
-	g_StatMeter->IntervalCheck();
-	int waitInterval = 100;
-	while (!IsStopped())
+	bool standBy = true;
+	bool started = false;
+	// Each start takes the queue guard again and re-checks the capacity, the pauses and the work state, so the batch
+	// stops where a one-start pump would have stopped.
+	for (int starts = 0; starts < MAX_ARTICLE_STARTS_PER_PUMP; ++starts)
 	{
-		bool downloadsChecked = false;
-		bool downloadStarted = false;
-		FileInfo* fileInfo;
-		ArticleInfo* articleInfo;
+		GuardedDownloadQueue downloadQueue = DownloadQueue::Guard();
+		// A pause or quota change may hide the leader's order from the queue: the queued jobs it no longer serves go back.
+		if (m_workStateChanged.exchange(false, std::memory_order_acq_rel))
 		{
-			GuardedDownloadQueue downloadQueue = DownloadQueue::Guard();
-
-			bool hasMoreArticles = GetNextArticle(downloadQueue, fileInfo, articleInfo);
-			articeDownloadsRunning = !m_activeDownloads.empty();
-			m_hasMoreJobs = hasMoreArticles || articeDownloadsRunning;
-			bool canProceed = !IsStopped() && Util::SafeIntCast<size_t, int>(m_activeDownloads.size()) < m_downloadsLimit;
-
-			if (hasMoreArticles && canProceed && (!g_WorkState->GetTempPauseDownload() || fileInfo->GetExtraPriority()))
-			{
-				NntpConnection* connection = nullptr;
-			
-				if (fileInfo->GetNzbInfo()->HasDesiredServer())
-				{
-					int desiredServerId = fileInfo->GetNzbInfo()->GetDesiredServerId();
-					NewsServer* desiredServer = g_ServerPool->GetServerById(desiredServerId);
-					if (desiredServer)
-					{
-						connection = g_ServerPool->GetConnection(desiredServer->GetNormLevel(), desiredServer, nullptr);
-					}
-					else
-					{
-						connection = g_ServerPool->GetConnection(0, nullptr, nullptr);
-					}
-				}
-				else
-				{
-					connection = g_ServerPool->GetConnection(0, nullptr, nullptr);
-				}
-				 
-				if (connection)
-				{
-					downloadsChecked = true;
-					articeDownloadsRunning = true;
-					downloadStarted = true;
-					StartArticleDownload(fileInfo, articleInfo, connection);
-				}
-				else if (fileInfo->GetNzbInfo()->HasDesiredServer())
-				{
-					debug("Could not start download for %s: desired server %i has no available connections",
-						fileInfo->GetNzbInfo()->GetName(), fileInfo->GetNzbInfo()->GetDesiredServerId());
-				}
-			}
-
-			if (!articeDownloadsRunning)
-			{
-				std::lock_guard<std::mutex> guard(m_waitMutex);
-				m_hasMoreJobs = false;
-			}
+			WithdrawWaitingArticles(downloadQueue);
 		}
 
-		if (!downloadsChecked)
+		FileInfo* fileInfo = nullptr;
+		ArticleInfo* articleInfo = nullptr;
+		int articleIndex = -1;
+		bool canProceed = !m_stopping && m_nntp.Capacity() > 0;
+		// without a free slot the scan is skipped; m_hasMoreJobs stays set through m_outstanding, and the next scan
+		// runs when a result or the tick wakes the pump
+		bool hasMoreArticles = (canProceed || m_outstanding.empty()) &&
+			GetNextArticle(downloadQueue, fileInfo, articleInfo, articleIndex);
+
+		started = false;
+		if (hasMoreArticles && canProceed && (!g_WorkState->GetTempPauseDownload() || fileInfo->GetExtraPriority()))
 		{
-			GuardedDownloadQueue guard = DownloadQueue::Guard();
-			articeDownloadsRunning = !m_activeDownloads.empty();
+			started = StartArticleDownload(fileInfo, articleInfo, articleIndex);
 		}
 
-		bool standBy = !articeDownloadsRunning;
-		if (standBy != wasStandBy)
+		m_hasMoreJobs = hasMoreArticles || !m_outstanding.empty() || m_pendingCompletions > 0;
+		standBy = m_outstanding.empty() && m_pendingCompletions == 0;
+		if (m_stopping && standBy)
 		{
-			g_StatMeter->EnterLeaveStandBy(standBy);
-			g_WorkState->SetDownloading(!standBy);
-			wasStandBy = standBy;
-			if (standBy)
-			{
-				SaveAllPartialState();
-			}
+			NotifyDrained();
 		}
-
-		// sleep longer in StandBy
-		if (standBy)
+		if (!started)
 		{
-			// sleeping max. 2 seconds; can't sleep much longer because we can't rely on
-			// notifications from 'WorkState' and we also have periodical work to do here
-			waitInterval = std::min(waitInterval * 2, 2000);
-
-			std::unique_lock<std::mutex> lk(m_waitMutex);
-			m_waitCond.wait_for(lk, std::chrono::milliseconds(waitInterval),
-								[&] { return m_hasMoreJobs || IsStopped(); });
-		}
-		else
-		{
-			int sleepInterval = downloadStarted ? 0 : 5;
-			Util::Sleep(sleepInterval);
-			g_StatMeter->AddSpeedReading(0);
-			waitInterval = 100;
-		}
-
-		if (lastReset != Util::CurrentTime())
-		{
-			// this code should not be called too often, once per second is OK
-			g_ServerPool->CloseUnusedConnections();
-			ResetHangingDownloads();
-			if (!standBy)
-			{
-				SaveAllPartialState();
-			}
-			g_StatMeter->IntervalCheck();
-			g_Log->IntervalCheck();
-			AdjustDownloadsLimit();
-			Util::SetStandByMode(standBy);
-			lastReset = Util::CurrentTime();
+			break;
 		}
 	}
 
-	WaitJobs();
-	SaveAllPartialState();
-	SaveQueueIfChanged();
-	SaveAllFileState();
+	if (standBy != m_wasStandBy)
+	{
+		g_StatMeter->EnterLeaveStandBy(standBy);
+		g_WorkState->SetDownloading(!standBy);
+		m_wasStandBy = standBy;
+		if (standBy)
+		{
+			SaveAllPartialState();
+		}
+	}
 
-	debug("Exiting QueueCoordinator-loop");
+	if (started)
+	{
+		// the next batch runs in its own handler, after the results that are already queued
+		WakeUp();
+	}
+	else if (!standBy)
+	{
+		g_StatMeter->AddSpeedReading(0);
+	}
+
+	// this code should not be called too often, once per second is OK
+	const time_t now = Util::CurrentTime();
+	if (m_lastReset != now)
+	{
+		if (!standBy)
+		{
+			SaveAllPartialState();
+		}
+		g_StatMeter->IntervalCheck();
+		g_Log->IntervalCheck();
+		Util::SetStandByMode(standBy);
+		m_lastReset = now;
+	}
+
+	ArmTick();
+}
+
+// Re-armed on every pump: the timer is the housekeeping clock, the results and WorkState changes wake the pump.
+void QueueCoordinator::ArmTick()
+{
+	auto ticket = m_work.Enter();
+	if (m_tickDisarmed || !ticket)
+	{
+		return;
+	}
+	m_tick.expires_after(std::chrono::seconds(1));
+	m_tick.async_wait(
+		[this, ticket = std::move(*ticket)](const boost::system::error_code& ec)
+		{
+			if (!ec)
+			{
+				Pump();
+			}
+		});
 }
 
 void QueueCoordinator::WakeUp()
 {
 	debug("Waking up QueueCoordinator");
-	// Resume Run()
-	std::lock_guard<std::mutex> guard(m_waitMutex);
-	m_hasMoreJobs = true;
-	m_waitCond.notify_all();
-}
-
-void QueueCoordinator::WaitJobs()
-{
-	// waiting for downloads
-	debug("QueueCoordinator: waiting for Downloads to complete");
-
-	while (true)
+	// one queued pump drains every result pushed before it runs; a second post would only find nothing
+	if (!m_pumpPending.exchange(true, std::memory_order_acq_rel))
 	{
-		{
-			GuardedDownloadQueue guard = DownloadQueue::Guard();
-			if (m_activeDownloads.empty())
-			{
-				break;
-			}
-		}
-		Util::Sleep(100);
-		ResetHangingDownloads();
+		async::PostCounted(m_work, m_strand, [this] { Pump(); });
 	}
-
-	debug("QueueCoordinator: Downloads are completed");
 }
 
-/*
- * Compute maximum number of allowed download threads
-**/
-void QueueCoordinator::AdjustDownloadsLimit()
+// A failed close can lose buffered bytes, so it is logged where it happens; the destructor would drop it.
+static void CloseOutputFile(const std::shared_ptr<disk::PositionalFile>& file)
 {
-	if (m_serverConfigGeneration == g_ServerPool->GetGeneration())
+	if (!file->Close())
+	{
+		error("Could not close output file: %s", *FileSystem::GetLastErrorMessage());
+	}
+}
+
+// Runs on the strand or a disk lane. Closing may block (network filesystems, antivirus scan on close); the lane takes that
+// while the queue keeps planning. A full or stopped lane refuses the op, which is destroyed unrun, so the strand
+// keeps its own reference and closes the file here.
+// shortcut: under full lanes the close stays on the strand, as before; a bounded wait would hold more open handles
+void QueueCoordinator::ReleaseOutputFile(std::shared_ptr<disk::PositionalFile> file)
+{
+	if (!file)
 	{
 		return;
 	}
-
-	// two extra threads for completing files (when connections are not needed)
-	int downloadsLimit = 2;
-
-	int firstLevel = 0;
-	while (firstLevel <= g_ServerPool->GetMaxNormLevel())
+	if (!m_disk.TrySend(m_disk.AssignLane(), [file] { CloseOutputFile(file); }))
 	{
-		bool hasUsable = false;
-		for (NewsServer* newsServer : g_ServerPool->GetServers())
-		{
-			if (newsServer->GetNormLevel() == firstLevel &&
-				newsServer->GetActive() && !newsServer->GetQuotaReached() &&
-				newsServer->GetMaxConnections() > 0)
-			{
-				hasUsable = true;
-				break;
-			}
-		}
-		if (hasUsable)
-		{
-			break;
-		}
-		firstLevel++;
+		CloseOutputFile(file);
 	}
+}
 
-	// allow one thread per primary and first-backup active server connection
-	for (NewsServer* newsServer : g_ServerPool->GetServers())
+// No handler of the strand runs after this: the tick is disarmed, the gate waits for the handlers already queued,
+// and the progress listener is removed so the component no longer calls into this object.
+void QueueCoordinator::CloseStrand()
+{
+	boost::asio::dispatch(m_strand, boost::asio::use_future(
+										[this]
+										{
+											m_tickDisarmed = true;
+											m_tick.cancel();
+										}))
+		.get();
+	m_work.CloseAndWait();
+	m_nntp.SetProgressListener({});
+}
+
+void QueueCoordinator::NotifyDrained()
+{
+	std::lock_guard<std::mutex> lock(m_drainMutex);
+	m_drained = true;
+	m_drainCond.notify_all();
+}
+
+void QueueCoordinator::WaitDrained()
+{
+	std::unique_lock<std::mutex> lock(m_drainMutex);
+	m_drainCond.wait(lock, [this] { return m_drained; });
+}
+
+void QueueCoordinator::ProcessCompletions()
+{
+	for (network::nntp::ArticleResult& result : m_nntp.Completions().Drain())
 	{
-		if ((newsServer->GetNormLevel() == firstLevel || newsServer->GetNormLevel() == firstLevel + 1) &&
-			newsServer->GetActive() && !newsServer->GetQuotaReached())
-		{
-			downloadsLimit += newsServer->GetMaxConnections();
-		}
+		OnArticleResult(result);
 	}
-
-	m_downloadsLimit = downloadsLimit;
 }
 
 NzbInfo* QueueCoordinator::AddNzbFileToQueue(std::unique_ptr<NzbInfo> nzbInfo, NzbInfo* urlInfo, bool addFirst)
@@ -457,6 +449,12 @@ NzbInfo* QueueCoordinator::AddNzbFileToQueue(std::unique_ptr<NzbInfo> nzbInfo, N
 	{
 		DownloadQueue::Aspect addedAspect = { DownloadQueue::eaNzbAdded, downloadQueue, addedNzb, nullptr };
 		downloadQueue->Notify(&addedAspect);
+	}
+
+	// Not every listener reorders on add (ParCheck=force does not), so the new NZB's rank is checked here too.
+	if (deleteStatus == NzbInfo::dsNone)
+	{
+		WithdrawWaitingArticles(downloadQueue);
 	}
 
 	if (deleteStatus != NzbInfo::dsNone)
@@ -528,29 +526,129 @@ void QueueCoordinator::CheckDupeFileInfos(NzbInfo* nzbInfo)
 	}
 }
 
-void QueueCoordinator::Stop()
+void QueueCoordinator::Stop() noexcept
 {
-	Thread::Stop();
-
-	debug("Stopping ArticleDownloads");
+	if (m_stopping.exchange(true))
 	{
-		GuardedDownloadQueue guard = DownloadQueue::Guard();
-		for (ArticleDownloader* articleDownloader : m_activeDownloads)
+		return;
+	}
+
+	try
+	{
+		debug("Canceling article downloads");
 		{
-			articleDownloader->Stop();
+			GuardedDownloadQueue guard = DownloadQueue::Guard();
+			for (auto& entry : m_outstanding)
+			{
+				m_nntp.CancelFile(entry.second.fileInfo->GetId());
+			}
+		}
+		debug("Article downloads are canceled");
+
+		// the canceled results reach the pump, which reports the drain
+		WakeUp();
+		WaitDrained();
+
+		CloseStrand();
+		// The throttled save leaves up to SAVE_INTERVAL of counters unsaved, so the exit saves them first: a throw in
+		// the queue saves below must not skip them.
+		g_StatMeter->Save();
+		SaveAllPartialState();
+		SaveQueueIfChanged();
+		SaveAllFileState();
+	}
+	catch (const std::exception& e)
+	{
+		error("QueueCoordinator stop failed: %s", e.what());
+	}
+
+	debug("Exiting QueueCoordinator-loop");
+}
+
+// The scan's pairwise rules. An NZB outranks another by its ExtraPriority files, then by NZB priority; a file outranks
+// another by its ExtraPriority flag, then by the priority of its NZB. PickNextFile and ServedBefore both use them.
+namespace
+{
+
+bool NzbOutranks(NzbInfo* nzbInfo, NzbInfo* other)
+{
+	return (nzbInfo->HasExtraPriority() == other->HasExtraPriority() && nzbInfo->GetPriority() > other->GetPriority()) ||
+		nzbInfo->HasExtraPriority() > other->HasExtraPriority();
+}
+
+bool FileOutranks(FileInfo* fileInfo, FileInfo* other)
+{
+	return (fileInfo->GetExtraPriority() == other->GetExtraPriority() &&
+				fileInfo->GetNzbInfo()->GetPriority() > other->GetNzbInfo()->GetPriority()) ||
+		fileInfo->GetExtraPriority() > other->GetExtraPriority();
+}
+
+} // namespace
+
+// The file the scan serves next, without moving any cursor. Files whose exhausted mark is this pass are skipped.
+// busyFile: the first file with downloads in flight in the highest-ranked eligible NZB; the caller weighs it against the pick.
+FileInfo* QueueCoordinator::PickNextFile(DownloadQueue* downloadQueue, uint64_t pass, time_t curDate,
+	FileInfo*& propagationWaitFile, FileInfo*& busyFile)
+{
+	FileInfo* fileInfo = nullptr;
+	propagationWaitFile = nullptr;
+	busyFile = nullptr;
+
+	for (NzbInfo* nzbInfo : downloadQueue->GetQueue())
+	{
+		bool nzbHigherPriority = fileInfo && NzbOutranks(nzbInfo, fileInfo->GetNzbInfo());
+
+		bool nzbPaused = nzbInfo->GetFileList()->size() - nzbInfo->GetPausedFileCount() <= 0;
+
+		const bool heldByGate = (g_WorkState->GetPauseDownload() || g_WorkState->GetQuotaReached()) && !nzbInfo->GetForcePriority();
+		if (nzbPaused || heldByGate)
+		{
+			continue;
+		}
+		bool outranksPick = !fileInfo || nzbHigherPriority;
+
+		for (FileInfo* fileInfo1 : nzbInfo->GetFileList())
+		{
+			bool alreadyChecked = fileInfo1->GetExhaustedPass() == pass;
+
+			bool propagationWait = IsPropagationWait(fileInfo1->GetTime(), g_Options->GetPropagationDelay(), curDate);
+
+			bool startable = !fileInfo1->GetPaused() && !fileInfo1->GetDeleted() && !propagationWait;
+			if (startable && fileInfo1->GetActiveDownloads() > 0 &&
+				(!busyFile || NzbOutranks(nzbInfo, busyFile->GetNzbInfo())))
+			{
+				busyFile = fileInfo1;
+			}
+
+			if (!outranksPick)
+			{
+				continue;
+			}
+
+			bool higherPriority = fileInfo && FileOutranks(fileInfo1, fileInfo);
+
+			if (!alreadyChecked && !propagationWait && !fileInfo1->GetPaused() &&
+				!fileInfo1->GetDeleted() && (!fileInfo || higherPriority))
+			{
+				fileInfo = fileInfo1;
+			}
+
+			if (!alreadyChecked && propagationWait && !fileInfo1->GetPaused() && !fileInfo1->GetDeleted() &&
+				(!propagationWaitFile || fileInfo1->GetTime() < propagationWaitFile->GetTime()))
+			{
+				propagationWaitFile = fileInfo1;
+			}
 		}
 	}
-	debug("ArticleDownloads are notified");
 
-	// Resume Run() to exit it
-	std::lock_guard<std::mutex> guard(m_waitMutex);
-	m_waitCond.notify_all();
+	return fileInfo;
 }
 
 /*
  * Returns next article for download.
  */
-bool QueueCoordinator::GetNextArticle(DownloadQueue* downloadQueue, FileInfo* &fileInfo, ArticleInfo* &articleInfo)
+bool QueueCoordinator::GetNextArticle(DownloadQueue* downloadQueue, FileInfo*& fileInfo, ArticleInfo*& articleInfo,
+									  int& articleIndex)
 {
 	// find an unpaused file with the highest priority, then take the next article from the file.
 	// if the file doesn't have any articles left for download, we store that fact and search again,
@@ -558,51 +656,19 @@ bool QueueCoordinator::GetNextArticle(DownloadQueue* downloadQueue, FileInfo* &f
 
 	// special case: if the file has ExtraPriority-flag set, it has the highest priority.
 
-	RawFileList checkedFiles;
+	const uint64_t pass = ++m_scanPass;
 	time_t curDate = Util::CurrentTime();
 
 	for (;;)
 	{
-		fileInfo = nullptr;
 		FileInfo* propagationWaitFile = nullptr;
-
-		for (NzbInfo* nzbInfo : downloadQueue->GetQueue())
+		FileInfo* busyFile = nullptr;
+		fileInfo = PickNextFile(downloadQueue, pass, curDate, propagationWaitFile, busyFile);
+		// A higher-ranked NZB with downloads in flight keeps the connections: the pick waits for it.
+		if (fileInfo && busyFile && NzbOutranks(busyFile->GetNzbInfo(), fileInfo->GetNzbInfo()))
 		{
-			bool nzbHigherPriority = fileInfo &&
-				((nzbInfo->HasExtraPriority() == fileInfo->GetNzbInfo()->HasExtraPriority() &&
-					nzbInfo->GetPriority() > fileInfo->GetNzbInfo()->GetPriority()) ||
-					(nzbInfo->HasExtraPriority() > fileInfo->GetNzbInfo()->HasExtraPriority()));
-
-			bool nzbPaused = nzbInfo->GetFileList()->size() - nzbInfo->GetPausedFileCount() <= 0;
-
-			if ((!fileInfo || nzbHigherPriority) && !nzbPaused &&
-				(!(g_WorkState->GetPauseDownload() || g_WorkState->GetQuotaReached()) || nzbInfo->GetForcePriority()))
-			{
-				for (FileInfo* fileInfo1 : nzbInfo->GetFileList())
-				{
-					bool alreadyChecked = !checkedFiles.empty() &&
-						std::find(checkedFiles.begin(), checkedFiles.end(), fileInfo1) != checkedFiles.end();
-
-					bool propagationWait = IsPropagationWait(fileInfo1->GetTime(), g_Options->GetPropagationDelay(), curDate);
-
-					bool higherPriority = fileInfo &&
-						((fileInfo1->GetExtraPriority() == fileInfo->GetExtraPriority() &&
-							fileInfo1->GetNzbInfo()->GetPriority() > fileInfo->GetNzbInfo()->GetPriority()) ||
-							(fileInfo1->GetExtraPriority() > fileInfo->GetExtraPriority()));
-
-					if (!alreadyChecked && !propagationWait && !fileInfo1->GetPaused() && 
-						!fileInfo1->GetDeleted() && (!fileInfo || higherPriority))
-					{
-						fileInfo = fileInfo1;
-					}
-
-					if (!alreadyChecked && propagationWait && !fileInfo1->GetPaused() && !fileInfo1->GetDeleted() &&
-						(!propagationWaitFile || fileInfo1->GetTime() < propagationWaitFile->GetTime()))
-					{
-						propagationWaitFile = fileInfo1;
-					}
-				}
-			}
+			fileInfo = nullptr;
+			propagationWaitFile = nullptr;
 		}
 
 		if (!fileInfo)
@@ -621,35 +687,45 @@ bool QueueCoordinator::GetNextArticle(DownloadQueue* downloadQueue, FileInfo* &f
 			break;
 		}
 
-		if (g_Options->GetDirectRename() &&
+		if (g_Options->GetDirectRename() && !g_Options->GetSkipWrite() && !fileInfo->GetNzbInfo()->GetSkipDiskWrite() &&
 			fileInfo->GetNzbInfo()->GetDirectRenameStatus() <= NzbInfo::tsRunning &&
 			!fileInfo->GetNzbInfo()->GetAllFirst() &&
 			GetNextFirstArticle(fileInfo->GetNzbInfo(), fileInfo, articleInfo))
 		{
+			articleIndex = 0; // GetNextFirstArticle always takes articles->at(0)
 			m_propagationWaitLoggedId = 0;
 			return true;
 		}
 
-		if (fileInfo->GetArticles()->empty() && g_Options->GetServerMode())
+		ArticleList* articles = fileInfo->GetArticles();
+		if (articles->empty() && g_Options->GetServerMode())
 		{
 			g_DiskState->LoadArticles(fileInfo);
 			LoadPartialState(fileInfo);
+			fileInfo->SetFirstUndefinedArticle(0);
 		}
 
-		// check if the file has any articles left for download
-		for (ArticleInfo* article : fileInfo->GetArticles())
+		// resume at the first article not started yet; the cursor is reset when an article goes back to the queue
+		int index = fileInfo->GetFirstUndefinedArticle();
+		if (index < 0 || index > (int)articles->size())
 		{
-			if (article->GetStatus() == ArticleInfo::aiUndefined)
+			index = 0; // the article list was rebuilt behind the cursor
+		}
+		for (; index < (int)articles->size(); index++)
+		{
+			if ((*articles)[index]->GetStatus() == ArticleInfo::aiUndefined)
 			{
-				articleInfo = article;
+				fileInfo->SetFirstUndefinedArticle(index);
+				articleIndex = index;
+				articleInfo = (*articles)[index].get();
 				m_propagationWaitLoggedId = 0;
 				return true;
 			}
 		}
+		fileInfo->SetFirstUndefinedArticle((int)articles->size());
 
 		// the file doesn't have any articles left for download
-		checkedFiles.reserve(100);
-		checkedFiles.push_back(fileInfo);
+		fileInfo->SetExhaustedPass(pass);
 	}
 
 	return false;
@@ -662,15 +738,18 @@ bool QueueCoordinator::IsPropagationWait(time_t postTime, int propagationDelay, 
 
 bool QueueCoordinator::GetNextFirstArticle(NzbInfo* nzbInfo, FileInfo* &fileInfo, ArticleInfo* &articleInfo)
 {
-	// find a file not renamed yet
+	// find a file not renamed yet; a file still in its propagation delay waits like it does for the scan
+	const time_t curDate = Util::CurrentTime();
+	const int propagationDelay = g_Options->GetPropagationDelay();
 	for (FileInfo* fileInfo1 : nzbInfo->GetFileList())
 	{
-		if (!fileInfo1->GetFilenameConfirmed())
+		if (!fileInfo1->GetFilenameConfirmed() && !IsPropagationWait(fileInfo1->GetTime(), propagationDelay, curDate))
 		{
 			if (fileInfo1->GetArticles()->empty() && g_Options->GetServerMode())
 			{
 				g_DiskState->LoadArticles(fileInfo1);
 				LoadPartialState(fileInfo1);
+				fileInfo1->SetFirstUndefinedArticle(0);
 			}
 			if (!fileInfo1->GetArticles()->empty())
 			{
@@ -692,78 +771,270 @@ bool QueueCoordinator::GetNextFirstArticle(NzbInfo* nzbInfo, FileInfo* &fileInfo
 	return false;
 }
 
-void QueueCoordinator::StartArticleDownload(FileInfo* fileInfo, ArticleInfo* articleInfo, NntpConnection* connection)
+QueueCoordinator::ArticleLog& QueueCoordinator::GetArticleLog(FileInfo* fileInfo)
 {
-	debug("Starting new ArticleDownloader");
-
-	ArticleDownloader* articleDownloader = new ArticleDownloader();
-	articleDownloader->SetAutoDestroy(true);
-	articleDownloader->Attach(this);
-	articleDownloader->SetFileInfo(fileInfo);
-	articleDownloader->SetArticleInfo(articleInfo);
-	articleDownloader->SetConnection(connection);
-
-	if (articleInfo->GetPartNumber() == 1 && g_Options->GetDirectRename() && !g_Options->GetRawArticle())
+	auto found = m_articleLogs.find(fileInfo->GetId());
+	if (found != m_articleLogs.end())
 	{
-		articleDownloader->SetContentAnalyzer(m_directRenamer.MakeArticleContentAnalyzer());
+		return found->second;
 	}
 
-	BString<1024> infoName("%s%c%s [%i/%i]", fileInfo->GetNzbInfo()->GetName(), PATH_SEPARATOR, fileInfo->GetFilename(), articleInfo->GetPartNumber(), (int)fileInfo->GetArticles()->size());
-	articleDownloader->SetInfoName(infoName);
+	ArticleLog& log = m_articleLogs[fileInfo->GetId()];
+	log.written = std::make_shared<network::nntp::WrittenRanges>();
+	for (const auto& article : *fileInfo->GetArticles())
+	{
+		log.maxFileSize += article->GetSize();
+		if (article->GetStatus() == ArticleInfo::aiFinished)
+		{
+			log.written->Add(article->GetSegmentOffset(), article->GetSegmentSize());
+		}
+	}
+	return log;
+}
+
+bool QueueCoordinator::StartArticleDownload(FileInfo* fileInfo, ArticleInfo* articleInfo, int articleIndex)
+{
+	NzbInfo* nzbInfo = fileInfo->GetNzbInfo();
+
+	auto writer = std::make_shared<ArticleWriter>(m_disk.Files());
+	writer->SetFileInfo(fileInfo);
+	writer->SetArticleInfo(articleInfo);
+	writer->SetTarget(ArticleTargetSnapshot::Take(fileInfo));
+	BString<1024> infoName("%s%c%s [%i/%i]", nzbInfo->GetName(), PATH_SEPARATOR, fileInfo->GetFilename(),
+						   articleInfo->GetPartNumber(), (int)fileInfo->GetArticles()->size());
+	writer->SetInfoName(std::string(infoName));
+
+	std::shared_ptr<ArticleContentAnalyzer> analyzer;
+	if (articleInfo->GetPartNumber() == 1 && g_Options->GetDirectRename() && !g_Options->GetRawArticle())
+	{
+		analyzer = m_directRenamer.MakeArticleContentAnalyzer();
+		analyzer->Reset();
+	}
+
+	network::nntp::ArticleJob job;
+	job.fileId = fileInfo->GetId();
+	job.messageId = articleInfo->GetMessageId();
+	job.group = fileInfo->GetGroups()->empty() ? std::string() : std::string(fileInfo->GetGroups()->back());
+	job.fileTime = fileInfo->GetTime();
+	job.desiredServerId = nzbInfo->HasDesiredServer() ? nzbInfo->GetDesiredServerId() : 0;
+	job.force = nzbInfo->GetForcePriority();
+	job.extraPriority = fileInfo->GetExtraPriority();
+	// Only GetNextFirstArticle starts an article of a paused file, and only its first article is the rename's probe.
+	job.directRenameProbe = fileInfo->GetPaused() && articleIndex == 0 && !fileInfo->GetFilenameConfirmed();
+	job.encodedBytes = articleInfo->GetSize();
+
+	const ArticleLog& log = GetArticleLog(fileInfo);
+	job.maxFileSize = log.maxFileSize;
+	job.written = log.written;
+
+	job.output = std::make_shared<ArticleWriterOutput>(writer, analyzer);
+	// Created on the control strand; every later job of the same article reuses it.
+	if (!articleInfo->GetDiskLane())
+	{
+		articleInfo->SetDiskLane(std::make_shared<std::atomic<size_t>>(UNBOUND_LANE));
+	}
+	job.diskLane = articleInfo->GetDiskLane();
+	job.triedServers = articleInfo->GetTriedServers();
+
+	uint64_t token = m_nextToken++;
+	job.token = token;
+	if (!m_nntp.Submit(std::move(job)))
+	{
+		return false;
+	}
 
 	articleInfo->SetStatus(ArticleInfo::aiRunning);
 	fileInfo->SetActiveDownloads(fileInfo->GetActiveDownloads() + 1);
-	fileInfo->GetNzbInfo()->SetActiveDownloads(fileInfo->GetNzbInfo()->GetActiveDownloads() + 1);
-
-	m_activeDownloads.push_back(articleDownloader);
-	articleDownloader->Start();
+	nzbInfo->SetActiveDownloads(nzbInfo->GetActiveDownloads() + 1);
+	m_outstanding[token] = {fileInfo, articleInfo, articleIndex, writer, analyzer};
+	if (fileInfo->GetPaused())
+	{
+		debug("Article %s of paused file %d started, file downloads %d", articleInfo->GetMessageId(), fileInfo->GetId(),
+			  fileInfo->GetActiveDownloads());
+	}
+	return true;
 }
 
-void QueueCoordinator::Update(Subject* caller, void* aspect)
+void QueueCoordinator::Update(Subject* caller, void*)
 {
 	if (caller == g_WorkState)
 	{
 		debug("Notification from WorkState received");
+		ApplyWorkState();
+		// Unchanged values notify too (StatMeter does it every minute): only a pause change moves the leader.
+		const unsigned pauseState = (g_WorkState->GetPauseDownload() || g_WorkState->GetQuotaReached() ? 1U : 0U) |
+			(g_WorkState->GetTempPauseDownload() ? 2U : 0U);
+		const bool leaderInputsChanged = m_leaderPauseState.exchange(pauseState, std::memory_order_acq_rel) != pauseState;
+		debug("Work state notification: pause state %u, %s", pauseState,
+			   leaderInputsChanged ? "changed, queued articles behind the leader are withdrawn" : "unchanged");
+		if (leaderInputsChanged)
+		{
+			m_workStateChanged.store(true, std::memory_order_release);
+		}
 		WakeUp();
-		return;
-	}
-
-	debug("Notification from ArticleDownloader received");
-
-	ArticleDownloader* articleDownloader = static_cast<ArticleDownloader*>(caller);
-	if ((articleDownloader->GetStatus() == ArticleDownloader::adFinished) ||
-		(articleDownloader->GetStatus() == ArticleDownloader::adFailed) ||
-		(articleDownloader->GetStatus() == ArticleDownloader::adRetry))
-	{
-		ArticleCompleted(articleDownloader);
 	}
 }
 
-void QueueCoordinator::ArticleCompleted(ArticleDownloader* articleDownloader)
+void QueueCoordinator::ApplyWorkState()
+{
+	m_nntp.SetSpeedLimit(static_cast<size_t>(std::max(0, g_WorkState->GetSpeedLimit())));
+	m_nntp.SetPaused(g_WorkState->GetPauseDownload() || g_WorkState->GetQuotaReached(),
+					 g_WorkState->GetTempPauseDownload());
+}
+
+namespace
+{
+
+// Article label in the log: nzb/file [part/total].
+std::string ArticleLogName(NzbInfo* nzbInfo, FileInfo* fileInfo, ArticleInfo* articleInfo)
+{
+	BString<1024> name("%s%c%s [%i/%i]", nzbInfo->GetName(), PATH_SEPARATOR, fileInfo->GetFilename(),
+					   articleInfo->GetPartNumber(), (int)fileInfo->GetArticles()->size());
+	return std::string(name);
+}
+
+// A file with its position in the queue: the scan visits files in this order.
+struct ScanRank
+{
+	FileInfo* file;
+	size_t position;
+};
+
+// Whether the scan serves a before b, when both have waiting articles. The earlier file is compared first; the later
+// one replaces it only when its NZB is entered (an NZB is entered when it outranks the earlier file's NZB) and it
+// outranks the earlier file.
+bool ServedBefore(const ScanRank& a, const ScanRank& b)
+{
+	if (a.position == b.position)
+	{
+		return false;
+	}
+	const ScanRank& first = a.position < b.position ? a : b;
+	const ScanRank& second = a.position < b.position ? b : a;
+	NzbInfo* firstNzb = first.file->GetNzbInfo();
+	NzbInfo* secondNzb = second.file->GetNzbInfo();
+	const bool entered = firstNzb == secondNzb || NzbOutranks(secondNzb, firstNzb);
+	const bool secondWins = entered && FileOutranks(second.file, first.file);
+	return (secondWins ? second : first).position == a.position;
+}
+
+// Read-only, unlike the scan: GetNextArticle also moves cursors and the direct-rename state, which only the pump may do.
+// GetNextArticle takes the first article of every file of an NZB before its other articles while renames are pending.
+bool FirstArticlesPending(NzbInfo* nzbInfo)
+{
+	return g_Options->GetDirectRename() && !g_Options->GetSkipWrite() && !nzbInfo->GetSkipDiskWrite() &&
+		nzbInfo->GetDirectRenameStatus() <= NzbInfo::tsRunning && !nzbInfo->GetAllFirst();
+}
+
+bool HasWaitingArticle(FileInfo* fileInfo)
+{
+	const ArticleList* articles = fileInfo->GetArticles();
+	if (articles->empty())
+	{
+		// Server mode loads the article list on the first scan, so an empty list means "not loaded yet", not "no articles".
+		return g_Options->GetServerMode();
+	}
+	const int size = (int)articles->size();
+	int cursor = fileInfo->GetFirstUndefinedArticle();
+	if (cursor < 0 || cursor > size)
+	{
+		cursor = 0;
+	}
+	return std::any_of(articles->begin() + cursor, articles->end(),
+					   [](const auto& article) { return article->GetStatus() == ArticleInfo::aiUndefined; });
+}
+
+std::string ServerNameOf(int serverId)
+{
+	for (const std::unique_ptr<NewsServer>& server : *g_ServerPool->GetServers())
+	{
+		if (server->GetId() == serverId)
+		{
+			return server->GetName();
+		}
+	}
+	return "server " + std::to_string(serverId);
+}
+
+} // namespace
+
+void QueueCoordinator::OnArticleResult(const network::nntp::ArticleResult& result)
 {
 	debug("Article downloaded");
 
-	FileInfo* fileInfo = articleDownloader->GetFileInfo();
+	FileInfo* fileInfo = nullptr;
+	std::shared_ptr<ArticleWriter> writer;
 	bool completeFileParts = false;
 
 	{
-		NzbInfo* nzbInfo = fileInfo->GetNzbInfo();
-		ArticleInfo* articleInfo = articleDownloader->GetArticleInfo();
-		bool retry = false;
-		bool fileCompleted = false;
-
 		GuardedDownloadQueue downloadQueue = DownloadQueue::Guard();
 
-		if (articleDownloader->GetStatus() == ArticleDownloader::adFinished)
+		auto it = m_outstanding.find(result.token);
+		if (it == m_outstanding.end())
 		{
+			return;
+		}
+		OutstandingArticle outstanding = std::move(it->second);
+		m_outstanding.erase(it);
+
+		fileInfo = outstanding.fileInfo;
+		writer = outstanding.writer;
+		std::shared_ptr<ArticleContentAnalyzer> analyzer = outstanding.analyzer;
+		NzbInfo* nzbInfo = fileInfo->GetNzbInfo();
+		ArticleInfo* articleInfo = outstanding.articleInfo;
+		const auto& report = result.report;
+		if (report.outcome != network::nntp::ArticleOutcome::Ok || fileInfo->GetPaused())
+		{
+			debug("Article result for file %d: %s (paused: %s, active downloads: %d)", fileInfo->GetId(),
+				   std::string(network::nntp::ToString(report.outcome)).c_str(), fileInfo->GetPaused() ? "yes" : "no",
+				   fileInfo->GetActiveDownloads());
+		}
+		bool finished = report.outcome == network::nntp::ArticleOutcome::Ok;
+		// Out of memory is not the article's fault: it goes back to the queue like a canceled one.
+		bool retry = report.outcome == network::nntp::ArticleOutcome::Canceled ||
+					 (report.outcome == network::nntp::ArticleOutcome::Failed &&
+					  report.error == network::Error::ResourceExhausted);
+		if (retry)
+		{
+			articleInfo->SetTriedServers(result.triedServers);
+		}
+		bool fileCompleted = false;
+		const std::string articleName = ArticleLogName(nzbInfo, fileInfo, articleInfo);
+		const std::string serverName = ServerNameOf(result.serverId);
+		if (finished)
+		{
+			detail("Successfully downloaded %s @ %s", articleName.c_str(), serverName.c_str());
+		}
+		else if (retry && report.outcome == network::nntp::ArticleOutcome::Canceled)
+		{
+			debug("Download %s cancelled, will retry", articleName.c_str());
+		}
+		else if (retry)
+		{
+			warn("Out of memory, download %s postponed", articleName.c_str());
+		}
+		else
+		{
+			detail("Article %s @ %s failed: %s", articleName.c_str(), serverName.c_str(),
+				   network::nntp::ReplyDetail(report.reply, report.error).c_str());
+		}
+
+		if (finished)
+		{
+			// Recorded before the status, so the ranges already cover the article when it becomes finished.
+			ArticleLog& log = GetArticleLog(fileInfo);
+			log.written->Add(articleInfo->GetSegmentOffset(), articleInfo->GetSegmentSize());
 			articleInfo->SetStatus(ArticleInfo::aiFinished);
+			// Written outcome is reported after the article's lane ops settled, so no attempt can need the lane again.
+			articleInfo->SetDiskLane(nullptr);
+			articleInfo->SetTriedServers({});
 			fileInfo->SetSuccessSize(fileInfo->GetSuccessSize() + articleInfo->GetSize());
 			nzbInfo->SetCurrentSuccessSize(nzbInfo->GetCurrentSuccessSize() + articleInfo->GetSize());
 			nzbInfo->SetParCurrentSuccessSize(nzbInfo->GetParCurrentSuccessSize() + (fileInfo->GetParFile() ? articleInfo->GetSize() : 0));
 			fileInfo->SetSuccessArticles(fileInfo->GetSuccessArticles() + 1);
 			nzbInfo->SetCurrentSuccessArticles(nzbInfo->GetCurrentSuccessArticles() + 1);
 		}
-		else if (articleDownloader->GetStatus() == ArticleDownloader::adFailed)
+		else if (!retry)
 		{
 			articleInfo->SetStatus(ArticleInfo::aiFailed);
 			fileInfo->SetFailedSize(fileInfo->GetFailedSize() + articleInfo->GetSize());
@@ -772,10 +1043,15 @@ void QueueCoordinator::ArticleCompleted(ArticleDownloader* articleDownloader)
 			fileInfo->SetFailedArticles(fileInfo->GetFailedArticles() + 1);
 			nzbInfo->SetCurrentFailedArticles(nzbInfo->GetCurrentFailedArticles() + 1);
 		}
-		else if (articleDownloader->GetStatus() == ArticleDownloader::adRetry)
+		else
 		{
 			articleInfo->SetStatus(ArticleInfo::aiUndefined);
-			retry = true;
+			// the article was started before the cursor, so the next scan must consider it again
+			if (outstanding.articleIndex >= 0)
+			{
+				fileInfo->SetFirstUndefinedArticle(
+					std::min(fileInfo->GetFirstUndefinedArticle(), outstanding.articleIndex));
+			}
 			if (articleInfo->GetPartNumber() == 1)
 			{
 				nzbInfo->SetAllFirst(false);
@@ -792,24 +1068,34 @@ void QueueCoordinator::ArticleCompleted(ArticleDownloader* articleDownloader)
 			}
 			fileInfo->SetCompletedArticles(fileInfo->GetCompletedArticles() + 1);
 			fileCompleted = (int)fileInfo->GetArticles()->size() == fileInfo->GetCompletedArticles();
-			fileInfo->GetServerStats()->ListOp(articleDownloader->GetServerStats(), ServerStatList::soAdd);
-			nzbInfo->GetCurrentServerStats()->ListOp(articleDownloader->GetServerStats(), ServerStatList::soAdd);
+
+			ServerStatList articleStats;
+			articleStats.StatOp(result.serverId, finished ? 1 : 0, finished ? 0 : 1, ServerStatList::soSet);
+			fileInfo->GetServerStats()->ListOp(&articleStats, ServerStatList::soAdd);
+			nzbInfo->GetCurrentServerStats()->ListOp(&articleStats, ServerStatList::soAdd);
 			fileInfo->SetPartialChanged(true);
 		}
 
-		if (!fileInfo->GetFilenameConfirmed() &&
-			articleDownloader->GetStatus() == ArticleDownloader::adFinished &&
-			articleDownloader->GetArticleFilename())
+		if (result.serverId > 0)
+		{
+			ServerVolume::Stats stats;
+			stats.bytes = static_cast<uint32>(report.bytes);
+			stats.articles.success = finished ? 1 : 0;
+			stats.articles.failed = (!finished && !retry) ? 1 : 0;
+			g_StatMeter->AddServerStats(stats, result.serverId);
+		}
+
+		if (!fileInfo->GetFilenameConfirmed() && finished && !report.meta.name.empty())
 		{
 			// in "FileNaming=auto"-mode prefer filename from nzb-file to filename read from article
 			// if the name from article seems to be obfuscated
-			bool useFilenameFromArticle = g_Options->GetFileNaming() == Options::nfArticle ||
+			bool useFilenameFromArticle =
+				g_Options->GetFileNaming() == Options::nfArticle ||
 				(g_Options->GetFileNaming() == Options::nfAuto &&
-				 !Deobfuscation::IsExcessivelyObfuscated(articleDownloader->GetArticleFilename()) &&
-				 !nzbInfo->GetManyDupeFiles());
+				 !Deobfuscation::IsExcessivelyObfuscated(report.meta.name) && !nzbInfo->GetManyDupeFiles());
 			if (useFilenameFromArticle)
 			{
-				fileInfo->SetFilename(articleDownloader->GetArticleFilename());
+				fileInfo->SetFilename(report.meta.name.c_str());
 				fileInfo->MakeValidFilename();
 			}
 			fileInfo->SetFilenameConfirmed(true);
@@ -825,12 +1111,12 @@ void QueueCoordinator::ArticleCompleted(ArticleDownloader* articleDownloader)
 			}
 		}
 
-		if (articleDownloader->GetContentAnalyzer() && articleDownloader->GetStatus() == ArticleDownloader::adFinished)
+		if (analyzer && finished)
 		{
-			m_directRenamer.ArticleDownloaded(downloadQueue, fileInfo, articleInfo, articleDownloader->GetContentAnalyzer());
+			m_directRenamer.ArticleDownloaded(downloadQueue, fileInfo, articleInfo, analyzer.get());
 		}
 
-		nzbInfo->SetDownloadedSize(nzbInfo->GetDownloadedSize() + articleDownloader->GetDownloadedSize());
+		nzbInfo->SetDownloadedSize(nzbInfo->GetDownloadedSize() + report.bytes);
 
 		CheckHealth(downloadQueue, fileInfo);
 
@@ -843,34 +1129,156 @@ void QueueCoordinator::ArticleCompleted(ArticleDownloader* articleDownloader)
 
 		if (!completeFileParts)
 		{
-			DeleteDownloader(downloadQueue, articleDownloader, false);
+			DeleteDownloader(downloadQueue, fileInfo, false);
 		}
 	}
 
 	if (completeFileParts)
 	{
 		// all jobs done
-		articleDownloader->CompleteFileParts();
-		fileInfo->SetPartialChanged(false);
-
-		GuardedDownloadQueue downloadQueue = DownloadQueue::Guard();
-		DeleteDownloader(downloadQueue, articleDownloader, true);
+		CompleteFile(*writer, fileInfo);
 	}
 }
 
-void QueueCoordinator::DeleteDownloader(DownloadQueue* downloadQueue,
-	ArticleDownloader* articleDownloader, bool fileCompleted)
+// Runs on the strand. The disk steps run on a disk lane, so the strand keeps planning meanwhile; the result is applied
+// back on the strand. The lane op holds a work ticket, so Stop waits for it, and the drain waits for the count of
+// pending completions. A closed gate or a full lane runs the steps inline, as before.
+// shortcut: with ArticleCache>0 the cache flush can revisit this file while the lane writes and spin until it ends;
+// upgrade by letting CheckFlush skip files whose completion is in flight.
+void QueueCoordinator::CompleteFile(ArticleWriter& writer, FileInfo* fileInfo)
 {
-	FileInfo* fileInfo = articleDownloader->GetFileInfo();
+	auto completion = std::make_shared<FileCompletion>(writer);
+	auto job = std::make_shared<CompletionJob>(completion->Snapshot());
+	auto finish = [this, completion, fileInfo](const CompletionResult& result)
+	{
+		completion->ApplyResult(result);
+		fileInfo->SetPartialChanged(false);
+
+		GuardedDownloadQueue downloadQueue = DownloadQueue::Guard();
+		DeleteDownloader(downloadQueue, fileInfo, true);
+	};
+	OutputReleaser release = [this](std::shared_ptr<disk::PositionalFile> file) { ReleaseOutputFile(std::move(file)); };
+
+	if (auto ticket = m_work.Enter())
+	{
+		// std::function needs a copyable capture, so the move-only ticket is shared.
+		auto counted = std::make_shared<async::WorkGate::Ticket>(std::move(*ticket));
+		if (m_disk.TrySend(m_disk.AssignLane(), [this, job, counted, release, finish]
+			{
+				CompletionResult result = job->RunDisk(m_disk.Files(), release);
+				async::PostCounted(m_work, m_strand, [this, finish, result = std::move(result)]
+				{
+					--m_pendingCompletions;
+					finish(result);
+					WakeUp(); // the drain may be waiting for this completion
+				});
+			}))
+		{
+			// The tail runs on the strand, which is busy here, so the count is up before it can drop.
+			++m_pendingCompletions;
+			return;
+		}
+	}
+	finish(job->RunDisk(m_disk.Files(), release));
+}
+
+// Called under the queue guard, from the strand or another thread. The progress bytes are built here, so they match
+// the queue at this call; only the commit (fsync, rename) runs on a disk lane. The gate is taken before the build:
+// the build may discard the progress file, which an in-flight rename would otherwise bring back.
+void QueueCoordinator::CommitProgress(DownloadQueue* downloadQueue)
+{
+	if (!m_progressGate.TryBegin())
+	{
+		return; // the commit in flight repeats the save when it ends
+	}
+
+	// Every path that does not queue the commit must end the gate once, or later saves are refused for good.
+	std::function<bool()> commit;
+	try
+	{
+		commit = g_DiskState->PrepareProgress(downloadQueue);
+	}
+	catch (...)
+	{
+		EndProgressCommit();
+		throw;
+	}
+	if (!commit)
+	{
+		EndProgressCommit();
+		return;
+	}
+
+	bool queued = false;
+	try
+	{
+		queued = QueueProgressCommit(commit);
+	}
+	catch (...)
+	{
+		EndProgressCommit();
+		throw;
+	}
+	if (!queued)
+	{
+		RunProgressCommit(commit);
+	}
+}
+
+// The queued op ends the gate itself. A refused lane or a closed queue leaves the commit to the caller.
+bool QueueCoordinator::QueueProgressCommit(const std::function<bool()>& commit)
+{
+	auto ticket = m_work.Enter();
+	if (!ticket)
+	{
+		return false;
+	}
+	// std::function needs a copyable capture, so the move-only ticket is shared.
+	auto counted = std::make_shared<async::WorkGate::Ticket>(std::move(*ticket));
+	return m_disk.TrySend(m_disk.AssignLane(), [this, commit, counted] { RunProgressCommit(commit); });
+}
+
+void QueueCoordinator::RunProgressCommit(const std::function<bool()>& commit)
+{
+	try
+	{
+		commit();
+	}
+	catch (...)
+	{
+		EndProgressCommit();
+		throw;
+	}
+	EndProgressCommit();
+}
+
+// A save requested during the commit is repeated on the strand from live state. Nothing is posted once the queue
+// stops: the final saves in Stop cover what is left.
+void QueueCoordinator::EndProgressCommit()
+{
+	if (m_progressGate.End())
+	{
+		async::PostCounted(m_work, m_strand, []
+		{
+			GuardedDownloadQueue downloadQueue = DownloadQueue::Guard();
+			downloadQueue->SaveChanged();
+		});
+	}
+}
+
+void QueueCoordinator::DeleteDownloader(DownloadQueue* downloadQueue, FileInfo* fileInfo, bool fileCompleted)
+{
 	NzbInfo* nzbInfo = fileInfo->GetNzbInfo();
 	bool hasOtherDownloaders = fileInfo->GetActiveDownloads() > 1;
 	bool deleteFileObj = fileCompleted || (fileInfo->GetDeleted() && !hasOtherDownloaders);
 
-	// remove downloader from downloader list
-	m_activeDownloads.erase(std::find(m_activeDownloads.begin(), m_activeDownloads.end(), articleDownloader));
-
 	fileInfo->SetActiveDownloads(fileInfo->GetActiveDownloads() - 1);
 	nzbInfo->SetActiveDownloads(nzbInfo->GetActiveDownloads() - 1);
+	if (fileInfo->GetPaused())
+	{
+		debug("Downloader of paused file %d released: file downloads %d, group downloads %d", fileInfo->GetId(),
+			   fileInfo->GetActiveDownloads(), nzbInfo->GetActiveDownloads());
+	}
 
 	if (deleteFileObj)
 	{
@@ -882,18 +1290,56 @@ void QueueCoordinator::DeleteDownloader(DownloadQueue* downloadQueue,
 			downloadQueue->SaveChanged();
 		}
 	}
+	else if (nzbInfo->GetActiveDownloads() == 0)
+	{
+		// the file is kept, so no file aspect follows (DeleteFileInfo publishes for the deleted case): the group may
+		// be complete without it
+		DiscardDirectRenameIfDownloaded(nzbInfo);
+		debug("Group %s has no active downloads: completed %s, success size %lld, par success size %lld",
+			   nzbInfo->GetName(), nzbInfo->IsDownloadCompleted(true) ? "yes" : "no",
+			   (long long)nzbInfo->GetCurrentSuccessSize(), (long long)nzbInfo->GetParCurrentSuccessSize());
+		DownloadQueue::Aspect aspect = { DownloadQueue::eaNzbDownloadsEnded, downloadQueue, nzbInfo, nullptr };
+		downloadQueue->Notify(&aspect);
+	}
+}
+
+void QueueCoordinator::DiscardDirectRenameIfDownloaded(NzbInfo* nzbInfo)
+{
+	if (nzbInfo->GetDirectRenameStatus() == NzbInfo::tsRunning &&
+		!nzbInfo->GetDeleting() && nzbInfo->IsDownloadCompleted(true))
+	{
+		DiscardDirectRename(nzbInfo);
+	}
 }
 
 void QueueCoordinator::DeleteFileInfo(DownloadQueue* downloadQueue, FileInfo* fileInfo, bool completed)
 {
-	while (g_ArticleCache->FileBusy(fileInfo))
-	{
-		Util::Sleep(5);
-	}
+	m_articleLogs.erase(fileInfo->GetId());
+	// waits for the cache to finish flushing this file; the flush does not need the download queue
+	g_ArticleCache->WaitForFlushOf(fileInfo);
 
 	NzbInfo* nzbInfo = fileInfo->GetNzbInfo();
-	bool parking = fileInfo->GetNzbInfo()->GetParking();
+	// A group removed for health keeps its file state like a parked one, so retrying it from history can re-download
+	// the failed articles.
+	const bool keptForRetry = nzbInfo->KeepsFilesForRetry();
+	// The state saved for a kept file marks its cached articles finished, so their data must reach disk first.
+	// Runs under the queue lock: no flush of this file can be in progress, and the flush does not take the queue.
+	if (keptForRetry && !completed && fileInfo->GetCachedArticles() > 0)
+	{
+		ArticleWriter writer(m_disk.Files());
+		writer.SetFileInfo(fileInfo);
+		writer.SetTarget(ArticleTargetSnapshot::Take(fileInfo));
+		writer.SetInfoName(fileInfo->GetFilename());
+		writer.FlushCache();
+	}
 	bool fileDeleted = fileInfo->GetDeleted();
+
+	// The NZB may have been renamed after the file completion and before this registration; the output follows it.
+	if (completed && !fileInfo->GetOutputFilename().empty() &&
+		!nzbInfo->IsUnderDestDir(fileInfo->GetOutputFilename().c_str()))
+	{
+		FileCompletion::MoveOutputToDestDir(fileInfo);
+	}
 
 	fileInfo->SetDeleted(true);
 
@@ -914,23 +1360,25 @@ void QueueCoordinator::DeleteFileInfo(DownloadQueue* downloadQueue, FileInfo* fi
 
 	if (g_Options->GetServerMode())
 	{
-		g_DiskState->DiscardFile(fileInfo->GetId(), fileStatus == CompletedFile::cfSuccess || (fileDeleted && !parking), true, false);
-		if (fileStatus == CompletedFile::cfPartial && (completed || parking))
+		g_DiskState->DiscardFile(fileInfo->GetId(),
+								 fileStatus == CompletedFile::cfSuccess || (fileDeleted && !keptForRetry), true, false);
+		if (fileStatus == CompletedFile::cfPartial && (completed || keptForRetry))
 		{
 			g_DiskState->SaveFileState(fileInfo, true);
 		}
 	}
 
-	if (!completed)
+	// A kept file's saved state refers to the data already written, so that data stays too.
+	if (!completed && !keptForRetry)
 	{
 		DiscardTempFiles(fileInfo);
 	}
 
-	if (completed || parking)
+	if (completed || keptForRetry)
 	{
 		const std::string& outputFilename = fileInfo->GetOutputFilename();
 		std::string filename = (completed && !outputFilename.empty())
-			? FileSystem::BaseFileName(outputFilename.c_str())
+			? fileInfo->GetNzbInfo()->CompletedFileName(outputFilename.c_str())
 			: (fileInfo->GetFilename() ? fileInfo->GetFilename() : "");
 
 		fileInfo->GetNzbInfo()->GetCompletedFiles()->emplace_back(
@@ -950,11 +1398,7 @@ void QueueCoordinator::DeleteFileInfo(DownloadQueue* downloadQueue, FileInfo* fi
 		m_directRenamer.FileDownloaded(downloadQueue, fileInfo);
 	}
 
-	if (nzbInfo->GetDirectRenameStatus() == NzbInfo::tsRunning &&
-		!nzbInfo->GetDeleting() && nzbInfo->IsDownloadCompleted(true))
-	{
-		DiscardDirectRename(downloadQueue, nzbInfo);
-	}
+	DiscardDirectRenameIfDownloaded(nzbInfo);
 
 	std::unique_ptr<FileInfo> srcFileInfo = nzbInfo->GetFileList()->Remove(fileInfo);
 
@@ -969,6 +1413,7 @@ void QueueCoordinator::DeleteFileInfo(DownloadQueue* downloadQueue, FileInfo* fi
 
 void QueueCoordinator::DiscardTempFiles(FileInfo* fileInfo)
 {
+	m_disk.Files().Close(fileInfo->GetId());
 	if (!g_Options->GetDirectWrite() && !fileInfo->GetForceDirectWrite())
 	{
 		for (ArticleInfo* pa : fileInfo->GetArticles())
@@ -1120,50 +1565,127 @@ void QueueCoordinator::LogDebugInfo()
 		 (g_WorkState->GetPauseScan() ? "paused" : "active"));
 
 	info("   ---------- QueueCoordinator");
-	info("    Active Downloads: %i, Limit: %i", (int)m_activeDownloads.size(), m_downloadsLimit);
-	for (ArticleDownloader* articleDownloader : m_activeDownloads)
-	{
-		articleDownloader->LogDebugInfo();
-	}
+	info("    Articles in progress: %i", (int)m_outstanding.size());
 }
 
-void QueueCoordinator::ResetHangingDownloads()
+// Hands the pauses and the held files to the network component. Caller holds the queue lock.
+void QueueCoordinator::PublishAdmission(DownloadQueue* downloadQueue)
 {
-	if (g_Options->GetArticleTimeout() == 0)
+	network::nntp::Admission admission{g_WorkState->GetPauseDownload() || g_WorkState->GetQuotaReached(),
+		g_WorkState->GetTempPauseDownload(), {}};
+	for (NzbInfo* nzbInfo : downloadQueue->GetQueue())
 	{
-		return;
-	}
-
-	GuardedDownloadQueue guard = DownloadQueue::Guard();
-	time_t tm = Util::CurrentTime();
-
-	for (ArticleDownloader* articleDownloader : m_activeDownloads)
-	{
-		if (tm - articleDownloader->GetLastUpdateTime() > g_Options->GetArticleTimeout() + 1 &&
-			articleDownloader->GetStatus() == ArticleDownloader::adRunning)
+		for (FileInfo* fileInfo : nzbInfo->GetFileList())
 		{
-			error("Cancelling hanging download %s @ %s", articleDownloader->GetInfoName(),
-				articleDownloader->GetConnectionName());
-			articleDownloader->Stop();
+			if (fileInfo->GetPaused())
+			{
+				admission.heldFiles.push_back(fileInfo->GetId());
+			}
 		}
 	}
+	m_nntp.SetAdmission(std::move(admission));
+}
+
+// Called under the queue lock after an edit or an added NZB. The leader is the file the pump serves next. Articles of
+// the files served after it were submitted under the old order: they go back to the queue and the pump chooses them
+// again. The leader's articles and those ahead of it keep their place, so the network queue stays full.
+void QueueCoordinator::WithdrawWaitingArticles(DownloadQueue* downloadQueue)
+{
+	PublishAdmission(downloadQueue);
+	const time_t curDate = Util::CurrentTime();
+	const bool globalPause = g_WorkState->GetPauseDownload() || g_WorkState->GetQuotaReached();
+
+	// The leader is the file the pump serves next: the scan's pick, skipping files without a waiting article.
+	const uint64_t pass = ++m_scanPass;
+	FileInfo* leader = nullptr;
+	FileInfo* propagationWait = nullptr;
+	FileInfo* busyFile = nullptr;
+	for (FileInfo* candidate = PickNextFile(downloadQueue, pass, curDate, propagationWait, busyFile); candidate;
+		 candidate = PickNextFile(downloadQueue, pass, curDate, propagationWait, busyFile))
+	{
+		if (HasWaitingArticle(candidate))
+		{
+			leader = candidate;
+			break;
+		}
+		candidate->SetExhaustedPass(pass);
+	}
+	// Within one NZB the waiting file leads (tail fill). An NZB with downloads in flight that outranks it leads instead,
+	// and then withdraws only the NZBs it outranks: its own files keep their batches.
+	const bool busyLeads = busyFile && (!leader || NzbOutranks(busyFile->GetNzbInfo(), leader->GetNzbInfo()));
+	if (busyLeads)
+	{
+		leader = busyFile;
+	}
+
+	// the position is needed only to rank the other files against a leader
+	size_t leaderPosition = 0;
+	if (leader)
+	{
+		size_t position = 0;
+		for (NzbInfo* nzbInfo : downloadQueue->GetQueue())
+		{
+			for (FileInfo* fileInfo : nzbInfo->GetFileList())
+			{
+				if (fileInfo == leader)
+				{
+					leaderPosition = position;
+				}
+				position++;
+			}
+		}
+	}
+	const ScanRank leaderRank{leader, leaderPosition};
+
+	// Under a temporary pause the pump starts only ExtraPriority articles: withdrawing would free no slot for a leader without it.
+	const bool pumpStarts = leader && (!g_WorkState->GetTempPauseDownload() || leader->GetExtraPriority());
+
+	std::vector<int64_t> withdrawnFiles;
+	size_t position = 0;
+	for (NzbInfo* nzbInfo : downloadQueue->GetQueue())
+	{
+		// The leader's NZB serves its pending first articles ahead of the leader: none of its articles is withdrawn.
+		const bool firstArticlesFirst = leader && nzbInfo == leader->GetNzbInfo() && FirstArticlesPending(nzbInfo);
+		for (FileInfo* fileInfo : nzbInfo->GetFileList())
+		{
+			const ScanRank rank{fileInfo, position++};
+			const bool servedAfterLeader = pumpStarts && !firstArticlesFirst &&
+				(busyLeads ? NzbOutranks(leader->GetNzbInfo(), nzbInfo) : ServedBefore(leaderRank, rank));
+			// A global pause holds everything but forced NZBs; a temporary pause holds everything but ExtraPriority
+			// files.
+			const bool heldByPause = (globalPause && !nzbInfo->GetForcePriority()) ||
+									 (g_WorkState->GetTempPauseDownload() && !fileInfo->GetExtraPriority());
+			if (fileInfo->GetActiveDownloads() > 0 && (fileInfo->GetPaused() || heldByPause || servedAfterLeader))
+			{
+				withdrawnFiles.push_back(fileInfo->GetId());
+			}
+		}
+	}
+	// Aborts the batches in flight too: a batch the server keeps answering would download beside the leader.
+	m_nntp.CancelFiles(withdrawnFiles);
+
+	debug("Withdrawal: %zu file(s) canceled, leader %s, pump %s", withdrawnFiles.size(), leader ? "found" : "none",
+		   pumpStarts ? "starts an article" : "does not start");
+	if (!withdrawnFiles.empty() && leader)
+	{
+		leader->GetNzbInfo()->PrintMessage(
+			Message::mkDetail, "Stopped downloads of %i files held or behind so %s%c%s is served first",
+			(int)withdrawnFiles.size(), leader->GetNzbInfo()->GetName(), PATH_SEPARATOR, leader->GetFilename());
+	}
+	WakeUp();
 }
 
 /*
- * Returns True if Entry was deleted from Queue or False if it was scheduled for Deletion.
- * NOTE: "False" does not mean unsuccess; the entry is (or will be) deleted in any case.
+ * Returns True if the file was downloading, so its deletion is scheduled until the cancel completes.
+ * Returns False if the file was deleted now. Either way the entry is deleted.
  */
 bool QueueCoordinator::DeleteQueueEntry(DownloadQueue* downloadQueue, FileInfo* fileInfo)
 {
 	fileInfo->SetDeleted(true);
-	bool downloading = false;
-	for (ArticleDownloader* articleDownloader : m_activeDownloads)
+	bool downloading = fileInfo->GetActiveDownloads() > 0;
+	if (downloading)
 	{
-		if (articleDownloader->GetFileInfo() == fileInfo)
-		{
-			downloading = true;
-			articleDownloader->Stop();
-		}
+		m_nntp.CancelFile(fileInfo->GetId());
 	}
 
 	if (!downloading)
@@ -1173,7 +1695,7 @@ bool QueueCoordinator::DeleteQueueEntry(DownloadQueue* downloadQueue, FileInfo* 
 	return downloading;
 }
 
-bool QueueCoordinator::SetQueueEntryCategory(DownloadQueue* downloadQueue, NzbInfo* nzbInfo, const char* category)
+bool QueueCoordinator::SetQueueEntryCategory(NzbInfo* nzbInfo, const char* category)
 {
 	if (nzbInfo->GetPostInfo())
 	{
@@ -1187,12 +1709,12 @@ bool QueueCoordinator::SetQueueEntryCategory(DownloadQueue* downloadQueue, NzbIn
 	nzbInfo->BuildDestDirName();
 
 	bool dirUnchanged = !strcmp(nzbInfo->GetDestDir(), oldDestDir);
-	bool ok = dirUnchanged || ArticleWriter::MoveCompletedFiles(nzbInfo, oldDestDir);
+	bool ok = dirUnchanged || FileCompletion::MoveCompletedFiles(nzbInfo, oldDestDir);
 
 	return ok;
 }
 
-bool QueueCoordinator::SetQueueEntryName(DownloadQueue* downloadQueue, NzbInfo* nzbInfo, const char* name)
+bool QueueCoordinator::SetQueueEntryName(NzbInfo* nzbInfo, const char* name)
 {
 	if (nzbInfo->GetPostInfo())
 	{
@@ -1219,7 +1741,7 @@ bool QueueCoordinator::SetQueueEntryName(DownloadQueue* downloadQueue, NzbInfo* 
 	nzbInfo->BuildDestDirName();
 
 	bool dirUnchanged = !strcmp(nzbInfo->GetDestDir(), oldDestDir);
-	bool ok = dirUnchanged || ArticleWriter::MoveCompletedFiles(nzbInfo, oldDestDir);
+	bool ok = dirUnchanged || FileCompletion::MoveCompletedFiles(nzbInfo, oldDestDir);
 
 	return ok;
 }
@@ -1240,7 +1762,7 @@ bool QueueCoordinator::MergeQueueEntries(DownloadQueue* downloadQueue, NzbInfo* 
 
 	// set new dest directory, new category and move downloaded files to new dest directory
 	srcNzbInfo->SetFilename(srcNzbInfo->GetFilename());
-	SetQueueEntryCategory(downloadQueue, srcNzbInfo, destNzbInfo->GetCategory());
+	SetQueueEntryCategory(srcNzbInfo, destNzbInfo->GetCategory());
 
 	// reattach file items to new NZBInfo-object
 	for (std::unique_ptr<FileInfo>& fileInfo : *srcNzbInfo->GetFileList())
@@ -1436,7 +1958,7 @@ void QueueCoordinator::DirectRenameCompleted(DownloadQueue* downloadQueue, NzbIn
 		}
 	}
 
-	DiscardDirectRename(downloadQueue, nzbInfo);
+	DiscardDirectRename(nzbInfo);
 
 	nzbInfo->SetDirectRenameStatus(NzbInfo::tsSuccess);
 
@@ -1459,7 +1981,7 @@ void QueueCoordinator::DirectRenameCompleted(DownloadQueue* downloadQueue, NzbIn
 	downloadQueue->Notify(&namedAspect);
 }
 
-void QueueCoordinator::DiscardDirectRename(DownloadQueue* downloadQueue, NzbInfo* nzbInfo)
+void QueueCoordinator::DiscardDirectRename(NzbInfo* nzbInfo)
 {
 	int64 discardedSize = 0;
 	int discardedCount = 0;
@@ -1516,6 +2038,9 @@ void QueueCoordinator::DiscardDirectRename(DownloadQueue* downloadQueue, NzbInfo
 
 void QueueCoordinator::DiscardDownloadedArticles(NzbInfo* nzbInfo, FileInfo* fileInfo)
 {
+	// The written ranges describe articles that are no longer finished; a re-download must not see them as overlaps.
+	m_articleLogs.erase(fileInfo->GetId());
+	fileInfo->SetFirstUndefinedArticle(0);
 	nzbInfo->SetRemainingSize(nzbInfo->GetRemainingSize() + fileInfo->GetSuccessSize() + fileInfo->GetFailedSize());
 	if (fileInfo->GetPaused())
 	{

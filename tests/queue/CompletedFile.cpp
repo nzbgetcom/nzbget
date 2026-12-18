@@ -61,4 +61,23 @@ BOOST_AUTO_TEST_CASE(RenameCompletedFileMatchesPathQualifiedRecordTest)
 		"parent/2c0837e5fa42c8cfb5d5e583168a2af4.mkv");
 }
 
+// A completed file keeps its subdirectory relative to the destination; a file outside it keeps only its name.
+BOOST_AUTO_TEST_CASE(CompletedFileNameIsRelativeToDestDirTest)
+{
+	const std::string destDir = std::string("dest") + PATH_SEPARATOR + "nzb";
+	NzbInfo nzbInfo;
+	nzbInfo.SetDestDir(destDir.c_str());
+
+	BOOST_CHECK_EQUAL(nzbInfo.CompletedFileName((destDir + PATH_SEPARATOR + "sub" + PATH_SEPARATOR + "file.bin").c_str()),
+		"sub" + std::string(1, PATH_SEPARATOR) + "file.bin");
+	BOOST_CHECK_EQUAL(nzbInfo.CompletedFileName((destDir + PATH_SEPARATOR + "file.bin").c_str()), "file.bin");
+	BOOST_CHECK_EQUAL(nzbInfo.CompletedFileName((destDir + "x" + PATH_SEPARATOR + "file.bin").c_str()), "file.bin");
+	BOOST_CHECK_EQUAL(nzbInfo.CompletedFileName((std::string("other") + PATH_SEPARATOR + "file.bin").c_str()), "file.bin");
+	BOOST_CHECK_EQUAL(nzbInfo.CompletedFileName((destDir + PATH_SEPARATOR + ".." + PATH_SEPARATOR + "file.bin").c_str()),
+		"file.bin");
+
+	NzbInfo noDestDir;
+	BOOST_CHECK_EQUAL(noDestDir.CompletedFileName((std::string("a") + PATH_SEPARATOR + "file.bin").c_str()), "file.bin");
+}
+
 BOOST_AUTO_TEST_SUITE_END()

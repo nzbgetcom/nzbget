@@ -296,33 +296,16 @@ Awaitable<Result<HttpResponse>> HttpClient::GetOnce(const Url& url)
 	options.readTimeout = m_options.readTimeout;
 	options.writeTimeout = m_options.writeTimeout;
 	options.ipVersion = m_options.ipVersion;
+	options.releaseSslBuffers = true;
 	const auto version = m_options.ipVersion;
 	const auto port = static_cast<uint16_t>(url.port);
 
-	Endpoints endpoints;
-	if (auto cached = co_await m_dns->Find(url.host, port, version, EndpointCache::Clock::now()))
+	auto resolved = co_await ResolveCached(*m_dns, m_executor, url.host, port, version, options.connectTimeout);
+	if (resolved.has_error())
 	{
-		endpoints = std::move(*cached);
-		if (endpoints.empty())
-		{
-			co_return Error::ResolveFailed;
-		}
+		co_return resolved.error();
 	}
-	else
-	{
-		auto resolved = co_await ResolveHost(m_executor, url.host, url.port, version, options.connectTimeout);
-		if (resolved.has_error())
-		{
-			// Only a definitive DNS failure is cached.
-			if (resolved.error() == Error::ResolveFailed)
-			{
-				co_await m_dns->Store(url.host, port, version, Endpoints{}, EndpointCache::Clock::now());
-			}
-			co_return resolved.error();
-		}
-		co_await m_dns->Store(url.host, port, version, resolved.value(), EndpointCache::Clock::now());
-		endpoints = std::move(resolved.value());
-	}
+	Endpoints endpoints = std::move(resolved.value());
 
 	auto dialed = co_await Dial(m_executor, std::move(endpoints), std::move(options), std::move(tls));
 	if (dialed.has_error())

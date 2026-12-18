@@ -24,6 +24,7 @@
 
 #include "Component.h"
 #include "DnsCache.h"
+#include "EndpointSelector.h"
 #include "Types.h"
 #include "TlsContexts.h"
 
@@ -47,17 +48,19 @@ public:
 	/// Holders must drop these before the network pool is destroyed: each cache's strand dies with that pool's io_context.
 	std::shared_ptr<TlsContexts> GetTlsContexts() const noexcept { return m_tlsContexts; }
 	std::shared_ptr<DnsCache> GetDnsCache() const noexcept { return m_dnsCache; }
+	std::shared_ptr<EndpointSelector> GetEndpointSelector() const noexcept { return m_endpointSelector; }
 
 	/// Trust store from Config, shared with the blocking TLS stack; null when certificate checking is off.
 	std::shared_ptr<X509_STORE> GetCertStore() const noexcept { return m_tlsContexts->GetCertStore(); }
 
-	/// Closes the TLS and DNS caches, cancels in-flight HTTP requests and waits for them to finish; there is no deadline, the second stop signal is the escape.
+	/// Closes the TLS, DNS and endpoint caches, cancels in-flight HTTP requests and waits for them to finish; there is no deadline, the second stop signal is the escape.
 	/// Must run before the network pool stops: callers that passed the closed check still need its strands.
 	void Stop() noexcept override;
 
 private:
 	std::shared_ptr<TlsContexts> m_tlsContexts;
 	std::shared_ptr<DnsCache> m_dnsCache;
+	std::shared_ptr<EndpointSelector> m_endpointSelector;
 	std::shared_ptr<http::HttpClient> m_httpClient;
 };
 

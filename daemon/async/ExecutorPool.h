@@ -20,6 +20,11 @@
 #ifndef ASYNC_EXECUTORPOOL_H
 #define ASYNC_EXECUTORPOOL_H
 
+#include <atomic>
+#include <memory>
+#include <thread>
+#include <vector>
+
 #include "Types.h"
 
 namespace async
@@ -39,15 +44,13 @@ public:
 	ExecutorPool& operator=(ExecutorPool&&) = delete;
 
 	/// @return The next executor, round-robin.
-	Executor Next() noexcept
-	{
-		size_t idx = m_next.fetch_add(1, std::memory_order_relaxed);
-		return m_contexts[idx % m_contexts.size()]->get_executor();
-	}
+	Executor Next() noexcept { return At(m_next.fetch_add(1, std::memory_order_relaxed)); }
+	/// The executor of one fixed thread, for work that must run in order; the index wraps around Size().
+	Executor At(size_t index) noexcept { return m_contexts[index % m_contexts.size()]->get_executor(); }
+	size_t Size() const noexcept { return m_contexts.size(); }
 
 	/// Stops all contexts and joins the threads; idempotent, not restartable.
 	void Stop() noexcept;
-	bool IsStopped() const noexcept { return m_stopped.load(std::memory_order_relaxed); }
 
 private:
 	void Run(size_t threadIndex);

@@ -20,6 +20,7 @@
 #ifndef NETWORK_DIAL_H
 #define NETWORK_DIAL_H
 
+#include <chrono>
 #include <functional>
 #include <memory>
 
@@ -31,20 +32,24 @@ namespace network
 
 using DialAttempt = std::function<Awaitable<Result<std::shared_ptr<Connection>>>(Executor, tcp::endpoint)>;
 
+// RFC 8305 default delay between the starts of two endpoints; make it configurable when a server needs a different value.
+inline constexpr std::chrono::milliseconds ATTEMPT_DELAY{250};
+
 /**
- * Happy Eyeballs (RFC 8305): endpoints start one after another, each 250 ms after the previous one.
- * The first connected endpoint wins and the others are cancelled. TLS when @p tls is set.
- * A TLS error is reported only if no endpoint connects.
+ * Happy Eyeballs (RFC 8305): endpoints start one after another, each @p attemptDelay after the previous one, and a
+ * failed endpoint starts the next one at once. Zero starts them all at once. The first TCP-connected endpoint wins
+ * and the others are cancelled. TLS runs once on the winner when @p tls is set; its transport failure moves on to the
+ * other endpoints, a verification failure is returned at once.
  */
 Awaitable<Result<std::shared_ptr<Connection>>> Dial(Executor executor, Endpoints endpoints,
-	Options options, std::shared_ptr<ssl::context> tls);
+	Options options, std::shared_ptr<ssl::context> tls, std::chrono::milliseconds attemptDelay = ATTEMPT_DELAY);
 
 namespace detail
 {
 
 /** The race behind Dial, with the connect step supplied by @p attempt. Exposed for tests. */
 Awaitable<Result<std::shared_ptr<Connection>>> DialUsing(Executor executor, Endpoints endpoints,
-	DialAttempt attempt);
+	DialAttempt attempt, std::chrono::milliseconds attemptDelay = ATTEMPT_DELAY);
 
 }
 

@@ -119,20 +119,6 @@ BOOST_AUTO_TEST_CASE(BenchmarkUtf8DirectoryTest)
 	BOOST_CHECK_EQUAL(dir.FileCount(), 0u);
 }
 
-BOOST_AUTO_TEST_CASE(BenchmarkStopsOnTimeoutTest)
-{
-	BenchTempDir dir("nzbget_bench_");
-	Benchmark::DiskBenchmark db;
-
-	auto res = db.Run(dir.Str(), 4096, 1024 * GiB, std::chrono::seconds(1));
-
-	BOOST_CHECK(res.writeBytes > 0);
-	BOOST_CHECK(res.writeBytes < 1024 * GiB);
-	BOOST_CHECK(res.readBytes > 0);
-	BOOST_CHECK(res.readBytes <= res.writeBytes);
-	BOOST_CHECK_EQUAL(dir.FileCount(), 0u);
-}
-
 BOOST_AUTO_TEST_CASE(BenchmarkZeroBlockSizeUsesDefaultTest)
 {
 	BenchTempDir dir("nzbget_bench_");

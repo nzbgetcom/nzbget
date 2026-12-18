@@ -22,28 +22,29 @@
 #define BOOST_TEST_MODULE NZBGetTests
 #include <boost/test/included/unit_test.hpp>
 
-#include "ServerPool.h"
-#include "Log.h"
-#include "Options.h"
-#include "WorkState.h"
-#include "ScriptConfig.h"
-#include "QueueCoordinator.h"
-#include "UrlCoordinator.h"
-#include "DiskState.h"
-#include "PrePostProcessor.h"
-#include "HistoryCoordinator.h"
-#include "DupeCoordinator.h"
-#include "Scanner.h"
-#include "FeedCoordinator.h"
-#include "Service.h"
-#include "Maintenance.h"
 #include "ArticleWriter.h"
-#include "StatMeter.h"
-#include "QueueScript.h"
+#include "AsyncRuntime.h"
 #include "CommandScript.h"
+#include "DiskState.h"
+#include "DupeCoordinator.h"
 #include "ExtensionManager.h"
-#include "SystemInfo.h"
+#include "FeedCoordinator.h"
+#include "HistoryCoordinator.h"
+#include "Log.h"
+#include "Maintenance.h"
+#include "Options.h"
+#include "PrePostProcessor.h"
+#include "QueueCoordinator.h"
+#include "QueueScript.h"
+#include "Scanner.h"
+#include "ScriptConfig.h"
+#include "ServerPool.h"
+#include "Service.h"
+#include "StatMeter.h"
 #include "SystemHealth.h"
+#include "SystemInfo.h"
+#include "UrlCoordinator.h"
+#include "WorkState.h"
 
 extern char** environ;
 char* (*g_EnvironmentVariables)[];
@@ -53,6 +54,7 @@ Log* g_Log;
 Options* g_Options;
 WorkState* g_WorkState;
 ServerPool* g_ServerPool;
+std::atomic<AsyncRuntime*> g_App{nullptr};
 QueueCoordinator* g_QueueCoordinator;
 UrlCoordinator* g_UrlCoordinator;
 StatMeter* g_StatMeter;
@@ -103,6 +105,7 @@ struct InitGlobals
 		g_ServiceCoordinator = new ServiceCoordinator();
 		g_Scanner = new Scanner();
 		g_ExtensionManager = new ExtensionManager::Manager();
+		g_StatMeter = new StatMeter();
 #ifdef _WIN32
 		WinConsole* g_WinConsole = new WinConsole();
 #endif

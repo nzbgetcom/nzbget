@@ -1,0 +1,12 @@
+# Files under daemon/queue and daemon/nntp that may name DiskFile, PositionalFile or OpenFiles.
+# One path per line (relative to the repo root), each with a reason after '#'. Stale entries fail the guard.
+daemon/queue/ArticleCache.h        # cache flush thread holds its own handles; ArticleCache>0 only (R3)
+daemon/queue/ArticleWriter.cpp     # per-article writer: Start, Write, Finish, FlushCache run on a lane
+daemon/queue/ArticleWriter.h       # declares the per-article writer's output handles
+daemon/queue/DirectRenamer.cpp     # DirectRenamer closes and renames outputs (R3 list)
+daemon/queue/DirectRenamer.h       # declares DirectRenamer's OpenFiles reference
+daemon/queue/DiskState.cpp         # queue state files, not article data
+daemon/queue/FileCompletion.cpp    # file completion: the disk phase runs on a disk lane (R10)
+daemon/queue/FileCompletion.h      # declares the completion's OpenFiles reference
+daemon/queue/QueueCoordinator.cpp  # ReleaseOutputFile, DeleteFileInfo flush, DiscardTempFiles close (R3)
+daemon/queue/QueueCoordinator.h    # owns the OpenFiles reference handed in by DiskComponent

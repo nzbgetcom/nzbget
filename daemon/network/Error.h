@@ -49,6 +49,8 @@ enum class Error : uint8_t
 	LocalFailure = 0x0A,
 	ResourceExhausted = 0x0B,
 	InvalidState = 0x0C,
+	CrcMismatch = 0x0D,
+	ArticleMismatch = 0x0E,
 	Unknown = 0x1F,
 
 	NntpServiceUnavailable = 0x20,
@@ -61,10 +63,6 @@ enum class Error : uint8_t
 	NntpUnexpectedResponse = 0x27,
 	NntpEncryptionRequired = 0x28,
 	NntpUnknownCommand = 0x29,
-	NntpNoGroupSelected = 0x2A,
-	NntpNoArticleSelected = 0x2B,
-	NntpNoNextArticle = 0x2C,
-	NntpNoPreviousArticle = 0x2D,
 
 	HttpBadRequest = 0x40,
 	HttpUnauthorized = 0x41,
@@ -108,22 +106,22 @@ inline constexpr std::string_view ToString(Error error) noexcept
 		case Error::LocalFailure: return "Local configuration or socket error";
 		case Error::ResourceExhausted: return "System resource exhausted";
 		case Error::InvalidState: return "Invalid socket or client state";
+		case Error::CrcMismatch:
+			return "Article CRC mismatch";
+		case Error::ArticleMismatch:
+			return "Article does not match the NZB";
 		case Error::Unknown: return "Unknown error";
 
-		case Error::NntpServiceUnavailable: return "NNTP service unavailable (400/499/503)";
+		case Error::NntpServiceUnavailable: return "NNTP service unavailable or feature not supported (400/503)";
 		case Error::NntpNoSuchGroup: return "No such newsgroup (411)";
 		case Error::NntpArticleNotFound: return "No such article (423/430)";
 		case Error::NntpAuthRequired: return "Authentication required (480)";
-		case Error::NntpAuthRejected: return "Authentication rejected (481/482)";
+		case Error::NntpAuthRejected: return "NNTP authentication rejected (481) or out of sequence (482)";
 		case Error::NntpSyntaxError: return "NNTP command syntax error (501)";
-		case Error::NntpPermissionDenied: return "NNTP access denied (502)";
+		case Error::NntpPermissionDenied: return "NNTP service permanently unavailable or command not available (502)";
 		case Error::NntpUnexpectedResponse: return "Unexpected NNTP response";
 		case Error::NntpEncryptionRequired: return "NNTP encryption required (483)";
 		case Error::NntpUnknownCommand: return "NNTP command not recognized (500)";
-		case Error::NntpNoGroupSelected: return "No newsgroup selected (412)";
-		case Error::NntpNoArticleSelected: return "No article selected (420)";
-		case Error::NntpNoNextArticle: return "No next article (421)";
-		case Error::NntpNoPreviousArticle: return "No previous article (422)";
 
 		case Error::HttpBadRequest: return "HTTP bad request (400)";
 		case Error::HttpUnauthorized: return "HTTP unauthorized (401)";
@@ -250,42 +248,6 @@ inline Error FromAsio(boost::system::error_code ec) noexcept
 	}
 
 	return Error::Unknown;
-}
-
-/**
- * Classifies a final NNTP reply.
- *
- * 3xx continuations (340, 341, 381) belong to the command flow and must be
- * handled by the session before calling this helper.
- */
-inline Error FromNntpStatus(int status) noexcept
-{
-	if (status >= 200 && status < 300)
-	{
-		return Error::None;
-	}
-
-	switch (status)
-	{
-		case 400: return Error::NntpServiceUnavailable;
-		case 411: return Error::NntpNoSuchGroup;
-		case 412: return Error::NntpNoGroupSelected;
-		case 420: return Error::NntpNoArticleSelected;
-		case 421: return Error::NntpNoNextArticle;
-		case 422: return Error::NntpNoPreviousArticle;
-		case 423:
-		case 430: return Error::NntpArticleNotFound;
-		case 480: return Error::NntpAuthRequired;
-		case 481:
-		case 482: return Error::NntpAuthRejected;
-		case 483: return Error::NntpEncryptionRequired;
-		case 499: return Error::NntpServiceUnavailable;
-		case 500: return Error::NntpUnknownCommand;
-		case 501: return Error::NntpSyntaxError;
-		case 502: return Error::NntpPermissionDenied;
-		case 503: return Error::NntpServiceUnavailable;
-		default:  return Error::NntpUnexpectedResponse;
-	}
 }
 
 /**

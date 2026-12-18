@@ -28,6 +28,7 @@ namespace network
 NetworkComponent::NetworkComponent(Config config, async::Executor executor)
 	: m_tlsContexts(std::make_shared<TlsContexts>(std::move(config), asio::make_strand(executor))),
 	  m_dnsCache(std::make_shared<DnsCache>(asio::make_strand(executor))),
+	  m_endpointSelector(std::make_shared<EndpointSelector>(asio::make_strand(executor))),
 	  m_httpClient(std::make_shared<http::HttpClient>(executor, m_tlsContexts, m_dnsCache))
 {
 }
@@ -41,6 +42,7 @@ void NetworkComponent::Stop() noexcept
 	// Close() must precede the pool stop: a call that passes the closed check after its strand stopped would wait forever.
 	m_tlsContexts->Close();
 	m_dnsCache->Close();
+	m_endpointSelector->Close();
 	m_httpClient->CancelAll();
 	// A blocking DNS lookup can only end on its own, so this waits at most as long as the OS resolver.
 	m_httpClient->WaitIdle();

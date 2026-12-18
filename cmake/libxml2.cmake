@@ -11,10 +11,11 @@ if(NOT BUILD_DEPS_FROM_SOURCE)
 endif()
 
 if(NOT LIBXML2_FROM_SYSTEM)
+	message(STATUS "Building libxml2 ${LIBXML2_VERSION} via FetchContent")
+
 	# The version and its hash change together.
 	set(LIBXML2_VERSION 2.15.4)
 	set(LIBXML2_SHA256 a569ee9c59eabb197a0d5047046d757ee14c86fb2d4a734555b633cb5584ad25)
-	message(STATUS "Building libxml2 ${LIBXML2_VERSION} via FetchContent")
 
 	# Configure libxml2 options before populating
 	set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)

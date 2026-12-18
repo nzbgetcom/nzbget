@@ -21,11 +21,15 @@
 #define NETWORK_NETWORK_H
 
 #include <boost/asio/ssl.hpp>
+#include <chrono>
 #include "Types.h"
 #include "Error.h"
 
 namespace network
 {
+
+/// Upper bound of one dial step (TCP connect, TLS handshake, greeting). WinnerBook::FLIGHT_EXPIRY must outlast it.
+inline constexpr std::chrono::milliseconds DIAL_CEILING{20000};
 
 using async::Awaitable;
 using async::ConstBuffer;

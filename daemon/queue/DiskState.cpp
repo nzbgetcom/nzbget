@@ -423,7 +423,7 @@ error:
 	return ok;
 }
 
-bool DiskState::SaveDownloadProgress(DownloadQueue* downloadQueue)
+std::function<bool()> DiskState::PrepareProgress(DownloadQueue* downloadQueue)
 {
 	int count = 0;
 	for (NzbInfo* nzbInfo : downloadQueue->GetQueue())
@@ -433,30 +433,23 @@ bool DiskState::SaveDownloadProgress(DownloadQueue* downloadQueue)
 
 	debug("Saving queue progress to disk");
 
-	bool ok = true;
-
+	if (count == 0)
 	{
-		StateFile stateFile("progress", DISKSTATE_QUEUE_VERSION, true);
-		if (count > 0)
-		{
-			StateDiskFile* outfile = stateFile.BeginWrite();
-			if (!outfile)
-			{
-				return false;
-			}
-
-			SaveProgress(downloadQueue->GetQueue(), *outfile, count);
-
-			// now rename to dest file name
-			ok = stateFile.FinishWrite();
-		}
-		else
-		{
-			stateFile.Discard();
-		}
+		StateFile("progress", DISKSTATE_QUEUE_VERSION, true).Discard();
+		return {};
 	}
 
-	return ok;
+	// shared: the commit runs later, on the lane, and std::function needs a copyable callable
+	auto stateFile = std::make_shared<StateFile>("progress", DISKSTATE_QUEUE_VERSION, true);
+	StateDiskFile* outfile = stateFile->BeginWrite();
+	if (!outfile)
+	{
+		return {};
+	}
+
+	SaveProgress(downloadQueue->GetQueue(), *outfile, count);
+
+	return [stateFile] { return stateFile->FinishWrite(); };
 }
 
 void DiskState::SaveQueue(NzbList* queue, StateDiskFile& outfile)

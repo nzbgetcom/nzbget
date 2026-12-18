@@ -32,7 +32,7 @@ namespace network
 namespace
 {
 
-constexpr Error BadUrl = Error::LocalFailure;
+constexpr Error BAD_URL = Error::LocalFailure;
 
 bool HasIllegalChar(std::string_view s)
 {
@@ -114,7 +114,7 @@ Result<Url> ParseAuthority(bool tls, std::string_view authority, std::string_vie
 		const auto close = authority.find(']');
 		if (close == std::string_view::npos || close == 1)
 		{
-			return BadUrl;
+			return BAD_URL;
 		}
 		url.host = authority.substr(1, close - 1);
 		authority.remove_prefix(close + 1);
@@ -122,12 +122,12 @@ Result<Url> ParseAuthority(bool tls, std::string_view authority, std::string_vie
 		{
 			if (authority.front() != ':')
 			{
-				return BadUrl;
+				return BAD_URL;
 			}
 			portText = authority.substr(1);
 			if (portText.empty())
 			{
-				return BadUrl;
+				return BAD_URL;
 			}
 		}
 	}
@@ -137,21 +137,21 @@ Result<Url> ParseAuthority(bool tls, std::string_view authority, std::string_vie
 		url.host = authority.substr(0, colon);
 		if (url.host.find_first_of("[]") != std::string::npos)
 		{
-			return BadUrl;
+			return BAD_URL;
 		}
 		if (colon != std::string_view::npos)
 		{
 			portText = authority.substr(colon + 1);
 			if (portText.empty())
 			{
-				return BadUrl;
+				return BAD_URL;
 			}
 		}
 	}
 
 	if (url.host.empty())
 	{
-		return BadUrl;
+		return BAD_URL;
 	}
 	if (!portText.empty())
 	{
@@ -159,7 +159,7 @@ Result<Url> ParseAuthority(bool tls, std::string_view authority, std::string_vie
 		const auto [end, ec] = std::from_chars(portText.data(), portText.data() + portText.size(), port);
 		if (ec != std::errc{} || end != portText.data() + portText.size() || port < 1 || port > 65535)
 		{
-			return BadUrl;
+			return BAD_URL;
 		}
 		url.port = port;
 	}
@@ -193,7 +193,7 @@ Result<Url> ParseUrl(std::string_view text)
 {
 	if (HasIllegalChar(text))
 	{
-		return BadUrl;
+		return BAD_URL;
 	}
 
 	bool tls;
@@ -209,14 +209,14 @@ Result<Url> ParseUrl(std::string_view text)
 	}
 	else
 	{
-		return BadUrl;
+		return BAD_URL;
 	}
 
 	const auto end = text.find_first_of("/?#");
 	const auto authority = text.substr(0, end);
 	if (authority.find('@') != std::string_view::npos)
 	{
-		return BadUrl;
+		return BAD_URL;
 	}
 	return ParseAuthority(tls, authority, end == std::string_view::npos ? std::string_view{} : text.substr(end));
 }
@@ -225,7 +225,7 @@ Result<Url> ResolveUrl(const Url& base, std::string_view ref)
 {
 	if (ref.empty() || HasIllegalChar(ref))
 	{
-		return BadUrl;
+		return BAD_URL;
 	}
 	const auto colon = ref.find(':');
 	const auto firstDelim = ref.find_first_of("/?#");

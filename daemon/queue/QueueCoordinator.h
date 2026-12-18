@@ -24,35 +24,58 @@
 #define QUEUECOORDINATOR_H
 
 #include <atomic>
-#include "Log.h"
-#include "Thread.h"
-#include "NzbFile.h"
-#include "ArticleDownloader.h"
-#include "DownloadInfo.h"
-#include "Observer.h"
-#include "QueueEditor.h"
-#include "NntpConnection.h"
-#include "DirectRenamer.h"
+#include <functional>
+#include <memory>
 
-class QueueCoordinator : public Thread, public Observer, public Debuggable
+#include "NntpComponent.h"
+#include "Async.h"
+#include "DirectRenamer.h"
+#include "DownloadInfo.h"
+#include "Log.h"
+#include "NzbFile.h"
+#include "Observer.h"
+#include "ProgressCommitGate.h"
+#include "QueueEditor.h"
+#include <boost/asio/strand.hpp>
+#include <unordered_map>
+
+class ArticleWriter;
+namespace disk
+{
+class DiskComponent;
+class PositionalFile;
+}
+
+class QueueCoordinatorTest;
+
+/// Plans the downloads of the queue. A component: all its work runs as handlers on the control executor
+/// given at construction. Stop() cancels the articles in flight, waits for their results and saves the queue.
+class QueueCoordinator : public async::Component, public Observer, public Debuggable
 {
 public:
-	using ActiveDownloads = std::list<ArticleDownloader*>;
-
-	QueueCoordinator();
+	/// Construction only wires the component; the global state it loads from is set up after the constructor.
+	QueueCoordinator(async::Executor control, network::nntp::NntpComponent& nntp, disk::DiskComponent& disk);
 	~QueueCoordinator() override;
-	void Run() override;
-	void Stop() override;
+	/// Loads the queue, applies the WorkState and starts planning downloads. Called once, after Init().
+	void Start();
+	void Stop() noexcept override;
+	bool IsStopped() const noexcept { return m_stopping; }
 	void Update(Subject* caller, void* aspect) override;
 
 	// editing queue
 	NzbInfo* AddNzbFileToQueue(std::unique_ptr<NzbInfo> nzbInfo, NzbInfo* urlInfo, bool addFirst);
 	void CheckDupeFileInfos(NzbInfo* nzbInfo);
+	// Caller holds the queue guard. Drops the written ranges of articles that were reset and must download again.
+	void ForgetArticleLog(int64_t fileId) { m_articleLogs.erase(fileId); }
 	bool HasMoreJobs() const { return m_hasMoreJobs; }
 	void DiscardTempFiles(FileInfo* fileInfo);
 	bool DeleteQueueEntry(DownloadQueue* downloadQueue, FileInfo* fileInfo);
-	bool SetQueueEntryCategory(DownloadQueue* downloadQueue, NzbInfo* nzbInfo, const char* category);
-	bool SetQueueEntryName(DownloadQueue* downloadQueue, NzbInfo* nzbInfo, const char* name);
+	/// Caller holds the queue guard: the leader is chosen and the queue read under it.
+	void WithdrawWaitingArticles(DownloadQueue* downloadQueue);
+	// Hands the files held by a pause to the network component; caller holds the queue lock.
+	void PublishAdmission(DownloadQueue* downloadQueue);
+	bool SetQueueEntryCategory(NzbInfo* nzbInfo, const char* category);
+	bool SetQueueEntryName(NzbInfo* nzbInfo, const char* name);
 	bool MergeQueueEntries(DownloadQueue* downloadQueue, NzbInfo* destNzbInfo, NzbInfo* srcNzbInfo);
 	bool SplitQueueEntries(DownloadQueue* downloadQueue, RawFileList* fileList, const char* name, NzbInfo** newNzbInfo);
 
@@ -85,47 +108,110 @@ private:
 	class CoordinatorDirectRenamer : public DirectRenamer
 	{
 	public:
-		CoordinatorDirectRenamer(QueueCoordinator* owner) : m_owner(owner) {}
+		CoordinatorDirectRenamer(QueueCoordinator* owner, disk::OpenFiles& openFiles) : DirectRenamer(openFiles), m_owner(owner) {}
 	protected:
 		void RenameCompleted(DownloadQueue* downloadQueue, NzbInfo* nzbInfo) override
 			{ m_owner->DirectRenameCompleted(downloadQueue, nzbInfo); }
+		void PauseChanged(DownloadQueue* downloadQueue) override { m_owner->WithdrawWaitingArticles(downloadQueue); }
 	private:
 		QueueCoordinator* m_owner;
 	};
 
-	CoordinatorDownloadQueue m_downloadQueue{this};
-	ActiveDownloads m_activeDownloads;
-	QueueEditor m_queueEditor;
-	CoordinatorDirectRenamer m_directRenamer{this};
-	std::atomic<bool> m_hasMoreJobs{true};
-	int m_downloadsLimit;
-	int m_serverConfigGeneration = 0;
-	int m_propagationWaitLoggedId = 0;
-	std::mutex m_waitMutex;
-	std::condition_variable m_waitCond;
+	// article jobs in flight, keyed by NntpComponent token; guarded by DownloadQueue::Guard
+	struct OutstandingArticle
+	{
+		FileInfo* fileInfo;
+		ArticleInfo* articleInfo;
+		int articleIndex;
+		std::shared_ptr<ArticleWriter> writer;
+		std::shared_ptr<ArticleContentAnalyzer> analyzer;
+	};
 
-	bool GetNextArticle(DownloadQueue* downloadQueue, FileInfo* &fileInfo, ArticleInfo* &articleInfo);
+	// Per-file written ranges and the NZB size bound, keyed by file id.
+	struct ArticleLog
+	{
+		std::shared_ptr<network::nntp::WrittenRanges> written;
+		int64_t maxFileSize{0};
+	};
+	ArticleLog& GetArticleLog(FileInfo* fileInfo);
+
+	CoordinatorDownloadQueue m_downloadQueue{this};
+	std::unordered_map<uint64_t, OutstandingArticle> m_outstanding;
+	std::unordered_map<int64_t, ArticleLog> m_articleLogs;
+	uint64_t m_nextToken = 1;
+	QueueEditor m_queueEditor;
+	CoordinatorDirectRenamer m_directRenamer; // the init list passes the ctor parameter: m_disk is declared after this member
+	std::atomic<bool> m_hasMoreJobs{true};
+	std::atomic<bool> m_pumpPending{false}; // set by WakeUp while a pump is queued, cleared at the start of Pump
+	std::atomic<bool> m_workStateChanged{false}; // set by Update(); the pump withdraws under the queue lock
+	int m_pendingCompletions = 0; // strand only: completions whose disk steps run on a lane; the drain waits for them
+	std::atomic<unsigned> m_leaderPauseState{0}; // the pause and quota inputs of the leader order, as Update saw them last
+	int m_propagationWaitLoggedId = 0;
+	uint64_t m_scanPass = 0; // guarded by the queue lock: one value per scan (GetNextArticle, withdrawal)
+	network::nntp::NntpComponent& m_nntp;
+	disk::DiskComponent& m_disk;
+	boost::asio::strand<async::Executor> m_strand; // Pump, the tick and the drain run here, one at a time
+	async::SteadyTimer m_tick{m_strand};
+	async::WorkGate m_work; // counts the handlers posted to m_strand, and the progress commits on a lane
+	ProgressCommitGate m_progressGate;
+	std::atomic<bool> m_stopping{false};
+	bool m_tickDisarmed{false}; // strand only: set by Stop() before the gate closes
+	bool m_wasStandBy{true};	// strand only
+	time_t m_lastReset{0};		// strand only: the once-per-second housekeeping
+	std::mutex m_drainMutex;
+	std::condition_variable m_drainCond;
+	bool m_drained{false}; // guarded by m_drainMutex
+
+	friend class QueueCoordinatorTest;
+
+	bool GetNextArticle(DownloadQueue* downloadQueue, FileInfo*& fileInfo, ArticleInfo*& articleInfo,
+						int& articleIndex);
+	// busyFile: a file with downloads in flight, from the highest-ranked eligible NZB that has one.
+	static FileInfo* PickNextFile(DownloadQueue* downloadQueue, uint64_t pass, time_t curDate,
+		FileInfo*& propagationWaitFile, FileInfo*& busyFile);
 	bool GetNextFirstArticle(NzbInfo* nzbInfo, FileInfo* &fileInfo, ArticleInfo* &articleInfo);
-	void StartArticleDownload(FileInfo* fileInfo, ArticleInfo* articleInfo, NntpConnection* connection);
-	void ArticleCompleted(ArticleDownloader* articleDownloader);
-	void DeleteDownloader(DownloadQueue* downloadQueue, ArticleDownloader* articleDownloader, bool fileCompleted);
+	bool StartArticleDownload(FileInfo* fileInfo, ArticleInfo* articleInfo, int articleIndex);
+	void ProcessCompletions();
+	void OnArticleResult(const network::nntp::ArticleResult& result);
+	void DeleteDownloader(DownloadQueue* downloadQueue, FileInfo* fileInfo, bool fileCompleted);
 	void DeleteFileInfo(DownloadQueue* downloadQueue, FileInfo* fileInfo, bool completed);
 	void DirectRenameCompleted(DownloadQueue* downloadQueue, NzbInfo* nzbInfo);
-	void DiscardDirectRename(DownloadQueue* downloadQueue, NzbInfo* nzbInfo);
+	void DiscardDirectRename(NzbInfo* nzbInfo);
+	void DiscardDirectRenameIfDownloaded(NzbInfo* nzbInfo);
 	void DiscardDownloadedArticles(NzbInfo* nzbInfo, FileInfo* fileInfo);
 	void CheckHealth(DownloadQueue* downloadQueue, FileInfo* fileInfo);
-	void ResetHangingDownloads();
-	void AdjustDownloadsLimit();
 	void Load();
 	void SaveQueueIfChanged();
 	void SaveAllPartialState();
 	void SavePartialState(FileInfo* fileInfo);
 	void LoadPartialState(FileInfo* fileInfo);
 	void SaveAllFileState();
-	void WaitJobs();
+	void Pump();
 	void WakeUp();
+	void ReleaseOutputFile(std::shared_ptr<disk::PositionalFile> file);
+	void CompleteFile(ArticleWriter& writer, FileInfo* fileInfo);
+	void CommitProgress(DownloadQueue* downloadQueue);
+	bool QueueProgressCommit(const std::function<bool()>& commit);
+	void RunProgressCommit(const std::function<bool()>& commit);
+	void EndProgressCommit();
+	void ArmTick();
+	void NotifyDrained();
+	void WaitDrained();
+	void CloseStrand();
+	void ApplyWorkState();
 };
 
 extern QueueCoordinator* g_QueueCoordinator;
+
+namespace async
+{
+
+template <> struct ComponentTraits<QueueCoordinator>
+{
+	static constexpr ComponentId Id = ComponentId::Queue;
+	static constexpr std::string_view Name = "queue";
+};
+
+} // namespace async
 
 #endif

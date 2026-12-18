@@ -1,5 +1,8 @@
 target_sources(libnzbget PRIVATE
 	${CMAKE_SOURCE_DIR}/daemon/async/ExecutorPool.cpp
+	${CMAKE_SOURCE_DIR}/daemon/disk/DiskComponent.cpp
+	${CMAKE_SOURCE_DIR}/daemon/disk/OpenFiles.cpp
+	${CMAKE_SOURCE_DIR}/daemon/disk/PositionalFile.cpp
 
 	${CMAKE_SOURCE_DIR}/daemon/connect/Connection.cpp
 	${CMAKE_SOURCE_DIR}/daemon/connect/TlsSocket.cpp
@@ -7,17 +10,41 @@ target_sources(libnzbget PRIVATE
 	${CMAKE_SOURCE_DIR}/daemon/connect/NetworkSpeedTest.cpp
 
 	${CMAKE_SOURCE_DIR}/daemon/network/Connection.cpp
-	${CMAKE_SOURCE_DIR}/daemon/network/nntp/LineReader.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/Url.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/Dial.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/HostResolver.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/TlsContexts.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/DnsCache.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/EndpointSelector.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/http/Parser.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/http/HttpClient.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/NetworkComponent.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/nntp/ArticleDecoder.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/ArticleDeadline.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/ArticleSettle.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/ArticleExpectation.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/ArticleFetcher.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/ConnectionSlot.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/nntp/RawDecoder.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/LineReader.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/NntpClient.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/ArticleAttempt.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/ArticleClaimer.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/NntpComponent.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/IdlePool.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/LeaseRegistry.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/ServerChecker.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/SessionProbe.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/PipelineWindow.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/PipeliningPolicy.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/WrittenRanges.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/ServerStatusLatency.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/Reply.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/Handshake.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/ServerSelect.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/NntpDispatcher.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/SessionOpener.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/StatusLine.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/nntp/UuDecoder.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/nntp/YencDecoder.cpp
 
@@ -52,11 +79,11 @@ target_sources(libnzbget PRIVATE
 	${CMAKE_SOURCE_DIR}/daemon/main/StackTrace.cpp
 	${CMAKE_SOURCE_DIR}/daemon/main/WorkState.cpp
 
-	${CMAKE_SOURCE_DIR}/daemon/nntp/ArticleDownloader.cpp
-	${CMAKE_SOURCE_DIR}/daemon/nntp/ArticleWriter.cpp
-	${CMAKE_SOURCE_DIR}/daemon/nntp/Decoder.cpp
+	${CMAKE_SOURCE_DIR}/daemon/queue/ArticleCache.cpp
+	${CMAKE_SOURCE_DIR}/daemon/queue/ProgressCommitGate.cpp
+	${CMAKE_SOURCE_DIR}/daemon/queue/FileCompletion.cpp
+	${CMAKE_SOURCE_DIR}/daemon/queue/ArticleWriter.cpp
 	${CMAKE_SOURCE_DIR}/daemon/nntp/NewsServer.cpp
-	${CMAKE_SOURCE_DIR}/daemon/nntp/NntpConnection.cpp
 	${CMAKE_SOURCE_DIR}/daemon/nntp/ServerPool.cpp
 	${CMAKE_SOURCE_DIR}/daemon/nntp/StatMeter.cpp
 
@@ -87,6 +114,7 @@ target_sources(libnzbget PRIVATE
 	${CMAKE_SOURCE_DIR}/daemon/queue/DownloadInfo.cpp
 	${CMAKE_SOURCE_DIR}/daemon/queue/DupeCoordinator.cpp
 	${CMAKE_SOURCE_DIR}/daemon/queue/HistoryCoordinator.cpp
+	${CMAKE_SOURCE_DIR}/daemon/queue/ArticleWriteSink.cpp
 	${CMAKE_SOURCE_DIR}/daemon/queue/NzbFile.cpp
 	${CMAKE_SOURCE_DIR}/daemon/queue/QueueCoordinator.cpp
 	${CMAKE_SOURCE_DIR}/daemon/queue/QueueEditor.cpp
@@ -99,6 +127,7 @@ target_sources(libnzbget PRIVATE
 	${CMAKE_SOURCE_DIR}/daemon/remote/RemoteClient.cpp
 	${CMAKE_SOURCE_DIR}/daemon/remote/RemoteServer.cpp
 	${CMAKE_SOURCE_DIR}/daemon/remote/WebServer.cpp
+	${CMAKE_SOURCE_DIR}/daemon/remote/GroupStatus.cpp
 	${CMAKE_SOURCE_DIR}/daemon/remote/XmlRpc.cpp
 	${CMAKE_SOURCE_DIR}/daemon/remote/MessageBase.h
 
@@ -146,6 +175,7 @@ target_sources(libnzbget PRIVATE
 	${CMAKE_SOURCE_DIR}/daemon/systemhealth/CategoryValidator.cpp
 	${CMAKE_SOURCE_DIR}/daemon/systemhealth/CategoriesValidator.cpp
 	${CMAKE_SOURCE_DIR}/daemon/systemhealth/ConnectionValidator.cpp
+	${CMAKE_SOURCE_DIR}/daemon/systemhealth/PerformanceValidator.cpp
 	${CMAKE_SOURCE_DIR}/daemon/systemhealth/DisplayValidator.cpp
 )
 
@@ -161,6 +191,7 @@ endif()
 
 target_include_directories(libnzbget PUBLIC
 	${CMAKE_SOURCE_DIR}/daemon/async
+	${CMAKE_SOURCE_DIR}/daemon/disk
 	${CMAKE_SOURCE_DIR}/daemon/connect
 	${CMAKE_SOURCE_DIR}/daemon/extension
 	${CMAKE_SOURCE_DIR}/daemon/feed

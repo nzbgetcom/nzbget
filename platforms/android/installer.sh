@@ -287,8 +287,6 @@ SetConf()
 ConfigureAndroid()
 {
     # Adjusting config file to current system memory on Android
-    SetConf ArticleCache 100
-    SetConf WriteBuffer 1024
     SetConf ParBuffer 100
     SetConf DirectRename yes
     SetConf DirectUnpack yes

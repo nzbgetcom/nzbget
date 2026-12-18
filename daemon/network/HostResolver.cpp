@@ -20,6 +20,7 @@
 #include "nzbget.h"
 
 #include "HostResolver.h"
+#include "EndpointCache.h"
 
 #include <algorithm>
 #include <boost/asio/as_tuple.hpp>
@@ -93,6 +94,34 @@ Awaitable<Result<Endpoints>> ResolveHost(Executor executor, std::string_view hos
 		co_return Result<Endpoints>{Error::ResolveFailed};
 	}
 	co_return Result<Endpoints>{std::move(endpoints)};
+}
+
+// Coroutine parameters must own their data: the frame outlives the caller's temporaries.
+// cppcheck-suppress passedByValue
+Awaitable<Result<Endpoints>> ResolveCached(EndpointCache& cache, Executor executor, std::string host, uint16_t port,
+	IPVersion version, std::chrono::milliseconds timeout)
+{
+	if (auto cached = co_await cache.Find(host, port, version, EndpointCache::Clock::now()))
+	{
+		if (cached->empty())
+		{
+			co_return Error::ResolveFailed;
+		}
+		co_return Result<Endpoints>{std::move(*cached)};
+	}
+
+	auto resolved = co_await ResolveHost(executor, host, port, version, timeout);
+	if (resolved.has_error())
+	{
+		// Temporary failures say nothing about the host, so only a definitive one is cached.
+		if (resolved.error() == Error::ResolveFailed)
+		{
+			co_await cache.Store(host, port, version, Endpoints{}, EndpointCache::Clock::now());
+		}
+		co_return resolved.error();
+	}
+	co_await cache.Store(host, port, version, resolved.value(), EndpointCache::Clock::now());
+	co_return Result<Endpoints>{std::move(resolved.value())};
 }
 
 /** Keeps only the families allowed by `ipVersion` and interleaves them, IPv6 first, so dialing alternates families. */

@@ -28,13 +28,15 @@
 #include "daemon/async/ExecutorPool.h"
 #include "daemon/network/TlsContexts.h"
 
+#include <openssl/ssl.h>
+
 using namespace network;
 
 namespace
 {
 
-constexpr const char* CipherA = "ECDHE-RSA-AES128-GCM-SHA256";
-constexpr const char* CipherB = "ECDHE-RSA-AES256-GCM-SHA384";
+constexpr const char* CIPHER_A = "ECDHE-RSA-AES128-GCM-SHA256";
+constexpr const char* CIPHER_B = "ECDHE-RSA-AES256-GCM-SHA384";
 
 template <typename A>
 auto RunBlocking(asio::io_context& ctx, A&& awaitable)
@@ -64,11 +66,40 @@ BOOST_AUTO_TEST_CASE(TlsContexts_DifferentCipherReturnsDifferentContext)
 {
 	asio::io_context ctx;
 	TlsContexts contexts{{.certCheck = false}, asio::make_strand(ctx.get_executor())};
-	auto a = RunBlocking(ctx, contexts.Get(CertVerification::None, CipherA));
-	auto b = RunBlocking(ctx, contexts.Get(CertVerification::None, CipherB));
+	auto a = RunBlocking(ctx, contexts.Get(CertVerification::None, CIPHER_A));
+	auto b = RunBlocking(ctx, contexts.Get(CertVerification::None, CIPHER_B));
 	BOOST_REQUIRE(a.has_value());
 	BOOST_REQUIRE(b.has_value());
 	BOOST_CHECK(a.value() != b.value());
+}
+
+// A TLS 1.2 cipher alone must be negotiable: TLS 1.3 stays off, or its default suites win on any TLS 1.3 server.
+BOOST_AUTO_TEST_CASE(TlsContexts_LegacyCipherDisablesTls13)
+{
+	asio::io_context ctx;
+	TlsContexts contexts{{.certCheck = false}, asio::make_strand(ctx.get_executor())};
+	auto result = RunBlocking(ctx, contexts.Get(CertVerification::None, CIPHER_A));
+	BOOST_REQUIRE(result.has_value());
+	BOOST_CHECK(SSL_CTX_get_options(result.value()->native_handle()) & SSL_OP_NO_TLSv1_3);
+}
+
+// A burst of records already in the SSL input buffer is processed in one call instead of one record per call.
+BOOST_AUTO_TEST_CASE(TlsContexts_ReadAheadIsEnabled)
+{
+	asio::io_context ctx;
+	TlsContexts contexts{{.certCheck = false}, asio::make_strand(ctx.get_executor())};
+	auto result = RunBlocking(ctx, contexts.Get(CertVerification::None));
+	BOOST_REQUIRE(result.has_value());
+	BOOST_CHECK_EQUAL(SSL_CTX_get_read_ahead(result.value()->native_handle()), 1);
+}
+
+BOOST_AUTO_TEST_CASE(TlsContexts_Tls13CipherKeepsTls13)
+{
+	asio::io_context ctx;
+	TlsContexts contexts{{.certCheck = false}, asio::make_strand(ctx.get_executor())};
+	auto result = RunBlocking(ctx, contexts.Get(CertVerification::None, "TLS_AES_128_GCM_SHA256"));
+	BOOST_REQUIRE(result.has_value());
+	BOOST_CHECK(!(SSL_CTX_get_options(result.value()->native_handle()) & SSL_OP_NO_TLSv1_3));
 }
 
 BOOST_AUTO_TEST_CASE(TlsContexts_NoneVerificationIgnoresMissingStore)
@@ -138,9 +169,9 @@ BOOST_AUTO_TEST_CASE(TlsContexts_ConcurrentCallersFromSeveralExecutors)
 	auto caller = [&contexts, &finished, &wrong]() -> Awaitable<void> {
 		for (int i = 0; i < 50; ++i)
 		{
-			auto a = co_await contexts.Get(CertVerification::None, CipherA);
-			auto b = co_await contexts.Get(CertVerification::None, CipherB);
-			auto again = co_await contexts.Get(CertVerification::None, CipherA);
+			auto a = co_await contexts.Get(CertVerification::None, CIPHER_A);
+			auto b = co_await contexts.Get(CertVerification::None, CIPHER_B);
+			auto again = co_await contexts.Get(CertVerification::None, CIPHER_A);
 			if (!a.has_value() || !b.has_value() || !again.has_value() || a.value() == b.value() || a.value() != again.value())
 			{
 				wrong.fetch_add(1);

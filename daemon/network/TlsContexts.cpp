@@ -80,15 +80,22 @@ std::shared_ptr<ssl::context> BuildContext(X509_STORE* store, bool verify)
 {
 	auto context = std::make_shared<ssl::context>(ssl::context::tls_client);
 	context->set_options(ssl::context::no_sslv3 | ssl::context::no_tlsv1 | ssl::context::no_tlsv1_1);
+	// Process all records already in the input BIO per SSL_read instead of one record per call; the drain loop after
+	// each async read then needs fewer OpenSSL calls to hand the buffered plaintext to the decoder.
+	SSL_CTX_set_read_ahead(context->native_handle(), 1);
 	ConfigureVerification(context->native_handle(), store, verify);
 	return context;
 }
 
 bool ApplyCipher(SSL_CTX* ctx, std::string_view cipher)
 {
-	const std::string name(cipher);
-	const bool tls13 = SSL_CTX_set_ciphersuites(ctx, name.c_str()) == 1;
-	const bool legacy = SSL_CTX_set_cipher_list(ctx, name.c_str()) == 1;
+	const bool tls13 = SSL_CTX_set_ciphersuites(ctx, cipher.data()) == 1;
+	const bool legacy = SSL_CTX_set_cipher_list(ctx, cipher.data()) == 1;
+	// A list with no TLS 1.3 suite must still govern the handshake: without this, the default TLS 1.3 suites win.
+	if (legacy && !tls13)
+	{
+		SSL_CTX_set_options(ctx, SSL_OP_NO_TLSv1_3);
+	}
 	ERR_clear_error();
 	return tls13 || legacy;
 }

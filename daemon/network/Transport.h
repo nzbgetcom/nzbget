@@ -20,13 +20,16 @@
 #ifndef NETWORK_TRANSPORT_H
 #define NETWORK_TRANSPORT_H
 
+#include <chrono>
+#include <optional>
+
 #include "Network.h"
 
 namespace network
 {
 
 /**
- * Byte stream of one connected session. Read and Send run on its executor; only Cancel() is thread-safe.
+ * Byte stream of one connected session. Read, Send and SetReadCap run on its executor; only Cancel() is thread-safe.
  */
 class Transport
 {
@@ -36,6 +39,9 @@ public:
 	/// Reads at most buffer.size() bytes. The peer closing the stream is an error (ConnectionLost), not a zero count.
 	virtual Awaitable<Result<size_t>> Read(MutableBuffer buffer) = 0;
 	virtual Awaitable<Result<void>> Send(ConstBuffer buffer) = 0;
+	/// Bounds every later read by this absolute time, on top of the read timeout; nullopt removes the bound.
+	/// A read that reaches the cap fails with Timeout.
+	virtual void SetReadCap(std::optional<std::chrono::steady_clock::time_point> cap) = 0;
 	/// Closes the stream from any thread; operations in flight fail.
 	virtual void Cancel() noexcept = 0;
 };
