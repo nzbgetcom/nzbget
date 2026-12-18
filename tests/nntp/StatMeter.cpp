@@ -22,6 +22,8 @@
 #include <boost/test/unit_test.hpp>
 #include "StatMeter.h"
 #include "DiskState.h"
+#include "ServerPool.h"
+#include "Options.h"
 
 BOOST_AUTO_TEST_SUITE(NNTPTest)
 
@@ -99,6 +101,60 @@ BOOST_AUTO_TEST_CASE(ServerVolumeTest)
 	BOOST_CHECK_EQUAL(articlesPerDay2.failed, 0);
 	BOOST_CHECK_EQUAL(articlesPerDay2.success, 0);
 	BOOST_CHECK_EQUAL(volume.GetTotalBytes(), 0);
+}
+
+BOOST_AUTO_TEST_CASE(PerServerQuotaEnforcementTest)
+{
+	ServerPool pool;
+	pool.AddServer(std::make_unique<NewsServer>(1, true, "BlockServer", "block.example.com", 563, 0,
+		"user", "pass", false, true, nullptr, 4, 0, 0, 0, false, Options::cvStrict, 1));
+	pool.AddServer(std::make_unique<NewsServer>(2, true, "FallbackServer", "fallback.example.com", 563, 0,
+		"user", "pass", false, true, nullptr, 4, 0, 1, 0, false, Options::cvStrict, 0));
+	pool.InitConnections();
+
+	ServerPool* prevPool = g_ServerPool;
+	g_ServerPool = &pool;
+
+	StatMeter statMeter;
+	statMeter.Init();
+
+	NewsServer* server1 = pool.GetServers()->at(0).get();
+	NewsServer* server2 = pool.GetServers()->at(1).get();
+	BOOST_CHECK_EQUAL(server1->GetQuota(), 1);
+	BOOST_CHECK(!server1->GetQuotaReached());
+
+	// Add 512 KB (below 1 MB quota)
+	ServerVolume::Stats halfMb = { 512 * 1024, {1, 0} };
+	statMeter.AddServerStats(halfMb, 1);
+	statMeter.CheckQuota();
+	BOOST_CHECK(!server1->GetQuotaReached());
+
+	// Add another 600 KB (total > 1 MB quota)
+	ServerVolume::Stats overMb = { 600 * 1024, {1, 0} };
+	statMeter.AddServerStats(overMb, 1);
+	statMeter.CheckQuota();
+	BOOST_CHECK(server1->GetQuotaReached());
+
+	// Level-0 request must immediately fail over to level-1 fallback server
+	NntpConnection* fallbackCon = pool.GetConnection(0, nullptr, nullptr);
+	BOOST_REQUIRE(fallbackCon != nullptr);
+	BOOST_CHECK(fallbackCon->GetNewsServer() == server2);
+	pool.FreeConnection(fallbackCon, false);
+
+	// Reset custom counter and re-evaluate via CheckQuota() -> server1 is immediately re-enabled
+	{
+		GuardedServerVolumes volumes = statMeter.GuardServerVolumes();
+		volumes->at(1).ResetCustom();
+	}
+	statMeter.CheckQuota();
+	BOOST_CHECK(!server1->GetQuotaReached());
+
+	NntpConnection* restoredCon = pool.GetConnection(0, nullptr, nullptr);
+	BOOST_REQUIRE(restoredCon != nullptr);
+	BOOST_CHECK(restoredCon->GetNewsServer() == server1);
+	pool.FreeConnection(restoredCon, false);
+
+	g_ServerPool = prevPool;
 }
 
 BOOST_AUTO_TEST_SUITE_END()

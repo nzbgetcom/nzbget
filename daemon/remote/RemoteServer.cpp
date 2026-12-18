@@ -278,5 +278,11 @@ bool RequestProcessor::ServWebRequest(const char* signature)
 	processor.SetHttpMethod(httpMethod);
 	processor.Execute();
 
+	if (processor.HasUnreadBody())
+	{
+		processor.DiscardUnreadBody();
+		return false;
+	}
+
 	return processor.GetKeepAlive();
 }

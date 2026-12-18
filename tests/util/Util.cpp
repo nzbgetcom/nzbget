@@ -154,6 +154,21 @@ BOOST_AUTO_TEST_CASE(RegExTest)
 	BOOST_CHECK(seasonEpisode.GetMatchLen(1) == 2);
 }
 
+BOOST_AUTO_TEST_CASE(ParseContentLengthTest)
+{
+	constexpr long long MAX = 1000;
+	BOOST_CHECK_EQUAL(WebUtil::ParseContentLength("5", MAX), 5);
+	BOOST_CHECK_EQUAL(WebUtil::ParseContentLength(" \t5", MAX), 5);
+	BOOST_CHECK_EQUAL(WebUtil::ParseContentLength("1000", MAX), MAX);
+	BOOST_CHECK_EQUAL(WebUtil::ParseContentLength("1001", MAX), MAX + 1);
+	BOOST_CHECK_EQUAL(WebUtil::ParseContentLength("2147483647", MAX), MAX + 1);
+	BOOST_CHECK_EQUAL(WebUtil::ParseContentLength("99999999999999999999999", MAX), MAX + 1);
+	BOOST_CHECK_EQUAL(WebUtil::ParseContentLength("-5", MAX), 0);
+	BOOST_CHECK_EQUAL(WebUtil::ParseContentLength("-99999999999999999999999", MAX), MAX + 1);
+	BOOST_CHECK_EQUAL(WebUtil::ParseContentLength("abc", MAX), 0);
+	BOOST_CHECK_EQUAL(WebUtil::ParseContentLength("", MAX), 0);
+}
+
 BOOST_AUTO_TEST_CASE(StrToNumTest)
 {
 	BOOST_CHECK_LT(Util::StrToNum<float>("3.14").value() - 3.14f, std::numeric_limits<float>::epsilon());

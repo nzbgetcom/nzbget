@@ -6,8 +6,8 @@ endif()
 include(FetchContent)
 include(ExternalProject)
 
-set(OPENSSL_VERSION "3.5.9")
-set(OPENSSL_SHA256 "603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a")
+set(OPENSSL_VERSION "3.5.10")
+set(OPENSSL_SHA256 "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03")
 set(OPENSSL_URL "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz")
 
 if(NOT BUILD_DEPS_FROM_SOURCE)
@@ -133,6 +133,9 @@ else()
 
 	# Determine target architecture and build command
 	if(WIN32)
+		# e_os.h falls back to 0x0501 (XP) when undefined, which makes threads_win.c use CRITICAL_SECTION instead of SRWLOCK.
+		list(APPEND OPENSSL_CONFIGURE_OPTIONS "-D_WIN32_WINNT=0x0601")
+
 		if(CMAKE_SIZEOF_VOID_P EQUAL 8)
 			set(OPENSSL_TARGET_PLATFORM "VC-WIN64A")
 		else()

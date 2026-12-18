@@ -60,6 +60,10 @@ public:
 	int TryRecv(char* buffer, int size);
 	char* ReadLine(char* buffer, int size, int* bytesRead);
 	void ReadBuffer(char** buffer, int *bufLen);
+	// Input already received (held by ReadLine or the TLS layer), so a read does not wait for the peer.
+	bool HasBufferedInput();
+	// Waits up to timeoutMs for a read to be possible: negative waits without limit, 0 only polls.
+	bool WaitReadable(int timeoutMs);
 	int WriteLine(const char* buffer);
 	std::unique_ptr<Connection> Accept();
 	void Cancel();

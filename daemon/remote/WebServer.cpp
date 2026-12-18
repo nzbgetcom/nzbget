@@ -35,9 +35,11 @@ static const char* ERR_HTTP_OK = "200 OK";
 static const char* ERR_HTTP_NOT_MODIFIED = "304 Not Modified";
 static const char* ERR_HTTP_BAD_REQUEST = "400 Bad Request";
 static const char* ERR_HTTP_NOT_FOUND = "404 Not Found";
+static const char* ERR_HTTP_PAYLOAD_TOO_LARGE = "413 Payload Too Large";
 static const char* ERR_HTTP_SERVICE_UNAVAILABLE = "503 Service Unavailable";
 
 static const int MAX_UNCOMPRESSED_SIZE = 500;
+static const int MAX_REQUEST_BODY_SIZE = 64 * 1024 * 1024;
 char WebProcessor::m_serverAuthToken[3][TOKEN_SIZE];
 
 static void GenerateSecureToken(char* token)
@@ -103,6 +105,7 @@ void WebProcessor::Execute()
 	m_forwardedProto.clear();
 
 	ParseHeaders();
+	m_bodyPending = m_httpMethod == hmPost && m_contentLen > 0;
 
 	ParseUrl();
 
@@ -120,6 +123,12 @@ void WebProcessor::Execute()
 	if (m_httpMethod == hmPost && m_contentLen <= 0)
 	{
 		error("Invalid-request: content length is 0");
+		return;
+	}
+
+	if (m_httpMethod == hmPost && m_contentLen > MAX_REQUEST_BODY_SIZE)
+	{
+		SendErrorResponse(ERR_HTTP_PAYLOAD_TOO_LARGE, true);
 		return;
 	}
 
@@ -142,23 +151,40 @@ void WebProcessor::Execute()
 		return;
 	}
 
-	if (m_httpMethod == hmPost)
+	// Only RPC requests use the body; other POSTs are rejected by Dispatch() and their body is drained by the caller.
+	if (m_httpMethod == hmPost && m_rpcRequest)
 	{
-		// reading http body (request content)
-		m_request.Reserve(m_contentLen);
-		m_request[m_contentLen] = '\0';
+		m_request.resize(m_contentLen);
 
-		if (!m_connection->Recv(m_request, m_contentLen))
+		if (!m_connection->Recv(m_request.data(), m_contentLen))
 		{
 			error("Invalid-request: could not read data");
 			return;
 		}
-		debug("Request=%s", *m_request);
+		m_bodyPending = false;
+		debug("Request=%s", m_request.c_str());
 	}
 
 	debug("request received from %s", m_connection->GetRemoteAddr());
 
 	Dispatch();
+}
+
+void WebProcessor::DiscardUnreadBody()
+{
+	// Closing a socket with unread input can reset the connection and discard the reply still queued for the client.
+	char buffer[4096];
+	int remaining = m_contentLen;
+	while (remaining > 0)
+	{
+		const int chunk = std::min(remaining, static_cast<int>(sizeof(buffer)));
+		if (!m_connection->Recv(buffer, chunk))
+		{
+			return;
+		}
+		remaining -= chunk;
+	}
+	m_bodyPending = false;
 }
 
 void WebProcessor::ParseHeaders()
@@ -173,7 +199,7 @@ void WebProcessor::ParseHeaders()
 
 		if (!strncasecmp(p, "Content-Length: ", 16))
 		{
-			m_contentLen = atoi(p + 16);
+			m_contentLen = static_cast<int>(WebUtil::ParseContentLength(p + 16, MAX_REQUEST_BODY_SIZE));
 		}
 		else if (!strncasecmp(p, "X-Authorization: Basic ", 23) && !m_authInfoFromUi)
 		{
@@ -256,8 +282,9 @@ void WebProcessor::ParseUrl()
 
 	// authorization via URL in format:
 	// http://localhost:6789/username:password/jsonrpc
-	char* pauth1 = strchr(m_url + 1, ':');
-	char* pauth2 = strchr(m_url + 1, '/');
+	// an empty request target has no byte at m_url + 1 to search from
+	char* pauth1 = m_url.Empty() ? nullptr : strchr(m_url + 1, ':');
+	char* pauth2 = m_url.Empty() ? nullptr : strchr(m_url + 1, '/');
 	if (pauth1 && pauth1 < pauth2)
 	{
 		char* pstart = m_url + 1;
@@ -406,7 +433,7 @@ void WebProcessor::Dispatch()
 	if (m_rpcRequest)
 	{
 		XmlRpcProcessor processor;
-		processor.SetRequest(m_request);
+		processor.SetRequest(m_request.data());
 		processor.SetHttpMethod(m_httpMethod == hmGet ? XmlRpcProcessor::hmGet : XmlRpcProcessor::hmPost);
 		processor.SetUserAccess((XmlRpcProcessor::EUserAccess)m_userAccess);
 		processor.SetUrl(m_url);
