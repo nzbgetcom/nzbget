@@ -806,4 +806,35 @@ BOOST_AUTO_TEST_CASE(ReplaceOptionValuesMatchesWholeOptionName)
 	BOOST_CHECK_EQUAL(Util::ReplaceOptionValues("MainDir=1", {{"MainDir", "C:"}}), "MainDir=C:");
 }
 
+#ifndef DISABLE_GZIP
+BOOST_AUTO_TEST_CASE(GZipRoundTripTest)
+{
+	// Repetitive input so the gzip output is clearly smaller than the input
+	const std::string input(4096, 'a');
+	std::vector<char> packed(ZLib::GZipLen(input.size()));
+	const uint32 packedLen = ZLib::GZip(input.data(), input.size(), packed.data(), packed.size());
+	BOOST_REQUIRE(packedLen > 0);
+	BOOST_CHECK(packedLen < input.size());
+
+	GUnzipStream stream(1024);
+	stream.Write(packed.data(), packedLen);
+
+	std::string output;
+	GUnzipStream::EStatus status;
+	do
+	{
+		const void* chunk = nullptr;
+		int chunkLen = 0;
+		status = stream.Read(&chunk, &chunkLen);
+		if (chunkLen > 0)
+		{
+			output.append(static_cast<const char*>(chunk), chunkLen);
+		}
+	} while (status == GUnzipStream::zlOK);
+
+	BOOST_CHECK(status == GUnzipStream::zlFinished);
+	BOOST_CHECK(output == input);
+}
+#endif
+
 BOOST_AUTO_TEST_SUITE_END()
