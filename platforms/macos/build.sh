@@ -131,9 +131,9 @@ fetch_unpackers() {
 	cp "$SOURCE_DIR/7z_tmp/7za" "$DEST_BIN/7za"
 	rm -rf "$SOURCE_DIR/7z_tmp"
 
-	# 2. unrar (arch-specific binary from nzbgetcom/unrar)
-	local TAR_UNRAR="$SOURCE_DIR/unrar-macos-${ARCH}-v${UNRAR_VERSION}.tar.gz"
-	download "https://github.com/nzbgetcom/unrar/releases/download/v$UNRAR_VERSION/unrar-macos-$ARCH.tar.gz" "$TAR_UNRAR"
+	# 2. unrar (arch-specific binary from nzbgetcom/unrar; pinned, current release has no macOS assets)
+	local TAR_UNRAR="$SOURCE_DIR/unrar-macos-${ARCH}-v${UNRAR_MACOS_VERSION}.tar.gz"
+	download "https://github.com/nzbgetcom/unrar/releases/download/v$UNRAR_MACOS_VERSION/unrar-macos-$ARCH.tar.gz" "$TAR_UNRAR"
 	rm -rf "$SOURCE_DIR/unrar_tmp"
 	mkdir -p "$SOURCE_DIR/unrar_tmp"
 	tar -xzf "$TAR_UNRAR" -C "$SOURCE_DIR/unrar_tmp"
