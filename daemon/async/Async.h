@@ -20,9 +20,11 @@
 #ifndef ASYNC_H
 #define ASYNC_H
 
-#include "Types.h"
 #include "Component.h"
 #include "ExecutorPool.h"
 #include "Runtime.h"
+#include "ThreadPlan.h"
+#include "Types.h"
+#include "WorkGate.h"
 
 #endif

@@ -1,5 +1,8 @@
 target_sources(libnzbget PRIVATE
 	${CMAKE_SOURCE_DIR}/daemon/async/ExecutorPool.cpp
+	${CMAKE_SOURCE_DIR}/daemon/disk/DiskComponent.cpp
+	${CMAKE_SOURCE_DIR}/daemon/disk/OpenFiles.cpp
+	${CMAKE_SOURCE_DIR}/daemon/disk/PositionalFile.cpp
 
 	${CMAKE_SOURCE_DIR}/daemon/connect/Connection.cpp
 	${CMAKE_SOURCE_DIR}/daemon/connect/TlsSocket.cpp
@@ -161,6 +164,7 @@ endif()
 
 target_include_directories(libnzbget PUBLIC
 	${CMAKE_SOURCE_DIR}/daemon/async
+	${CMAKE_SOURCE_DIR}/daemon/disk
 	${CMAKE_SOURCE_DIR}/daemon/connect
 	${CMAKE_SOURCE_DIR}/daemon/extension
 	${CMAKE_SOURCE_DIR}/daemon/feed

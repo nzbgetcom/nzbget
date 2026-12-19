@@ -56,6 +56,23 @@ void Log::LogDebugInfo()
 
 void Log::Filelog(const char* msg, ...)
 {
+	va_list ap;
+	va_start(ap, msg);
+	WriteLine(msg, ap, true);
+	va_end(ap);
+}
+
+// Detail lines are frequent; keep them in the stdio buffer and let IntervalCheck flush them (about once per second).
+void Log::FilelogBuffered(const char* msg, ...)
+{
+	va_list ap;
+	va_start(ap, msg);
+	WriteLine(msg, ap, false);
+	va_end(ap);
+}
+
+void Log::WriteLine(const char* format, va_list ap, bool flush)
+{
 	if (m_logFilename.empty())
 	{
 		return;
@@ -63,11 +80,8 @@ void Log::Filelog(const char* msg, ...)
 
 	char tmp2[1024];
 
-	va_list ap;
-	va_start(ap, msg);
-	vsnprintf(tmp2, 1024, msg, ap);
+	vsnprintf(tmp2, 1024, format, ap);
 	tmp2[1024-1] = '\0';
-	va_end(ap);
 
 	time_t rawtime = Util::CurrentTime() + g_Options->GetTimeCorrection();
 
@@ -110,8 +124,7 @@ void Log::Filelog(const char* msg, ...)
 #endif
 	}
 
-	m_logFile->Seek(0, DiskFile::soEnd);
-
+	// The file is opened in append mode, so every write lands at the end; a per-line seek would only flush the buffer.
 #ifdef DEBUG
 #ifdef WIN32
 	uint64 processId = GetCurrentProcessId();
@@ -125,7 +138,10 @@ void Log::Filelog(const char* msg, ...)
 	m_logFile->Print("%s\t%s%s", time, tmp2, LINE_ENDING);
 #endif
 
-	m_logFile->Flush();
+	if (flush)
+	{
+		m_logFile->Flush();
+	}
 }
 
 void Log::IntervalCheck()
@@ -138,6 +154,11 @@ void Log::IntervalCheck()
 		if (std::abs(curTime - m_lastWritten) > 1)
 		{
 			m_logFile.reset();
+		}
+		else
+		{
+			// Bound buffered detail lines to about once per second.
+			m_logFile->Flush();
 		}
 	}
 }
@@ -267,6 +288,12 @@ void info(const char* msg, ...)
 
 void detail(const char* msg, ...)
 {
+	Options::EMessageTarget messageTarget = g_Options ? g_Options->GetDetailTarget() : Options::mtScreen;
+	if (messageTarget == Options::mtNone)
+	{
+		return;
+	}
+
 	char tmp2[1024];
 
 	va_list ap;
@@ -277,14 +304,13 @@ void detail(const char* msg, ...)
 
 	Guard guard(g_Log->m_logMutex);
 
-	Options::EMessageTarget messageTarget = g_Options ? g_Options->GetDetailTarget() : Options::mtScreen;
 	if (messageTarget == Options::mtScreen || messageTarget == Options::mtBoth)
 	{
 		g_Log->AddMessage(Message::mkDetail, tmp2);
 	}
 	if (messageTarget == Options::mtLog || messageTarget == Options::mtBoth)
 	{
-		g_Log->Filelog("DETAIL\t%s", tmp2);
+		g_Log->FilelogBuffered("DETAIL\t%s", tmp2);
 	}
 }
 
