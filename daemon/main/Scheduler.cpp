@@ -30,9 +30,33 @@
 #include "FeedCoordinator.h"
 #include "SchedulerScript.h"
 
+Scheduler::Scheduler()
+{
+	g_WorkState->Attach(this);
+}
+
+Scheduler::~Scheduler()
+{
+	g_WorkState->Detach(this);
+}
+
+// Pushed by WorkState on every change, from any thread. Most changes (e.g. quota, time offset, once a second)
+// do not move the resume time, so only a changed resume time re-plans the wake-up.
+void Scheduler::Update(Subject* caller, void* aspect)
+{
+	time_t resumeTime = g_WorkState->GetResumeTime();
+	if (resumeTime == m_seenResumeTime.exchange(resumeTime))
+	{
+		return;
+	}
+
+	ScheduleNextWork();
+	WakeUp();
+}
+
 void Scheduler::AddTask(std::unique_ptr<Task> task)
 {
-	Guard guard(m_taskListMutex);
+	std::lock_guard guard(m_taskListMutex);
 
 	// Extension tasks are re-added on every extensions load; keep the existing entry with its last-executed state.
 	if (task->m_id == Task::EXTENSION_TASK)
@@ -55,7 +79,7 @@ void Scheduler::AddTask(std::unique_ptr<Task> task)
 void Scheduler::FirstCheck()
 {
 	{
-		Guard guard(m_taskListMutex);
+		std::lock_guard guard(m_taskListMutex);
 
 		std::sort(m_taskList.begin(), m_taskList.end(),
 			[](const std::unique_ptr<Task>& task1, const std::unique_ptr<Task>& task2)
@@ -71,18 +95,25 @@ void Scheduler::FirstCheck()
 
 void Scheduler::ScheduleNextWork()
 {
-	// Ideally we should calculate wait time until next scheduler task or until resume time.
-	// The first isn't trivial and the second requires watching/reaction on changed scheduled resume time.
-	// We do it simpler instead: check once per minute, when seconds are changing from 59 to 00.
+	// Scheduled tasks are checked once per minute; a pending resume time pulls the wake-up forward.
+	// The lock makes the last write win between ServiceWork and Update, which run on different threads.
+	std::lock_guard<std::mutex> guard(m_serviceIntervalMutex);
 
 	time_t curTime = Util::CurrentTime();
 	tm sched;
 	gmtime_r(&curTime, &sched);
 	sched.tm_min++;
 	sched.tm_sec = 0;
-	time_t nextMinute = Util::Timegm(&sched);
+	time_t wakeTime = Util::Timegm(&sched);
 
-	m_serviceInterval = static_cast<int>(nextMinute - curTime);
+	// A due resume time is cleared by the next ServiceWork; a zero interval would spin while the queue is not loaded.
+	time_t resumeTime = g_WorkState->GetResumeTime();
+	if (resumeTime > 0 && resumeTime < wakeTime)
+	{
+		wakeTime = std::max(resumeTime, curTime + 1);
+	}
+
+	m_serviceInterval = static_cast<int>(wakeTime - curTime);
 }
 
 void Scheduler::ServiceWork()
@@ -114,7 +145,7 @@ void Scheduler::CheckTasks()
 	PrepareLog();
 
 	{
-		Guard guard(m_taskListMutex);
+		std::lock_guard guard(m_taskListMutex);
 
 		time_t current = Util::CurrentTime();
 
