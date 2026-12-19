@@ -231,6 +231,54 @@ BOOST_AUTO_TEST_CASE(NzbFileMetaParsingTest)
 	fs::remove(tempNzb);
 }
 
+BOOST_AUTO_TEST_CASE(NzbFileMetaCdataTest)
+{
+	// libxml2 2.14+ reports CDATA via cdataBlock; NzbFile sets only characters and relies on the parser's fallback
+	const fs::path tempNzb = fs::temp_directory_path() / "nzbget_test_meta_cdata.nzb";
+	WriteTempNzb(tempNzb,
+		"<meta type=\"name\"><![CDATA[Cdata.Name & Raw]]></meta>\n"
+		"<meta type=\"title\">Pre <![CDATA[Mid]]> Post</meta>");
+
+	NzbFile nzbFile(tempNzb.string().c_str(), "");
+	BOOST_REQUIRE(nzbFile.Parse());
+
+	BOOST_CHECK_EQUAL(nzbFile.GetMetaName(), "Cdata.Name & Raw");
+	BOOST_CHECK_EQUAL(nzbFile.GetMetaTitle(), "Pre Mid Post");
+
+	fs::remove(tempNzb);
+}
+
+BOOST_AUTO_TEST_CASE(NzbFileEncodingTest)
+{
+	// libxml2 is built without iconv: UTF-8 and ISO-8859-1 must still be converted by the parser itself
+	struct Case { const char* decl; std::string nameBytes; std::string expectedName; };
+	const std::vector<Case> cases = {
+		{ "UTF-8", "Caf\xC3\xA9 Name", "Caf\xC3\xA9 Name" },
+		{ "ISO-8859-1", "Caf\xE9 Name", "Caf\xC3\xA9 Name" },
+		{ "windows-1252", "\x80 Name", "\xE2\x82\xAC Name" },
+	};
+	for (const Case& c : cases)
+	{
+		const fs::path tempNzb = fs::temp_directory_path() / "nzbget_test_encoding.nzb";
+		{
+			std::ofstream out(tempNzb.string(), std::ios::binary);
+			out << "<?xml version=\"1.0\" encoding=\"" << c.decl << "\"?>\n"
+			    << "<nzb xmlns=\"http://www.newzbin.com/DTD/2003/nzb\">\n"
+			    << "<head><meta type=\"name\">" << c.nameBytes << "</meta></head>\n"
+			    << "<file poster=\"poster@test.com\" date=\"1335508618\" subject=\"&quot;testfile.mkv&quot; yEnc (1/1)\">\n"
+			    << "<groups><group>alt.binaries.test</group></groups>\n"
+			    << "<segments><segment bytes=\"100\" number=\"1\">test@msgid</segment></segments>\n"
+			    << "</file>\n</nzb>\n";
+		}
+
+		NzbFile nzbFile(tempNzb.string().c_str(), "");
+		BOOST_REQUIRE_MESSAGE(nzbFile.Parse(), c.decl);
+		BOOST_CHECK_EQUAL(nzbFile.GetMetaName(), c.expectedName);
+
+		fs::remove(tempNzb);
+	}
+}
+
 BOOST_AUTO_TEST_CASE(NzbFileMetaTitleFallbackTest)
 {
 	const fs::path tempNzb = fs::temp_directory_path() / "nzbget_test_meta_title_fallback.nzb";

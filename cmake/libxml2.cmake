@@ -11,40 +11,27 @@ if(NOT BUILD_DEPS_FROM_SOURCE)
 endif()
 
 if(NOT LIBXML2_FROM_SYSTEM)
-	message(STATUS "Building libxml2 2.13.5 via FetchContent")
+	# The version and its hash change together.
+	set(LIBXML2_VERSION 2.15.4)
+	set(LIBXML2_SHA256 a569ee9c59eabb197a0d5047046d757ee14c86fb2d4a734555b633cb5584ad25)
+	message(STATUS "Building libxml2 ${LIBXML2_VERSION} via FetchContent")
 
 	# Configure libxml2 options before populating
 	set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-	set(LIBXML2_WITH_ICONV OFF CACHE BOOL "" FORCE)
-	set(LIBXML2_WITH_LZMA OFF CACHE BOOL "" FORCE)
-	set(LIBXML2_WITH_PYTHON OFF CACHE BOOL "" FORCE)
-	set(LIBXML2_WITH_ZLIB OFF CACHE BOOL "" FORCE)
-	set(LIBXML2_WITH_PROGRAMS OFF CACHE BOOL "" FORCE)
-	set(LIBXML2_WITH_TESTS OFF CACHE BOOL "" FORCE)
-	set(LIBXML2_WITH_MODULES OFF CACHE BOOL "" FORCE)
 
-	# Disable unneeded features to minimize footprint and compile time
-	set(LIBXML2_WITH_C14N OFF CACHE BOOL "" FORCE)
-	set(LIBXML2_WITH_CATALOG OFF CACHE BOOL "" FORCE)
-	set(LIBXML2_WITH_DEBUG OFF CACHE BOOL "" FORCE)
-	set(LIBXML2_WITH_HTML OFF CACHE BOOL "" FORCE)
-	set(LIBXML2_WITH_SCHEMAS OFF CACHE BOOL "" FORCE)
-	set(LIBXML2_WITH_SCHEMATRON OFF CACHE BOOL "" FORCE)
-	set(LIBXML2_WITH_XPATH OFF CACHE BOOL "" FORCE)
-	set(LIBXML2_WITH_XPTR OFF CACHE BOOL "" FORCE)
-	set(LIBXML2_WITH_XINCLUDE OFF CACHE BOOL "" FORCE)
-	set(LIBXML2_WITH_WRITER OFF CACHE BOOL "" FORCE)
-	set(LIBXML2_WITH_PATTERN OFF CACHE BOOL "" FORCE)
-	set(LIBXML2_WITH_READER OFF CACHE BOOL "" FORCE)
-	set(LIBXML2_WITH_REGEXPS OFF CACHE BOOL "" FORCE)
-
-	# Disable dld/shl_load check
-	set(HAVE_SHLLOAD OFF CACHE BOOL "" FORCE)
+	# Minimal footprint: nzbget uses only the pull SAX parser (xmlSAXUserParseFile),
+	# predefined entities, and the tree/output API for XML-RPC responses.
+	# ISO8859X stays ON: with ICONV off it is the only path for legacy-encoded NZB/RSS files.
+	foreach(_opt ICONV PYTHON ZLIB PROGRAMS TESTS MODULES
+		C14N CATALOG DEBUG HTML SCHEMAS SCHEMATRON XPATH XPTR XINCLUDE
+		WRITER PATTERN READER REGEXPS PUSH VALID)
+		set(LIBXML2_WITH_${_opt} OFF CACHE BOOL "" FORCE)
+	endforeach()
 
 	# Disable getentropy: musl getentropy() uses sys_getrandom which returns ENOSYS (error 38)
-	# on Linux kernels < 3.17, causing libxml2 to abort() with core dump at startup on NAS devices.
-	# Android API < 28 also lacks header declaration. Disabling forces portable PRNG fallback.
-	set(HAVE_GETENTROPY OFF CACHE BOOL "" FORCE)
+	# on Linux kernels < 3.17, and Android API < 28 lacks the header declaration. Forcing the
+	# declaration check off selects libxml2's portable PRNG seed. Trade-off: weaker hash seed.
+	set(HAVE_DECL_GETENTROPY OFF CACHE BOOL "" FORCE)
 
 	# Disable system libxml2 lookup to force using FetchContent
 	set(LibXml2_DIR "" CACHE PATH "" FORCE)
@@ -54,8 +41,8 @@ if(NOT LIBXML2_FROM_SYSTEM)
 	# parent install script can include it unconditionally.
 	FetchContent_Declare(
 		libxml2
-		URL "https://gitlab.gnome.org/GNOME/libxml2/-/archive/v2.13.5/libxml2-v2.13.5.tar.gz"
-		URL_HASH SHA256=37cdec8cd20af8ab0decfa2419b09b4337c2dbe9da5615d2a26f547449fecf2a
+		URL "https://gitlab.gnome.org/GNOME/libxml2/-/archive/v${LIBXML2_VERSION}/libxml2-v${LIBXML2_VERSION}.tar.gz"
+		URL_HASH SHA256=${LIBXML2_SHA256}
 		EXCLUDE_FROM_ALL
 	)
 

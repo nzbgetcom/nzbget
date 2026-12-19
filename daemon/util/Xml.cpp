@@ -36,7 +36,7 @@ std::string Serialize(const xmlNodePtr rootNode)
 	int size = xmlNodeDump(buffer, rootNode->doc, rootNode, 0, 0);
 	if (size > 0)
 	{
-		result = std::string(reinterpret_cast<const char*>(buffer->content), size);
+		result = std::string(reinterpret_cast<const char*>(xmlBufferContent(buffer)), size);
 	}
 
 	xmlBufferFree(buffer);
