@@ -673,33 +673,52 @@ std::string FileSystem::SanitizePathSegment(std::string_view name)
 	return prefix + hash + SanitizeSegment(ext);
 }
 
+#include <string_view>
+
 bool FileSystem::IsSafeRelativePath(std::string_view path)
 {
-	// "C:" or "C:\" is a drive; "a:b.mkv" is an ordinary name.
-	const bool driveLetter = path.size() >= 2 && path[1] == ':' &&
-							 ((path[0] >= 'a' && path[0] <= 'z') || (path[0] >= 'A' && path[0] <= 'Z')) &&
-							 (path.size() == 2 || path[2] == '/' || path[2] == '\\');
-	if (path.empty() || path.find('\0') != std::string_view::npos || path[0] == '/' || path[0] == '\\' || driveLetter)
+	if (path.empty() || path.find('\0') != std::string_view::npos)
 	{
 		return false;
 	}
 
-	size_t start = 0;
-	while (start <= path.size())
+	// Reject root-relative or UNC paths (/foo, \foo, \\server\share)
+	if (path[0] == '/' || path[0] == '\\')
 	{
+		return false;
+	}
+
+	// Reject Windows drive letters (C:, C:/, C:\, C:foo)
+	// Note: On Windows NTFS, colons anywhere also allow Alternate Data Streams.
+	const bool hasDrivePrefix = path.size() >= 2 && path[1] == ':' &&
+		((path[0] >= 'a' && path[0] <= 'z') || (path[0] >= 'A' && path[0] <= 'Z')) &&
+		(path.size() == 2 || path[2] == '/' || path[2] == '\\');
+	if (hasDrivePrefix)
+	{
+		return false;
+	}
+
+	// Check every path segment for ".." traversal
+	size_t start = 0;
+	while (start <= path.size()) {
 		size_t end = path.find_first_of("/\\", start);
 		if (end == std::string_view::npos)
 		{
 			end = path.size();
 		}
-		if (path.substr(start, end - start) == "..")
+
+		std::string_view segment = path.substr(start, end - start);
+		if (segment == "..")
 		{
 			return false;
 		}
+
 		start = end + 1;
 	}
+
 	return true;
 }
+
 
 std::string FileSystem::SanitizeRelativePath(std::string_view path)
 {

@@ -468,7 +468,11 @@ ArticleWriter::SetupOutputFile(DiskFile &outfile,
 			m_fileInfo->GetNzbInfo()->PrintMessage(Message::mkError, "Could not create file %s: unsafe path", infoFilename.data());
 			return std::nullopt;
 		}
-		paths.finalPath = std::string(destDir) + PATH_SEPARATOR + std::string(infoFilename);
+		std::string normalized(infoFilename);
+#ifdef WIN32
+		FileSystem::NormalizePathSeparators(normalized.data());
+#endif
+		paths.finalPath = std::string(destDir) + PATH_SEPARATOR + normalized;
 	}
 	else
 	{
