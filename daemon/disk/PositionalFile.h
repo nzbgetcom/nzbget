@@ -21,13 +21,14 @@
 #define POSITIONALFILE_H
 
 #include <string>
+#include <mutex>
 
 namespace disk
 {
 
 // An open file written at explicit offsets. It keeps no stream position and no buffer, so writes
-// to different ranges need no seek. On POSIX WriteAt may run concurrently; on Windows concurrency is not
-// relied on. Open, Close and the destructor must not overlap a WriteAt, because a closed descriptor number
+// to different ranges need no seek. WriteAt may run concurrently on all platforms; on Windows a mutex
+// serializes calls. Open, Close and the destructor must not overlap a WriteAt, because a closed descriptor
 // may be reused by another file.
 class PositionalFile
 {
@@ -49,6 +50,7 @@ private:
 	static bool FitsInFile(int64_t offset, size_t size);
 #ifdef WIN32
 	HANDLE m_handle = INVALID_HANDLE_VALUE;
+	std::mutex m_writeMutex;
 #else
 	int m_fd = -1;
 #endif

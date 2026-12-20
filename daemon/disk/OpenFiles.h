@@ -38,8 +38,10 @@ namespace disk
 class OpenFiles
 {
 public:
+	// Default number of output files kept open at once; bounds descriptor/memory usage versus reopen cost.
+	static constexpr size_t DEFAULT_MAX_OPEN_FILES = 64;
 	// A limit of zero would make Acquire evict from an empty list, so it is raised to one.
-	explicit OpenFiles(size_t maxOpen = 64) : m_maxOpen(std::max<size_t>(1, maxOpen)) {}
+	explicit OpenFiles(size_t maxOpen = DEFAULT_MAX_OPEN_FILES) : m_maxOpen(std::max<size_t>(1, maxOpen)) {}
 
 	// Returns the open handle for fileId, opening path for writing when it is not open. Null with errmsg on failure.
 	std::shared_ptr<PositionalFile> Acquire(int64_t fileId, const char* path, std::string& errmsg);

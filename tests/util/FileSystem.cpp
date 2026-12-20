@@ -456,6 +456,16 @@ BOOST_AUTO_TEST_CASE(IsSafeRelativePathRejectsEscapesAndAbsolutePaths)
 	BOOST_CHECK(!FileSystem::IsSafeRelativePath(std::string("a\0b", 3)));
 }
 
+BOOST_AUTO_TEST_CASE(MakeUniqueFilenameRejectsUnsafeRelativePaths)
+{
+	const char* unsafe[] = {"", "../x.rar", "..", "a/../../x.rar", "a\\..\\x.rar", "/etc/x.rar",
+							"\\\\server\\share\\x", "C:\\x.rar"};
+	for (const char* name : unsafe)
+	{
+		BOOST_CHECK(FileSystem::MakeUniqueFilename("dest", name).Empty());
+	}
+}
+
 // The message must come from errno's text, not from an untouched buffer (GNU strerror_r returns its own pointer).
 BOOST_AUTO_TEST_CASE(GetLastErrorMessageReturnsErrnoText)
 {

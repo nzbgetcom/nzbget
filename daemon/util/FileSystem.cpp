@@ -732,6 +732,11 @@ std::string FileSystem::SanitizeRelativePath(std::string_view path)
 
 CString FileSystem::MakeUniqueFilename(const char* destDir, const char* rawBasename)
 {
+	if (!IsSafeRelativePath(rawBasename))
+	{
+		return CString();
+	}
+
 	// NZB names use '/' as the separator. Windows needs its own to form a path; on POSIX '\' is a name character.
 	std::string normalized = rawBasename;
 #ifdef WIN32

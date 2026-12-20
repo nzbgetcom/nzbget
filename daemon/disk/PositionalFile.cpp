@@ -69,6 +69,9 @@ bool PositionalFile::IsOpen() const { return m_handle != INVALID_HANDLE_VALUE; }
 
 bool PositionalFile::WriteAt(int64_t offset, const void* data, size_t size)
 {
+	// A synchronous handle does not promise concurrent writes; serialize the whole write so a short write cannot
+	// interleave with another caller's call.
+	std::lock_guard<std::mutex> lock(m_writeMutex);
 	if (!IsOpen() || !FitsInFile(offset, size))
 	{
 		return false;
