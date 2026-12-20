@@ -70,6 +70,7 @@ include(cmake/common.cmake)
 add_library(libnzbget STATIC)
 set_target_properties(libnzbget PROPERTIES OUTPUT_NAME nzbget)
 target_include_directories(libnzbget PUBLIC ${CMAKE_SOURCE_DIR} ${CMAKE_BINARY_DIR})
+target_compile_definitions(libnzbget PUBLIC $<$<CONFIG:Debug>:DEBUG>)
 
 include(daemon/sources.cmake)
 

@@ -112,6 +112,8 @@ private:
 #endif
 
 	void Filelog(const char* msg, ...) PRINTF_SYNTAX(2);
+	void FilelogBuffered(const char* msg, ...) PRINTF_SYNTAX(2);
+	void WriteLine(const char* format, va_list ap, bool flush);
 	void AddMessage(Message::EKind kind, const char* text);
 	void RotateLog();
 

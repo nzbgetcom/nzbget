@@ -19,6 +19,8 @@
 
 #include "nzbget.h"
 
+#include <stdexcept>
+
 #include "ExecutorPool.h"
 
 using namespace async;

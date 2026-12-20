@@ -138,8 +138,12 @@ public:
 	static CString MakeValidFilename(const char* filename, bool allowSlashes = false);
 	static std::string SanitizePathSegment(std::string_view name);
 	static std::string SanitizeRelativePath(std::string_view path);
+	/// Rejects absolute, drive-prefixed, NUL-containing and ".."-containing paths; keeps every other name as is.
+	static bool IsSafeRelativePath(std::string_view path);
 	static bool ReservedChar(char ch);
-	static CString MakeUniqueFilename(const char* destDir, const char* basename);
+	// Joins destDir and an NZB-relative basename, adding a duplicate suffix on collisions.
+	// Returns an empty string when basename is not a safe relative path.
+	static CString MakeUniqueFilename(const char* destDir, const char* rawBasename);
 	static bool MoveFile(const char* srcFilename, const char* dstFilename);
 	static bool CopyFile(const char* srcFilename, const char* dstFilename);
 	static bool DeleteFile(const char* filename);

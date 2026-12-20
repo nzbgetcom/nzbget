@@ -208,7 +208,8 @@ private:
 		m_app->Init(reload, *this);
 	}
 
-	/// Stops and destroys components in reverse slot order.
+	/// Stops all components, then destroys them, both in reverse slot order: a stop may still reach a later-slot
+	/// component.
 	void StopComponents() noexcept
 	{
 		for (size_t i = m_components.size(); i-- > 0;)
@@ -216,8 +217,11 @@ private:
 			if (m_components[i])
 			{
 				m_components[i]->Stop();
-				m_components[i].reset();
 			}
+		}
+		for (size_t i = m_components.size(); i-- > 0;)
+		{
+			m_components[i].reset();
 		}
 	}
 

@@ -462,9 +462,28 @@ ArticleWriter::SetupOutputFile(DiskFile &outfile,
 {
 	OutputPaths paths;
 	if (m_fileInfo->GetForceDirectWrite())
-		paths.finalPath = std::string(destDir) + PATH_SEPARATOR + std::string(infoFilename);
+	{
+		if (!FileSystem::IsSafeRelativePath(infoFilename))
+		{
+			m_fileInfo->GetNzbInfo()->PrintMessage(Message::mkError, "Could not create file %s: unsafe path", infoFilename.data());
+			return std::nullopt;
+		}
+		std::string normalized(infoFilename);
+#ifdef WIN32
+		FileSystem::NormalizePathSeparators(normalized.data());
+#endif
+		paths.finalPath = std::string(destDir) + PATH_SEPARATOR + normalized;
+	}
 	else
-		paths.finalPath = FileSystem::MakeUniqueFilename(destDir.data(), filename.data()).Str();
+	{
+		CString unique = FileSystem::MakeUniqueFilename(destDir.data(), filename.data());
+		if (unique.Empty())
+		{
+			m_fileInfo->GetNzbInfo()->PrintMessage(Message::mkError, "Could not create file %s: unsafe path", filename.data());
+			return std::nullopt;
+		}
+		paths.finalPath = unique.Str();
+	}
 
 	paths.tempPath = paths.finalPath + ".tmp";
 
@@ -714,12 +733,20 @@ void ArticleWriter::HandlePostProcessing(uint32 crc,
 	if (m_fileInfo->GetFilename() != originalFilename)
 	{
 		CString newOfn = FileSystem::MakeUniqueFilename(nzbDestDir.data(), m_fileInfo->GetFilename());
-		if (!FileSystem::MoveFile(m_fileInfo->GetOutputFilename().c_str(), *newOfn))
+		if (newOfn.Empty())
 		{
-			m_fileInfo->GetNzbInfo()->PrintMessage(Message::mkError, "Could not rename file %s to %s: %s",
-				m_fileInfo->GetOutputFilename().c_str(), *newOfn, *FileSystem::GetLastErrorMessage());
+			m_fileInfo->GetNzbInfo()->PrintMessage(Message::mkError, "Could not rename file %s: unsafe file name %s",
+				m_fileInfo->GetOutputFilename().c_str(), m_fileInfo->GetFilename());
 		}
-		m_fileInfo->SetOutputFilename(newOfn);
+		else
+		{
+			if (!FileSystem::MoveFile(m_fileInfo->GetOutputFilename().c_str(), *newOfn))
+			{
+				m_fileInfo->GetNzbInfo()->PrintMessage(Message::mkError, "Could not rename file %s to %s: %s",
+					m_fileInfo->GetOutputFilename().c_str(), *newOfn, *FileSystem::GetLastErrorMessage());
+			}
+			m_fileInfo->SetOutputFilename(newOfn);
+		}
 	}
 
 	// 2. Handle Hardlinks
