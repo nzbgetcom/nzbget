@@ -58,25 +58,27 @@ private:
 
 	Connection* m_connection = nullptr;
 	std::string m_request;
+	std::string m_cookieHeader;
+	std::string m_contentType;
+	std::string m_forwardedProto;
 	CString m_url;
+	CString m_oldETag;
+	CString m_forwardedFor;
+	std::hash<std::string> m_hasher;
 	EHttpMethod m_httpMethod;
 	EUserAccess m_userAccess;
+	int m_contentLen;
 	bool m_rpcRequest;
 	bool m_authorized;
 	bool m_gzip;
-	CString m_origin;
-	int m_contentLen;
-	char m_authInfo[256+1];
-	std::string m_cookieHeader;
 	bool m_authInfoFromUi = false;
-	static char m_serverAuthToken[3][TOKEN_SIZE];
-	CString m_forwardedFor;
-	std::string m_forwardedProto;
-	CString m_oldETag;
 	bool m_uiClient = false;
 	bool m_keepAlive = false;
 	bool m_bodyPending = false;
-	std::hash<std::string> m_hasher;
+	bool m_authInfoFromUrl = false;
+	char m_authInfo[256+1];
+	static char m_serverAuthToken[3][TOKEN_SIZE];
+	
 
 	void Dispatch();
 	void SendAuthResponse();
@@ -91,7 +93,7 @@ private:
 	bool IsAuthorizedIp(const char* remoteAddr);
 	bool IsSecureConnection();
 	void ParseHeaders();
-	void ParseUrl();
+	bool ParseUrl();
 	bool CheckCredentials();
 	bool CheckAuthToken();
 };

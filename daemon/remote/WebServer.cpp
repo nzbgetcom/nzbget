@@ -99,15 +99,20 @@ void WebProcessor::Execute()
 	m_gzip =false;
 	m_userAccess = uaControl;
 	m_authInfo[0] = '\0';
-	m_cookieHeader.clear();
 	m_authInfoFromUi = false;
 	m_uiClient = false;
+	m_authInfoFromUrl = false;
+	m_cookieHeader.clear();
 	m_forwardedProto.clear();
+	m_contentType.clear();
 
 	ParseHeaders();
 	m_bodyPending = m_httpMethod == hmPost && m_contentLen > 0;
 
-	ParseUrl();
+	if (!ParseUrl())
+	{
+		return;
+	}
 
 	if (!strncmp(m_url, "/logout", 7) && (m_url[7] == '\0' || m_url[7] == '?'))
 	{
@@ -143,6 +148,11 @@ void WebProcessor::Execute()
 	{
 		m_authInfo[0] = '\0';
 	}
+
+	if (!strncmp(m_url, "/jsonprpc", 9) && !m_authInfoFromUrl && !m_authInfoFromUi)
+	{
+		m_authInfo[0] = '\0';
+	}
 	m_authorized = CheckCredentials();
 
 	if ((!g_Options->GetFormAuth() || m_rpcRequest) && !m_authorized)
@@ -154,6 +164,14 @@ void WebProcessor::Execute()
 	// Only RPC requests use the body; other POSTs are rejected by Dispatch() and their body is drained by the caller.
 	if (m_httpMethod == hmPost && m_rpcRequest)
 	{
+		if (!strncasecmp(m_contentType.c_str(), "application/x-www-form-urlencoded", 33) ||
+			!strncasecmp(m_contentType.c_str(), "multipart/form-data", 19) ||
+			!strncasecmp(m_contentType.c_str(), "text/plain", 10))
+		{
+			SendErrorResponse(ERR_HTTP_BAD_REQUEST, true);
+			return;
+		}
+
 		m_request.resize(m_contentLen);
 
 		if (!m_connection->Recv(m_request.data(), m_contentLen))
@@ -196,7 +214,6 @@ void WebProcessor::ParseHeaders()
 	{
 		if (char* pe = strrchr(p, '\r')) *pe = '\0';
 		debug("header=%s", p);
-
 		if (!strncasecmp(p, "Content-Length: ", 16))
 		{
 			m_contentLen = static_cast<int>(WebUtil::ParseContentLength(p + 16, MAX_REQUEST_BODY_SIZE));
@@ -227,10 +244,6 @@ void WebProcessor::ParseHeaders()
 		{
 			m_gzip = strstr(p, "gzip");
 		}
-		else if (!strncasecmp(p, "Origin: ", 8))
-		{
-			m_origin = p + 8;
-		}
 		else if (!strncasecmp(p, "Cookie: ", 8))
 		{
 			// Kept whole: browsers may send several Auth-Token cookies for stale paths.
@@ -256,6 +269,10 @@ void WebProcessor::ParseHeaders()
 		{
 			m_keepAlive = true;
 		}
+		else if (!strncasecmp(p, "Content-Type: ", 14))
+		{
+			m_contentType = p + 14;
+		}
 		else if (*p == '\0')
 		{
 			break;
@@ -265,7 +282,7 @@ void WebProcessor::ParseHeaders()
 	debug("URL=%s", *m_url);
 }
 
-void WebProcessor::ParseUrl()
+bool WebProcessor::ParseUrl()
 {
 	// remove subfolder "nzbget" from the path (if exists)
 	// http://localhost:6789/nzbget/username:password/jsonrpc -> http://localhost:6789/username:password/jsonrpc
@@ -277,7 +294,7 @@ void WebProcessor::ParseUrl()
 	if (!strcmp(m_url, "/nzbget"))
 	{
 		SendRedirectResponse(BString<1024>("%s/", *m_url));
-		return;
+		return false;
 	}
 
 	// authorization via URL in format:
@@ -294,9 +311,12 @@ void WebProcessor::ParseUrl()
 		m_authInfo[len] = '\0';
 		WebUtil::UrlDecode(m_authInfo);
 		m_url = CString(pend);
+		m_authInfoFromUrl = true;
 	}
 
 	debug("Final URL=%s", *m_url);
+
+	return true;
 }
 
 bool WebProcessor::CheckCredentials()
@@ -347,7 +367,7 @@ bool WebProcessor::CheckCredentials()
 
 bool WebProcessor::CheckAuthToken()
 {
-	if (!g_Options->GetFormAuth())
+	if (!g_Options->GetFormAuth() || !strncmp(m_url, "/jsonprpc", 9))
 	{
 		return false;
 	}
@@ -591,15 +611,12 @@ void WebProcessor::SendOptionsResponse()
 		//"Content-Type: plain/text\r\n"
 		"Content-Length: 0\r\n"
 		"Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
-		"Access-Control-Allow-Origin: %s\r\n"
-		"Access-Control-Allow-Credentials: true\r\n"
 		"Access-Control-Max-Age: 86400\r\n"
 		"Access-Control-Allow-Headers: Content-Type, Authorization, X-NZBGet-Client\r\n"
 		"Server: nzbget-%s\r\n"
 		"\r\n";
 	BString<1024> responseHeader(OPTIONS_RESPONSE_HEADER,
-		m_keepAlive ? "keep-alive" : "close", 
-		m_origin.Str(), Util::VersionRevision());
+		m_keepAlive ? "keep-alive" : "close", Util::VersionRevision());
 
 	// Send the response answer
 	debug("ResponseHeader=%s", *responseHeader);
@@ -657,8 +674,6 @@ void WebProcessor::SendBodyResponse(const char* body, int bodyLen, const char* c
 		"HTTP/1.1 %s\r\n"
 		"Connection: %s\r\n"
 		"Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
-		"Access-Control-Allow-Origin: %s\r\n"
-		"Access-Control-Allow-Credentials: true\r\n"
 		"Access-Control-Max-Age: 86400\r\n"
 		"Access-Control-Allow-Headers: Content-Type, Authorization, X-NZBGet-Client\r\n"
 		"Set-Cookie: Auth-Type=%s; SameSite=Lax; Path=/%s\r\n"
@@ -738,7 +753,6 @@ void WebProcessor::SendBodyResponse(const char* body, int bodyLen, const char* c
 	BString<1024> responseHeader(RESPONSE_HEADER,
 		unchanged ? ERR_HTTP_NOT_MODIFIED : ERR_HTTP_OK,
 		m_keepAlive ? "keep-alive" : "close",
-		m_origin.Str(),
 		g_Options->GetFormAuth() ? "form" : "http",
 		secureCookie,
 		authTokenHeader.c_str(),
