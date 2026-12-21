@@ -21,6 +21,9 @@
 
 #include <boost/test/unit_test.hpp>
 
+#include <future>
+#include <stdexcept>
+
 #include "Async.h"
 
 using namespace async;
@@ -64,6 +67,18 @@ BOOST_AUTO_TEST_CASE(ExecutorPool_PostedWorkRuns)
 	asio::post(pool.Next(), [&done] { done.set_value(); });
 
 	BOOST_REQUIRE(fut.wait_for(std::chrono::seconds{2}) == std::future_status::ready);
+}
+
+// A throwing handler ends one run() pass; the shard recovers and still runs the work queued after it.
+BOOST_AUTO_TEST_CASE(ExecutorPool_ThrowingHandlerKeepsShardRunning)
+{
+	ExecutorPool pool{1};
+	asio::post(pool.Next(), [] { throw std::runtime_error("boom"); });
+	std::promise<void> done;
+	std::future<void> marker = done.get_future();
+	asio::post(pool.Next(), [&done] { done.set_value(); });
+
+	BOOST_REQUIRE(marker.wait_for(std::chrono::seconds{2}) == std::future_status::ready);
 }
 
 BOOST_AUTO_TEST_CASE(ExecutorPool_StopIsIdempotentAndJoins)

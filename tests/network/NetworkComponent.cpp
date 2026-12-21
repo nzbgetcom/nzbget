@@ -3,20 +3,22 @@
 
 #include <boost/test/unit_test.hpp>
 
-#include <atomic>
+#include <boost/asio/co_spawn.hpp>
+#include <boost/asio/use_future.hpp>
+
+#include <algorithm>
 #include <chrono>
-#include <cstdio>
-#include <cstdlib>
-#include <format>
+#include <cstring>
+#include <functional>
 #include <future>
+#include <memory>
 #include <string>
-#include <thread>
+#include <utility>
 #include <vector>
 
 #include "Async.h"
+#include "TestSupport.h"
 #include "daemon/network/NetworkComponent.h"
-#include "daemon/network/http/HttpClient.h"
-#include "daemon/system/SystemInfo.h"
 
 using namespace network;
 using namespace std::chrono_literals;
@@ -24,151 +26,80 @@ using namespace std::chrono_literals;
 namespace
 {
 
-// Accepts connections and sends `reply` (possibly partial), then stalls until the context is stopped.
-class StallServer
-{
-public:
-	explicit StallServer(std::string reply) :
-		m_acceptor(m_context, {asio::ip::make_address("127.0.0.1"), 0})
-	{
-		asio::co_spawn(m_context, Accept(std::move(reply)), asio::detached);
-		m_thread = std::thread{[this] { m_context.run(); }};
-	}
-
-	~StallServer()
-	{
-		m_context.stop();
-		m_thread.join();
-	}
-
-	StallServer(const StallServer&) = delete;
-	StallServer& operator=(const StallServer&) = delete;
-
-	std::string Url(std::string_view scheme) const
-	{
-		return std::format("{}://127.0.0.1:{}/", scheme, m_acceptor.local_endpoint().port());
-	}
-
-	bool WaitAccepted(int count = 1) const
-	{
-		const auto deadline = std::chrono::steady_clock::now() + 5s;
-		while (m_accepted < count && std::chrono::steady_clock::now() < deadline)
-		{
-			std::this_thread::sleep_for(1ms);
-		}
-		return m_accepted >= count;
-	}
-
-private:
-	asio::awaitable<void> Accept(std::string reply)
-	{
-		for (;;)
-		{
-			auto [ec, socket] = co_await m_acceptor.async_accept(asio::as_tuple(asio::use_awaitable));
-			if (ec)
-			{
-				co_return;
-			}
-			++m_accepted;
-			asio::co_spawn(m_context, Stall(std::move(socket), reply), asio::detached);
-		}
-	}
-
-	static asio::awaitable<void> Stall(asio::ip::tcp::socket socket, std::string reply)
-	{
-		if (!reply.empty())
-		{
-			co_await asio::async_write(socket, asio::buffer(reply), asio::as_tuple(asio::use_awaitable));
-		}
-		asio::steady_timer hold(socket.get_executor(), 60s);
-		co_await hold.async_wait(asio::as_tuple(asio::use_awaitable));
-	}
-
-	asio::io_context m_context;
-	asio::ip::tcp::acceptor m_acceptor;
-	std::atomic<int> m_accepted{0};
-	std::thread m_thread;
-};
-
 struct ComponentFixture
 {
 	async::ExecutorPool pool{1};
 	NetworkComponent component{NetworkComponent::Config{.certCheck = false}, pool.Next()};
 };
 
-// Stops the component on another thread; a Stop() stuck for 10 s fails the run instead of hanging it.
-std::chrono::steady_clock::duration StopOrExit(NetworkComponent& component)
-{
-	std::promise<void> stopped;
-	auto done = stopped.get_future();
-	const auto start = std::chrono::steady_clock::now();
-	std::thread stopper{[&] { component.Stop(); stopped.set_value(); }};
-	if (done.wait_for(10s) != std::future_status::ready)
-	{
-		std::fprintf(stderr, "NetworkComponent::Stop() did not finish within 10 s\n");
-		std::_Exit(EXIT_FAILURE);
-	}
-	stopper.join();
-	return std::chrono::steady_clock::now() - start;
-}
-
-// A request stalled inside the client must end as Canceled, and Stop() must return promptly.
-void CheckStopCancelsStalledRequest(NetworkComponent& component, StallServer& server, std::string_view scheme)
-{
-	auto client = component.GetHttpClient();
-	Result<http::HttpResponse> result = Error::LocalFailure;
-	std::thread fetch{[&] { result = client->SyncGet(server.Url(scheme), 30s); }};
-	BOOST_REQUIRE(server.WaitAccepted());
-
-	const auto elapsed = StopOrExit(component);
-	fetch.join();
-	BOOST_REQUIRE(result.has_error());
-	BOOST_CHECK(result.error() == Error::Canceled);
-	BOOST_CHECK_LT(elapsed, 5s);
-}
-
-// Awaits `awaitable` on a live executor of another thread; a call stuck on a stopped strand fails the run instead of hanging it.
-template <typename A>
-auto AwaitFromLiveExecutor(A awaitable)
-{
-	asio::io_context caller(1);
-	auto guard = asio::make_work_guard(caller);
-	std::thread runner{[&caller] { caller.run(); }};
-	auto future = asio::co_spawn(caller, std::move(awaitable), asio::use_future);
-	if (future.wait_for(10s) != std::future_status::ready)
-	{
-		std::fprintf(stderr, "call on a closed network component did not return within 10 s\n");
-		std::_Exit(EXIT_FAILURE);
-	}
-	guard.reset();
-	caller.stop();
-	runner.join();
-	return future.get();
-}
-
-// Application that keeps a request in flight across its own shutdown, as a real caller of the client would.
-class FetchApp
+/// Deterministic connection: optionally sends one scripted reply, then blocks until cancelled.
+class BlockedTransport final : public Transport
 {
 public:
-	static inline async::ExecutorPool* pool = nullptr;
-	static inline async::Runtime<FetchApp>* runtime = nullptr;
-	static inline std::string url;
-	static inline std::thread fetch;
-	static inline Result<http::HttpResponse> result = Error::LocalFailure;
-
-	void Init(bool, async::Runtime<FetchApp>& app)
+	BlockedTransport(std::shared_ptr<AsyncGate> hold, std::shared_ptr<Latch> started, std::string first = {})
+		: m_hold{std::move(hold)}, m_started{std::move(started)}, m_first{std::move(first)}
 	{
-		runtime = &app;
-		app.AddComponent<NetworkComponent>(NetworkComponent::Config{.certCheck = false}, pool->Next());
 	}
 
-	void Run()
+	Awaitable<Result<size_t>> Read(MutableBuffer buffer) override
 	{
-		auto client = runtime->GetComponent<NetworkComponent>().GetHttpClient();
-		fetch = std::thread{[client] { result = client->SyncGet(url, 30s); }};
-		runtime->WaitForShutdown();
+		if (!m_first.empty())
+		{
+			const size_t size = std::min(m_first.size(), buffer.size());
+			std::memcpy(buffer.data(), m_first.data(), size);
+			m_first.erase(0, size);
+			co_return size;
+		}
+		if (m_started)
+		{
+			m_started->CountDown();
+		}
+		try
+		{
+			co_await m_hold->Wait();
+		}
+		catch (const boost::system::system_error&)
+		{
+			co_return Error::Canceled;
+		}
+		co_return Error::ConnectionLost;
 	}
+
+	Awaitable<Result<void>> Send(ConstBuffer) override { co_return Result<void>{}; }
+	void SetReadCap(std::optional<std::chrono::steady_clock::time_point>) override {}
+	Awaitable<Result<void>> Close() override { co_return Result<void>{}; }
+	tcp::endpoint LocalEndpoint() override { return {}; }
+	void Cancel() noexcept override {}
+
+private:
+	std::shared_ptr<AsyncGate> m_hold;
+	std::shared_ptr<Latch> m_started;
+	std::string m_first;
 };
+
+http::Dialer FixedDialer(std::shared_ptr<Transport> transport)
+{
+	return [transport = std::move(transport)](Executor, Endpoints endpoints, Options,
+		std::shared_ptr<ssl::context>) -> Awaitable<Result<DialedTransport>>
+	{
+		co_return DialedTransport{transport, endpoints.empty() ? tcp::endpoint{} : endpoints.front()};
+	};
+}
+
+std::future<Result<http::HttpResponse>> SpawnGet(Executor executor, std::shared_ptr<http::HttpClient> client,
+	std::string url)
+{
+	return asio::co_spawn(executor, client->Get(std::move(url), std::chrono::milliseconds::zero()),
+		asio::use_future);
+}
+
+// Awaits `awaitable` on a local context; a call stuck on a stopped strand fails after the watchdog instead of hanging.
+template <typename A>
+auto Await(A awaitable)
+{
+	asio::io_context ctx;
+	return RunBlocking(ctx, std::move(awaitable), 10s);
+}
 
 }
 
@@ -182,15 +113,13 @@ BOOST_AUTO_TEST_CASE(NetworkComponent_HasNetworkIdAndName)
 
 BOOST_AUTO_TEST_CASE(NetworkComponent_CertStoreFollowsCertCheck)
 {
-	const fs::path dir = fs::temp_directory_path() / ("nzbget_network_store_test_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-	fs::create_directories(dir);
+	TempDir dir;
 	async::ExecutorPool pool{1};
-	NetworkComponent checked{NetworkComponent::Config{.certStore = dir, .certCheck = true}, pool.Next()};
+	NetworkComponent checked{NetworkComponent::Config{.certStore = dir.Path(), .certCheck = true}, pool.Next()};
 	NetworkComponent unchecked{NetworkComponent::Config{.certCheck = false}, pool.Next()};
 
 	BOOST_CHECK(checked.GetCertStore());
 	BOOST_CHECK(!unchecked.GetCertStore());
-	fs::remove_all(dir);
 }
 
 BOOST_AUTO_TEST_CASE(NetworkComponent_VendsOneDnsCacheAndTlsContexts)
@@ -214,77 +143,19 @@ BOOST_FIXTURE_TEST_CASE(NetworkComponent_StopReleasesClientAndIsIdempotent, Comp
 	BOOST_CHECK(!component.GetHttpClient());
 }
 
-BOOST_FIXTURE_TEST_CASE(NetworkComponent_StopCancelsRequestStalledBeforeResponse, ComponentFixture)
-{
-	StallServer server("");
-	CheckStopCancelsStalledRequest(component, server, "http");
-}
-
-BOOST_FIXTURE_TEST_CASE(NetworkComponent_StopCancelsRequestStalledMidBody, ComponentFixture)
-{
-	StallServer server("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc");
-	CheckStopCancelsStalledRequest(component, server, "http");
-}
-
-BOOST_FIXTURE_TEST_CASE(NetworkComponent_StopCancelsRequestStalledInTlsHandshake, ComponentFixture)
-{
-	StallServer server("");
-	CheckStopCancelsStalledRequest(component, server, "https");
-}
-
-BOOST_FIXTURE_TEST_CASE(NetworkComponent_StopCancelsAllConcurrentRequests, ComponentFixture)
-{
-	constexpr int requests = 5;
-	StallServer server("");
-	auto client = component.GetHttpClient();
-
-	std::vector<Result<http::HttpResponse>> results(requests, Error::LocalFailure);
-	std::vector<std::thread> fetches;
-	for (int i = 0; i < requests; ++i)
-	{
-		fetches.emplace_back([&, i] { results[i] = client->SyncGet(server.Url("http"), 30s); });
-	}
-	BOOST_REQUIRE(server.WaitAccepted(requests));
-
-	StopOrExit(component);
-	for (auto& fetch : fetches)
-	{
-		fetch.join();
-	}
-	for (const auto& result : results)
-	{
-		BOOST_REQUIRE(result.has_error());
-		BOOST_CHECK(result.error() == Error::Canceled);
-	}
-}
-
-BOOST_FIXTURE_TEST_CASE(NetworkComponent_RequestAfterStopIsCanceledPromptly, ComponentFixture)
-{
-	auto client = component.GetHttpClient();
-	component.Stop();
-
-	const auto start = std::chrono::steady_clock::now();
-	auto result = client->SyncGet("http://127.0.0.1:1/", 30s);
-	const auto elapsed = std::chrono::steady_clock::now() - start;
-
-	BOOST_REQUIRE(result.has_error());
-	BOOST_CHECK(result.error() == Error::Canceled);
-	BOOST_CHECK_LT(elapsed, 1s);
-}
-
 BOOST_FIXTURE_TEST_CASE(NetworkComponent_StopClosesCachesForLaterCallers, ComponentFixture)
 {
 	const auto tls = component.GetTlsContexts();
 	const auto dns = component.GetDnsCache();
 	const auto now = DnsCache::Clock::now();
 	const Endpoints endpoints{tcp::endpoint{asio::ip::make_address_v4("127.0.0.1"), 119}};
-	AwaitFromLiveExecutor(dns->Store("news.example", 119, IPVersion::Auto, endpoints, now));
+	Await(dns->Store("news.example", 119, IPVersion::Auto, endpoints, now));
 	component.Stop();
 
-	auto context = AwaitFromLiveExecutor(tls->Get(CertVerification::None));
+	auto context = Await(tls->Get(CertVerification::None));
 	BOOST_REQUIRE(!context.has_value());
 	BOOST_CHECK(context.error() == Error::Canceled);
-	BOOST_CHECK(!AwaitFromLiveExecutor(dns->Find("news.example", 119, IPVersion::Auto, now)));
+	BOOST_CHECK(!Await(dns->Find("news.example", 119, IPVersion::Auto, now)));
 }
 
 // The closed gate must hold even when the network pool is already gone: a call must not post to its strand.
@@ -297,80 +168,142 @@ BOOST_AUTO_TEST_CASE(NetworkComponent_CachesCloseBeforePoolStops)
 	component.Stop();
 	pool.Stop();
 
-	auto context = AwaitFromLiveExecutor(tls->Get(CertVerification::None));
+	auto context = Await(tls->Get(CertVerification::None));
 	BOOST_REQUIRE(!context.has_value());
 	BOOST_CHECK(context.error() == Error::Canceled);
-	BOOST_CHECK(!AwaitFromLiveExecutor(dns->Find("news.example", 119, IPVersion::Auto, DnsCache::Clock::now())));
+	BOOST_CHECK(!Await(dns->Find("news.example", 119, IPVersion::Auto, DnsCache::Clock::now())));
 }
 
-BOOST_FIXTURE_TEST_CASE(NetworkComponent_SyncGetTimeoutReturnsTimeoutPromptly, ComponentFixture)
+BOOST_AUTO_TEST_CASE(NetworkComponent_StopCancelsRequestBlockedBeforeResponse)
 {
-	StallServer server("");
+	async::ExecutorPool pool{1};
+	auto executor = pool.Next();
+	auto hold = std::make_shared<AsyncGate>(executor);
+	auto started = std::make_shared<Latch>();
+	auto transport = std::make_shared<BlockedTransport>(hold, started);
+	NetworkComponent component{NetworkComponent::Config{.certCheck = false}, executor, FixedDialer(transport)};
+	auto client = component.GetHttpClient();
 
-	const auto start = std::chrono::steady_clock::now();
-	auto result = component.GetHttpClient()->SyncGet(server.Url("http"), 300ms);
-	const auto elapsed = std::chrono::steady_clock::now() - start;
+	auto result = SpawnGet(executor, client, "http://127.0.0.1/");
+	BOOST_REQUIRE(started->WaitFor(5s));
 
-	BOOST_REQUIRE(result.has_error());
-	BOOST_CHECK(result.error() == Error::Timeout);
-	BOOST_CHECK_LT(elapsed, 3s);
-}
-
-BOOST_FIXTURE_TEST_CASE(NetworkComponent_NetworkInfoAfterStopReturnsEmptyPromptly, ComponentFixture)
-{
-	StallServer server("");
-	const auto client = component.GetHttpClient();
-	const std::string url = server.Url("http");
 	component.Stop();
 
-	const auto start = std::chrono::steady_clock::now();
-	const System::Network network = System::FetchNetworkInfo(*client, url);
-	const auto elapsed = std::chrono::steady_clock::now() - start;
-
-	BOOST_CHECK(network.publicIP.empty());
-	BOOST_CHECK(network.privateIP.empty());
-	BOOST_CHECK_LT(elapsed, 1s);
+	auto response = result.get();
+	BOOST_REQUIRE(response.has_error());
+	BOOST_CHECK(response.error() == Error::Canceled);
 }
 
-BOOST_FIXTURE_TEST_CASE(NetworkComponent_MalformedUrlFailsWithoutHanging, ComponentFixture)
+BOOST_AUTO_TEST_CASE(NetworkComponent_StopCancelsRequestBlockedMidBody)
 {
-	const auto start = std::chrono::steady_clock::now();
-	auto result = component.GetHttpClient()->SyncGet("http://[::1", 30s);
-	const auto elapsed = std::chrono::steady_clock::now() - start;
-
-	BOOST_CHECK(result.has_error());
-	BOOST_CHECK_LT(elapsed, 1s);
-}
-
-BOOST_AUTO_TEST_CASE(NetworkComponent_RuntimeStopCancelsInFlightRequest)
-{
-	StallServer server("");
 	async::ExecutorPool pool{1};
-	FetchApp::pool = &pool;
-	FetchApp::url = server.Url("http");
-	FetchApp::result = Error::LocalFailure;
+	auto executor = pool.Next();
+	auto hold = std::make_shared<AsyncGate>(executor);
+	auto started = std::make_shared<Latch>();
+	auto transport = std::make_shared<BlockedTransport>(hold, started,
+		"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc");
+	NetworkComponent component{NetworkComponent::Config{.certCheck = false}, executor, FixedDialer(transport)};
+	auto client = component.GetHttpClient();
 
-	async::Runtime<FetchApp> runtime;
-	FetchApp::runtime = &runtime;
-	std::promise<void> finished;
-	auto finishedFuture = finished.get_future();
-	std::thread runner{[&] { runtime.Run(); finished.set_value(); }};
+	auto result = SpawnGet(executor, client, "http://127.0.0.1/");
+	BOOST_REQUIRE(started->WaitFor(5s));
 
-	BOOST_REQUIRE(server.WaitAccepted());
-	const auto start = std::chrono::steady_clock::now();
-	runtime.Stop(async::ShutdownRequest::Stop);
-	if (finishedFuture.wait_for(10s) != std::future_status::ready)
+	component.Stop();
+
+	auto response = result.get();
+	BOOST_REQUIRE(response.has_error());
+	BOOST_CHECK(response.error() == Error::Canceled);
+}
+
+BOOST_AUTO_TEST_CASE(NetworkComponent_StopCancelsRequestBlockedInDial)
+{
+	async::ExecutorPool pool{1};
+	auto executor = pool.Next();
+	auto hold = std::make_shared<AsyncGate>(executor);
+	auto started = std::make_shared<Latch>();
+	http::Dialer dialer = [hold, started](Executor, Endpoints, Options,
+		std::shared_ptr<ssl::context>) -> Awaitable<Result<DialedTransport>>
 	{
-		std::fprintf(stderr, "Runtime::Run() after Stop did not finish within 10 s\n");
-		std::_Exit(EXIT_FAILURE);
-	}
-	const auto elapsed = std::chrono::steady_clock::now() - start;
+		started->CountDown();
+		try
+		{
+			co_await hold->Wait();
+		}
+		catch (const boost::system::system_error&)
+		{
+			co_return Error::Canceled;
+		}
+		co_return Error::ConnectFailed;
+	};
+	NetworkComponent component{NetworkComponent::Config{.certCheck = false}, executor, std::move(dialer)};
+	auto client = component.GetHttpClient();
 
-	runner.join();
-	FetchApp::fetch.join();
-	BOOST_REQUIRE(FetchApp::result.has_error());
-	BOOST_CHECK(FetchApp::result.error() == Error::Canceled);
-	BOOST_CHECK_LT(elapsed, 5s);
+	auto result = SpawnGet(executor, client, "https://127.0.0.1/");
+	BOOST_REQUIRE(started->WaitFor(5s));
+
+	component.Stop();
+
+	auto response = result.get();
+	BOOST_REQUIRE(response.has_error());
+	BOOST_CHECK(response.error() == Error::Canceled);
+}
+
+BOOST_AUTO_TEST_CASE(NetworkComponent_StopCancelsAllConcurrentRequests)
+{
+	async::ExecutorPool pool{1};
+	auto executor = pool.Next();
+	auto hold = std::make_shared<AsyncGate>(executor);
+	auto started = std::make_shared<Latch>(2);
+	std::vector<std::shared_ptr<Transport>> transports{
+		std::make_shared<BlockedTransport>(hold, started),
+		std::make_shared<BlockedTransport>(hold, started),
+	};
+	size_t next = 0;
+	http::Dialer dialer = [&transports, &next](Executor, Endpoints endpoints, Options,
+		std::shared_ptr<ssl::context>) -> Awaitable<Result<DialedTransport>>
+	{
+		co_return DialedTransport{transports.at(next++),
+			endpoints.empty() ? tcp::endpoint{} : endpoints.front()};
+	};
+	NetworkComponent component{NetworkComponent::Config{.certCheck = false}, executor, std::move(dialer)};
+	auto client = component.GetHttpClient();
+
+	auto first = SpawnGet(executor, client, "http://127.0.0.1/");
+	auto second = SpawnGet(executor, client, "http://127.0.0.1/");
+	BOOST_REQUIRE(started->WaitFor(5s));
+
+	component.Stop();
+
+	for (auto* result : {&first, &second})
+	{
+		auto response = result->get();
+		BOOST_REQUIRE(response.has_error());
+		BOOST_CHECK(response.error() == Error::Canceled);
+	}
+	BOOST_CHECK_EQUAL(next, 2u);
+}
+
+BOOST_AUTO_TEST_CASE(NetworkComponent_RequestAfterStopIsCanceledWithoutDialing)
+{
+	async::ExecutorPool pool{1};
+	auto executor = pool.Next();
+	int dials = 0;
+	http::Dialer dialer = [&dials](Executor, Endpoints, Options,
+		std::shared_ptr<ssl::context>) -> Awaitable<Result<DialedTransport>>
+	{
+		++dials;
+		co_return Error::ConnectFailed;
+	};
+	NetworkComponent component{NetworkComponent::Config{.certCheck = false}, executor, std::move(dialer)};
+	auto client = component.GetHttpClient();
+	component.Stop();
+
+	auto result = SpawnGet(executor, client, "http://127.0.0.1/");
+
+	auto response = result.get();
+	BOOST_REQUIRE(response.has_error());
+	BOOST_CHECK(response.error() == Error::Canceled);
+	BOOST_CHECK_EQUAL(dials, 0);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

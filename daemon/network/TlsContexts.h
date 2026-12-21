@@ -40,7 +40,7 @@ namespace network
 void ConfigureVerification(SSL_CTX* ctx, X509_STORE* store, bool verify);
 
 /**
- * Owns the CA trust store and client TLS contexts, created lazily per (verification, cipher).
+ * Owns the CA trust store and client TLS contexts, created lazily per (certificate check enabled, cipher).
  * Only the cache is touched on the strand given at construction; a returned context is immutable and may be used on any thread.
  */
 class TlsContexts final : public TlsProvider
@@ -69,7 +69,7 @@ public:
 	void Close() noexcept { m_closed.store(true, std::memory_order_release); }
 
 private:
-	using Key = std::pair<CertVerification, std::string>;
+	using Key = std::pair<bool, std::string>;
 
 	Awaitable<Result<std::shared_ptr<ssl::context>>> GetOnStrand(CertVerification verification, std::string cipher);
 

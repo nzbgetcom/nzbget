@@ -38,10 +38,9 @@ struct ThreadPlan
 	size_t disk;
 };
 
-// Automatic sizes take a quarter of the cores for disk and the rest for network, never more than the connection
-// count or MAX_POOL_THREADS, except that the automatic network pool keeps MIN_NETWORK_THREADS. Work comes from
-// connections, so threads beyond their count mostly wait. A configured size is used as given; the automatic size of
-// the other pool takes the cores it leaves. On one or two cores the plan is therefore three threads.
+// Automatic sizes: a quarter of the cores for disk (two at least from four cores up, so a fast SSD is not serialized
+// behind one lane), the rest for network, capped by the connection count and MAX_POOL_THREADS but never below
+// MIN_NETWORK_THREADS. A configured size is used as given; the other pool takes the cores it leaves.
 inline ThreadPlan MakeThreadPlan(size_t cores, size_t connections, size_t networkOverride, size_t diskOverride)
 {
 	const auto remaining = [](size_t total, size_t used) { return total > used ? total - used : size_t{0}; };
@@ -52,6 +51,10 @@ inline ThreadPlan MakeThreadPlan(size_t cores, size_t connections, size_t networ
 	if (disk == 0)
 	{
 		size_t diskCores = cores / 4;
+		if (cores >= 4)
+		{
+			diskCores = std::max<size_t>(diskCores, 2);
+		}
 		if (networkOverride > 0)
 		{
 			diskCores = std::min(diskCores, remaining(cores, networkOverride));

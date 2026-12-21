@@ -21,25 +21,25 @@
 #define NETWORK_HTTP_CLIENT_H
 
 #include <chrono>
-#include <condition_variable>
+#include <functional>
 #include <memory>
-#include <mutex>
 #include <string>
-#include <vector>
 
 #include <boost/asio/cancellation_signal.hpp>
 
+#include "Dial.h"
 #include "EndpointCache.h"
 #include "Network.h"
 #include "TlsProvider.h"
 #include "Parser.h"
-#include "Url.h"
 
 namespace network
 {
 
 namespace http
 {
+
+struct HttpClientState;
 
 /** Per-client transport settings; a request still supplies its own timeout. */
 struct HttpOptions
@@ -50,24 +50,28 @@ struct HttpOptions
 	IPVersion ipVersion{IPVersion::Auto};
 };
 
-/** Parsed head plus the decoded body; @c url is the final one after redirects. */
-struct HttpResponse : Response
+/** Resolves endpoints to a connected transport; production uses Dial, tests substitute a fake. */
+using Dialer = std::function<Awaitable<Result<DialedTransport>>(Executor, Endpoints, Options,
+	std::shared_ptr<ssl::context>)>;
+
+/** Parsed head plus the decoded body. */
+struct HttpResponse
 {
+	Response head;
 	std::string body;
-	Url url;
 	std::string localAddress;
 };
 
 /**
  * Minimal HTTP/1.1 GET client. One instance per owner: after CancelAll() every
  * later request fails with Canceled, so a restarted component creates a new one.
- * Requests run on the client's executor; Get may be awaited from another one.
+ * Requests run on the client's executor, which must be single-threaded; Get must be awaited on it.
  */
 class HttpClient final
 {
 public:
 	HttpClient(Executor executor, std::shared_ptr<TlsProvider> tls, std::shared_ptr<EndpointCache> dns,
-			   HttpOptions options = {});
+			   HttpOptions options = {}, Dialer dialer = {});
 
 	/**
 	 * Runs the request on the client's executor, following redirects.
@@ -89,26 +93,11 @@ public:
 	/** Cancels every request in flight and rejects the ones started afterwards. Callable from any thread. */
 	void CancelAll() noexcept;
 
-	/** Waits for in-flight requests to finish; a stalled resolver is the only unbounded wait. Callable from any thread except the executor's; the executor must keep running so the requests can finish. */
+	/** Waits for in-flight requests to finish; unbounded on a stalled resolver or an uncancelled request without a timeout. Callable from any thread except the executor's; the executor must keep running so the requests can finish. */
 	void WaitIdle() noexcept;
 
 private:
-	Awaitable<Result<HttpResponse>> Run(std::string url, std::chrono::milliseconds timeout);
-	Awaitable<Result<HttpResponse>> Follow(std::string url);
-	Awaitable<Result<HttpResponse>> GetOnce(const Url& url);
-
-	bool Register(const std::shared_ptr<asio::cancellation_signal>& signal);
-	void Unregister(const std::shared_ptr<asio::cancellation_signal>& signal);
-
-	Executor m_executor;
-	std::shared_ptr<TlsProvider> m_tls;
-	std::shared_ptr<EndpointCache> m_dns;
-	HttpOptions m_options;
-	// Guards m_active and m_canceled: Get runs on the awaiting executor, CancelAll and WaitIdle on any thread.
-	std::mutex m_mutex;
-	std::condition_variable m_idle;
-	std::vector<std::shared_ptr<asio::cancellation_signal>> m_active;
-	bool m_canceled{false};
+	std::shared_ptr<HttpClientState> m_state;
 };
 
 }

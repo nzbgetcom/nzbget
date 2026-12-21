@@ -19,6 +19,8 @@
 
 #include "nzbget.h"
 
+#include <csignal>
+
 #define BOOST_TEST_MODULE NZBGetTests
 #include <boost/test/included/unit_test.hpp>
 
@@ -44,6 +46,7 @@
 #include "ExtensionManager.h"
 #include "SystemInfo.h"
 #include "SystemHealth.h"
+#include "AsyncRuntime.h"
 
 extern char** environ;
 char* (*g_EnvironmentVariables)[];
@@ -71,6 +74,7 @@ CommandScriptLog* g_CommandScriptLog;
 ExtensionManager::Manager* g_ExtensionManager;
 System::SystemInfo* g_SystemInfo;
 SystemHealth::Service* g_SystemHealth;
+std::atomic<AsyncRuntime*> g_App{nullptr};
 
 #ifdef _WIN32
 #include "WinConsole.h"
@@ -86,6 +90,9 @@ struct InitGlobals
 
 	InitGlobals()
 	{
+#ifndef _WIN32
+		std::signal(SIGPIPE, SIG_IGN);
+#endif
 		rapidyenc_decode_init();
 		rapidyenc_crc_init();
 
@@ -103,6 +110,7 @@ struct InitGlobals
 		g_ServiceCoordinator = new ServiceCoordinator();
 		g_Scanner = new Scanner();
 		g_ExtensionManager = new ExtensionManager::Manager();
+		g_StatMeter = new StatMeter();
 #ifdef _WIN32
 		WinConsole* g_WinConsole = new WinConsole();
 #endif
@@ -111,6 +119,7 @@ struct InitGlobals
 	~InitGlobals()
 	{
 		delete g_ServerPool;
+		delete g_StatMeter;
 		delete g_Log;
 		delete g_Options;
 		delete g_WorkState;

@@ -21,6 +21,7 @@
 #define NETWORK_NETWORK_H
 
 #include <boost/asio/ssl.hpp>
+#include <chrono>
 #include "Types.h"
 #include "Error.h"
 

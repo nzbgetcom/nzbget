@@ -19,7 +19,11 @@
 
 #include "nzbget.h"
 
+#include <condition_variable>
 #include <future>
+#include <memory>
+#include <mutex>
+#include <vector>
 #include <boost/asio/bind_cancellation_slot.hpp>
 #include <boost/asio/cancel_after.hpp>
 #include <boost/asio/cancellation_type.hpp>
@@ -29,10 +33,61 @@
 #include "HttpClient.h"
 #include "Dial.h"
 #include "HostResolver.h"
+#include "Url.h"
 #include "Util.h"
 
 using namespace network;
 using namespace network::http;
+
+struct network::http::HttpClientState
+{
+	HttpClientState(Executor executor, std::shared_ptr<TlsProvider> tls, std::shared_ptr<EndpointCache> dns,
+		HttpOptions options, Dialer dialer)
+		: executor{std::move(executor)}, tls{std::move(tls)}, dns{std::move(dns)}, options{options},
+		  dialer{std::move(dialer)}
+	{
+		if (!this->dialer)
+		{
+			this->dialer = [](Executor executor, Endpoints endpoints, Options options,
+				std::shared_ptr<ssl::context> tls) -> Awaitable<Result<DialedTransport>>
+			{
+				co_return co_await Dial(executor, std::move(endpoints), std::move(options), std::move(tls));
+			};
+		}
+	}
+
+	bool Register(const std::shared_ptr<asio::cancellation_signal>& signal)
+	{
+		std::lock_guard lock{mutex};
+		if (canceled)
+		{
+			return false;
+		}
+		active.push_back(signal);
+		return true;
+	}
+
+	void Unregister(const std::shared_ptr<asio::cancellation_signal>& signal)
+	{
+		std::lock_guard lock{mutex};
+		std::erase(active, signal);
+		if (active.empty())
+		{
+			idle.notify_all();
+		}
+	}
+
+	Executor executor;
+	std::shared_ptr<TlsProvider> tls;
+	std::shared_ptr<EndpointCache> dns;
+	HttpOptions options;
+	Dialer dialer;
+	// Guards active and canceled: Get is awaited on the client's executor, CancelAll and WaitIdle on any thread.
+	std::mutex mutex;
+	std::condition_variable idle;
+	std::vector<std::shared_ptr<asio::cancellation_signal>> active;
+	bool canceled{false};
+};
 
 namespace
 {
@@ -82,162 +137,123 @@ Error ClassifyCurrentException()
 	}
 }
 
-}
-
-HttpClient::HttpClient(Executor executor, std::shared_ptr<TlsProvider> tls, std::shared_ptr<EndpointCache> dns,
-					   HttpOptions options)
-	: m_executor{std::move(executor)}, m_tls{std::move(tls)}, m_dns{std::move(dns)}, m_options{options}
+struct FetchOutcome
 {
-}
+	FetchOutcome() = default;
+	FetchOutcome(Error error, bool closed = false) : response{error}, providerClosed{closed} {}
+	FetchOutcome(HttpResponse value) : response{std::move(value)} {}
 
-Result<HttpResponse> HttpClient::SyncGet(std::string url, std::chrono::milliseconds timeout)
+	Result<HttpResponse> response;
+	bool providerClosed{false};
+};
+
+Awaitable<FetchOutcome> GetOnce(std::shared_ptr<HttpClientState> state, const Url& url)
 {
-	// Get keeps its own copy of the signal in its frame, so it stays valid after the early return below.
-	auto signal = std::make_shared<asio::cancellation_signal>();
-	auto future = asio::co_spawn(m_executor, Get(std::move(url), timeout, signal), asio::use_future);
-
-	if (timeout <= std::chrono::milliseconds::zero())
+	std::shared_ptr<ssl::context> tls;
+	if (url.tls)
 	{
-		future.wait();
-	}
-	else if (future.wait_for(timeout + std::chrono::seconds{1}) != std::future_status::ready)
-	{
-		asio::post(m_executor, [signal] { signal->emit(asio::cancellation_type::all); });
-		return Error::Canceled;
-	}
-
-	try
-	{
-		return future.get();
-	}
-	catch (...)
-	{
-		return ClassifyCurrentException();
-	}
-}
-
-Awaitable<Result<HttpResponse>> HttpClient::Get(std::string url, std::chrono::milliseconds timeout,
-	std::shared_ptr<asio::cancellation_signal> signal)
-{
-	auto request = signal ? std::move(signal) : std::make_shared<asio::cancellation_signal>();
-	if (!Register(request))
-	{
-		co_return Error::Canceled;
-	}
-
-	Result<HttpResponse> result = Error::LocalFailure;
-	try
-	{
-		result = co_await asio::co_spawn(m_executor, Run(std::move(url), timeout),
-			asio::bind_cancellation_slot(request->slot(), asio::use_awaitable));
-	}
-	catch (...)
-	{
-		result = ClassifyCurrentException();
-	}
-
-	Unregister(request);
-	co_return result;
-}
-
-void HttpClient::CancelAll() noexcept
-{
-	std::vector<std::shared_ptr<asio::cancellation_signal>> active;
-	{
-		std::lock_guard lock(m_mutex);
-		m_canceled = true;
-		active = m_active;
-	}
-
-	// asio::cancellation_signal is not thread-safe: its handler is installed on
-	// the executor thread, so the emit has to run there as well.
-	auto signals = std::make_shared<std::vector<std::shared_ptr<asio::cancellation_signal>>>(std::move(active));
-	try
-	{
-		asio::post(m_executor, [signals]
+		auto context = co_await state->tls->Get(CertVerification::Strict);
+		if (context.has_error())
 		{
-			for (const auto& signal : *signals)
+			// A closed provider returns Canceled without a cancellation signal reaching this coroutine.
+			const bool providerClosed = context.error() == Error::Canceled &&
+				(co_await asio::this_coro::cancellation_state).cancelled() == asio::cancellation_type::none;
+			co_return FetchOutcome{context.error(), providerClosed};
+		}
+		tls = std::move(context.value());
+	}
+
+	Options options;
+	options.host = url.host;
+	options.verifyHostname = url.tls;
+	options.connectTimeout = state->options.connectTimeout;
+	options.readTimeout = state->options.readTimeout;
+	options.writeTimeout = state->options.writeTimeout;
+	options.ipVersion = state->options.ipVersion;
+	options.releaseSslBuffers = true;
+	const auto version = state->options.ipVersion;
+	const auto port = static_cast<uint16_t>(url.port);
+
+	auto resolved = co_await ResolveCached(*state->dns, state->executor, url.host, port, version, options.connectTimeout);
+	if (resolved.has_error())
+	{
+		co_return resolved.error();
+	}
+	Endpoints endpoints = std::move(resolved.value());
+
+	auto dialed = co_await state->dialer(state->executor, std::move(endpoints), std::move(options), std::move(tls));
+	if (dialed.has_error())
+	{
+		if (detail::IsAddressFailure(dialed.error()))
+		{
+			co_await state->dns->Invalidate(url.host, port, version);
+		}
+		co_return dialed.error();
+	}
+	auto transport = std::move(dialed.value().transport);
+	std::string localAddress = transport->LocalEndpoint().address().to_string();
+
+	std::string request = std::format(
+		"GET {} HTTP/1.1\r\n"
+		"Host: {}\r\n"
+		"User-Agent: {}\r\n"
+		"Accept: */*\r\n"
+		"Connection: close\r\n\r\n",
+		url.target, url.HostHeader(), USER_AGENT
+	);
+	if (auto sent = co_await transport->Send(asio::buffer(request)); sent.has_error())
+	{
+		co_return sent.error();
+	}
+
+	HttpResponse response;
+	StreamSink sink{response.body};
+	Parser parser;
+	std::array<char, READ_CHUNK_SIZE> chunk;
+	for (;;)
+	{
+		auto read = co_await transport->Read(asio::buffer(chunk));
+		if (read.has_error())
+		{
+			// A close-delimited body ends with the connection; a timeout, cancel or other error is not an end.
+			if (read.error() == Error::ConnectionLost && parser.Finish().has_value())
 			{
-				signal->emit(asio::cancellation_type::all);
+				break;
 			}
-		});
-	}
-	catch (...)
-	{
-		// Out of memory while queueing: the requests still end by their own timeout.
-	}
-}
+			co_return read.error();
+		}
 
-void HttpClient::WaitIdle() noexcept
-{
-	std::unique_lock lock(m_mutex);
-	m_idle.wait(lock, [this] { return m_active.empty(); });
-}
-
-bool HttpClient::Register(const std::shared_ptr<asio::cancellation_signal>& signal)
-{
-	std::lock_guard lock(m_mutex);
-	if (m_canceled)
-	{
-		return false;
-	}
-	m_active.push_back(signal);
-	return true;
-}
-
-void HttpClient::Unregister(const std::shared_ptr<asio::cancellation_signal>& signal)
-{
-	std::lock_guard lock(m_mutex);
-	std::erase(m_active, signal);
-	if (m_active.empty())
-	{
-		m_idle.notify_all();
-	}
-}
-
-Awaitable<Result<HttpResponse>> HttpClient::Run(std::string url, std::chrono::milliseconds timeout)
-{
-	if (timeout <= std::chrono::milliseconds::zero())
-	{
-		co_return co_await Follow(std::move(url));
-	}
-
-	Result<HttpResponse> result = Error::Canceled;
-	try
-	{
-		// The two std::move(url) calls are in mutually exclusive branches.
-		// cppcheck-suppress accessMoved
-		result = co_await asio::co_spawn(m_executor, Follow(std::move(url)),
-			asio::cancel_after(timeout, asio::use_awaitable));
-	}
-	catch (const boost::system::system_error& e)
-	{
-		if (e.code() != asio::error::operation_aborted)
+		if (auto fed = parser.Feed({chunk.data(), read.value()}, sink); fed.has_error())
 		{
-			co_return FromAsio(e.code());
+			co_return fed.error();
+		}
+		if (parser.Done())
+		{
+			break;
 		}
 	}
-	catch (...)
+
+	response.head = std::move(parser.Head());
+	std::erase_if(response.head.headers, [](const auto& header)
 	{
-		co_return ClassifyCurrentException();
+		return Util::StrCaseCmp(header.first, "transfer-encoding");
+	});
+
+	const auto* contentEncoding = response.head.Header("content-encoding");
+	if (contentEncoding && !IsRedirect(response.head.status) && !Util::StrCaseCmp(Util::TrimView(*contentEncoding), "identity"))
+	{
+		co_return Error::HttpUnexpectedResponse;
 	}
 
-	// Canceled comes from the request deadline, a signal on the request slot, or a TlsProvider closed during shutdown.
-	// When no cancellation signal reached this coroutine, all of them are reported as Timeout.
-	if (result.has_error() && result.error() == Error::Canceled)
-	{
-		const auto state = co_await asio::this_coro::cancellation_state;
-		if (state.cancelled() == asio::cancellation_type::none)
-		{
-			co_return Error::Timeout;
-		}
-	}
-	co_return result;
+	response.localAddress = std::move(localAddress);
+	// The response is complete; force-close instead of waiting up to 2 s for a TLS shutdown round trip.
+	transport->Cancel();
+	co_return response;
 }
 
 // The coroutine owns the URL across suspension, so it must be taken by value.
 // cppcheck-suppress passedByValue
-Awaitable<Result<HttpResponse>> HttpClient::Follow(std::string text)
+Awaitable<FetchOutcome> Follow(std::shared_ptr<HttpClientState> state, std::string text)
 {
 	try
 	{
@@ -250,13 +266,13 @@ Awaitable<Result<HttpResponse>> HttpClient::Follow(std::string text)
 		Url url = std::move(parsed.value());
 		for (int redirects = 0;; ++redirects)
 		{
-			auto response = co_await GetOnce(url);
-			if (response.has_error() || !IsRedirect(response.value().status))
+			auto outcome = co_await GetOnce(state, url);
+			if (outcome.response.has_error() || !IsRedirect(outcome.response.value().head.status))
 			{
-				co_return response;
+				co_return outcome;
 			}
 
-			const auto* location = response.value().Header("location");
+			const auto* location = outcome.response.value().head.Header("location");
 			if (!location || redirects >= MAX_REDIRECTS)
 			{
 				co_return Error::HttpUnexpectedResponse;
@@ -276,117 +292,146 @@ Awaitable<Result<HttpResponse>> HttpClient::Follow(std::string text)
 	}
 }
 
-Awaitable<Result<HttpResponse>> HttpClient::GetOnce(const Url& url)
+Awaitable<Result<HttpResponse>> Run(std::shared_ptr<HttpClientState> state, std::string url,
+	std::chrono::milliseconds timeout)
 {
-	std::shared_ptr<ssl::context> tls;
-	if (url.tls)
+	if (timeout <= std::chrono::milliseconds::zero())
 	{
-		auto context = co_await m_tls->Get(CertVerification::Strict);
-		if (context.has_error())
-		{
-			co_return context.error();
-		}
-		tls = std::move(context.value());
+		co_return (co_await Follow(std::move(state), std::move(url))).response;
 	}
 
-	Options options;
-	options.host = url.host;
-	options.verifyHostname = url.tls;
-	options.connectTimeout = m_options.connectTimeout;
-	options.readTimeout = m_options.readTimeout;
-	options.writeTimeout = m_options.writeTimeout;
-	options.ipVersion = m_options.ipVersion;
-	const auto version = m_options.ipVersion;
-	const auto port = static_cast<uint16_t>(url.port);
-
-	Endpoints endpoints;
-	if (auto cached = co_await m_dns->Find(url.host, port, version, EndpointCache::Clock::now()))
+	FetchOutcome outcome{Error::Canceled};
+	try
 	{
-		endpoints = std::move(*cached);
-		if (endpoints.empty())
+		// The two std::move(url) calls are in mutually exclusive branches.
+		// cppcheck-suppress accessMoved
+		outcome = co_await asio::co_spawn(state->executor, Follow(state, std::move(url)),
+			asio::cancel_after(timeout, asio::use_awaitable));
+	}
+	catch (const boost::system::system_error& e)
+	{
+		if (e.code() != asio::error::operation_aborted)
 		{
-			co_return Error::ResolveFailed;
+			co_return FromAsio(e.code());
 		}
 	}
-	else
+	catch (...)
 	{
-		auto resolved = co_await ResolveHost(m_executor, url.host, url.port, version, options.connectTimeout);
-		if (resolved.has_error())
+		co_return ClassifyCurrentException();
+	}
+
+	// Canceled comes from the request deadline, a signal on the request slot, or a closed TLS provider.
+	// The deadline cancels Follow without a signal on this coroutine, so map that Canceled to Timeout;
+	// request cancellation and a closed provider stay Canceled.
+	if (outcome.response.has_error() && outcome.response.error() == Error::Canceled && !outcome.providerClosed)
+	{
+		const auto cancellation = co_await asio::this_coro::cancellation_state;
+		if (cancellation.cancelled() == asio::cancellation_type::none)
 		{
-			// Only a definitive DNS failure is cached.
-			if (resolved.error() == Error::ResolveFailed)
+			co_return Error::Timeout;
+		}
+	}
+	co_return std::move(outcome.response);
+}
+
+Awaitable<Result<HttpResponse>> GetWithState(std::shared_ptr<HttpClientState> state, std::string url,
+	std::chrono::milliseconds timeout, std::shared_ptr<asio::cancellation_signal> signal)
+{
+	auto request = signal ? std::move(signal) : std::make_shared<asio::cancellation_signal>();
+	if (!state->Register(request))
+	{
+		co_return Error::Canceled;
+	}
+
+	Result<HttpResponse> result = Error::LocalFailure;
+	try
+	{
+		result = co_await asio::co_spawn(state->executor, Run(state, std::move(url), timeout),
+			asio::bind_cancellation_slot(request->slot(), asio::use_awaitable));
+	}
+	catch (...)
+	{
+		result = ClassifyCurrentException();
+	}
+
+	state->Unregister(request);
+	co_return result;
+}
+
+}
+
+HttpClient::HttpClient(Executor executor, std::shared_ptr<TlsProvider> tls, std::shared_ptr<EndpointCache> dns,
+					   HttpOptions options, Dialer dialer)
+	: m_state{std::make_shared<HttpClientState>(std::move(executor), std::move(tls), std::move(dns), options,
+		std::move(dialer))}
+{
+}
+
+Result<HttpResponse> HttpClient::SyncGet(std::string url, std::chrono::milliseconds timeout)
+{
+	auto state = m_state;
+	// Get keeps its own copy of the signal in its frame, so it stays valid after the early return below.
+	auto signal = std::make_shared<asio::cancellation_signal>();
+	auto future = asio::co_spawn(state->executor, GetWithState(state, std::move(url), timeout, signal), asio::use_future);
+
+	if (timeout <= std::chrono::milliseconds::zero())
+	{
+		future.wait();
+	}
+	else if (future.wait_for(timeout + std::chrono::seconds{1}) != std::future_status::ready)
+	{
+		asio::post(state->executor, [signal] { signal->emit(asio::cancellation_type::all); });
+		return Error::Canceled;
+	}
+
+	try
+	{
+		return future.get();
+	}
+	catch (...)
+	{
+		return ClassifyCurrentException();
+	}
+}
+
+Awaitable<Result<HttpResponse>> HttpClient::Get(std::string url, std::chrono::milliseconds timeout,
+	std::shared_ptr<asio::cancellation_signal> signal)
+{
+	return GetWithState(m_state, std::move(url), timeout, std::move(signal));
+}
+
+void HttpClient::CancelAll() noexcept
+{
+	auto state = m_state;
+	std::vector<std::shared_ptr<asio::cancellation_signal>> active;
+	{
+		std::lock_guard lock(state->mutex);
+		state->canceled = true;
+		active = state->active;
+	}
+
+	// asio::cancellation_signal is not thread-safe: its handler is installed on
+	// the executor thread, so the emit has to run there as well.
+	auto signals = std::make_shared<std::vector<std::shared_ptr<asio::cancellation_signal>>>(std::move(active));
+	try
+	{
+		asio::post(state->executor, [signals]
+		{
+			for (const auto& signal : *signals)
 			{
-				co_await m_dns->Store(url.host, port, version, Endpoints{}, EndpointCache::Clock::now());
+				signal->emit(asio::cancellation_type::all);
 			}
-			co_return resolved.error();
-		}
-		co_await m_dns->Store(url.host, port, version, resolved.value(), EndpointCache::Clock::now());
-		endpoints = std::move(resolved.value());
+		});
 	}
-
-	auto dialed = co_await Dial(m_executor, std::move(endpoints), std::move(options), std::move(tls));
-	if (dialed.has_error())
+	catch (...)
 	{
-		co_await m_dns->Invalidate(url.host, port, version);
-		co_return dialed.error();
+		// Out of memory while queueing: a request with a timeout still ends by it, one without runs on.
 	}
-	auto connection = std::move(dialed.value());
-	std::string localAddress = connection->LocalEndpoint().address().to_string();
+}
 
-	std::string request = std::format(
-		"GET {} HTTP/1.1\r\n"
-		"Host: {}\r\n"
-		"User-Agent: {}\r\n"
-		"Accept: */*\r\n"
-		"Connection: close\r\n\r\n",
-		url.target, url.HostHeader(), USER_AGENT
-	);
-	if (auto sent = co_await connection->Send(asio::buffer(request)); sent.has_error())
-	{
-		co_return sent.error();
-	}
-
-	HttpResponse response;
-	StreamSink sink{response.body};
-	Parser parser;
-	std::array<char, READ_CHUNK_SIZE> chunk;
-	for (;;)
-	{
-		auto read = co_await connection->Read(asio::buffer(chunk));
-		if (read.has_error())
-		{
-			// A close-delimited body ends with the connection; anything else is truncation.
-			if (!parser.Finish().has_value())
-			{
-				co_return read.error();
-			}
-			break;
-		}
-
-		if (auto fed = parser.Feed({chunk.data(), read.value()}, sink); fed.has_error())
-		{
-			co_return fed.error();
-		}
-		if (parser.Done())
-		{
-			break;
-		}
-	}
-
-	static_cast<Response&>(response) = std::move(parser.Head());
-	std::erase_if(response.headers, [](const auto& header)
-	{
-		return Util::StrCaseCmp(header.first, "transfer-encoding");
-	});
-
-	const auto* contentEncoding = response.Header("content-encoding");
-	if (contentEncoding && !IsRedirect(response.status) && !Util::StrCaseCmp(Util::TrimView(*contentEncoding), "identity"))
-	{
-		co_return Error::HttpUnexpectedResponse;
-	}
-
-	response.url = url;
-	response.localAddress = std::move(localAddress);
-	std::ignore = co_await connection->Close();
-	co_return response;
+void HttpClient::WaitIdle() noexcept
+{
+	auto state = m_state;
+	std::unique_lock lock(state->mutex);
+	state->idle.wait(lock, [&state] { return state->active.empty(); });
 }

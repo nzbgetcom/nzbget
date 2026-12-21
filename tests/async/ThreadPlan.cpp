@@ -39,9 +39,9 @@ BOOST_AUTO_TEST_CASE(ThreadPlan_AutomaticSizesFollowConnectionsAboveTwoNetworkTh
 	};
 	const Row rows[] = {
 		{0, 0, 1, 2},		{1, 0, 1, 2},		{1, 4, 1, 2},		{4, 0, 1, 2},		{4, 1, 1, 2},
-		{4, 4, 1, 3},		{4, 16, 1, 3},		{4, 50, 1, 3},		{16, 0, 1, 2},		{16, 1, 1, 2},
-		{16, 4, 4, 4},		{16, 16, 4, 12},	{16, 50, 4, 12},	{256, 0, 1, 2},		{256, 1, 1, 2},
-		{256, 4, 4, 4},		{256, 16, 16, 16},	{256, 50, 50, 50},	{256, 1000, 64, 99},
+		{4, 4, 2, 2},		{4, 16, 2, 2},		{4, 50, 2, 2},		{8, 16, 2, 6},		{16, 0, 1, 2},
+		{16, 1, 1, 2},		{16, 4, 4, 4},		{16, 16, 4, 12},	{16, 50, 4, 12},	{256, 0, 1, 2},
+		{256, 1, 1, 2},		{256, 4, 4, 4},		{256, 16, 16, 16},	{256, 50, 50, 50},	{256, 1000, 64, 99},
 	};
 	std::ranges::for_each(rows,
 						  [](const Row& row)
@@ -66,6 +66,10 @@ BOOST_AUTO_TEST_CASE(ThreadPlan_AutomaticNetworkNeverBelowTwoAndDiskNeverBelowOn
 			{
 				BOOST_CHECK_GE(plan.disk, 1U);
 				BOOST_CHECK_GE(plan.network, 2U);
+				if (cores >= 4 && connections >= 2)
+				{
+					BOOST_CHECK_GE(plan.disk, 2U);
+				}
 			}
 		}
 	}

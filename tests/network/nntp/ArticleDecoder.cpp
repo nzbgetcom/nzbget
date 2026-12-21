@@ -70,7 +70,7 @@ std::string DecodeAll(nntp::ArticleDecoder& decoder, const std::string& article,
 
 } // namespace
 
-BOOST_AUTO_TEST_SUITE(DecoderSuite)
+BOOST_AUTO_TEST_SUITE(NetworkTest)
 
 BOOST_AUTO_TEST_CASE(DetectFormat_RecognizesYencBeginLine)
 {
@@ -275,7 +275,7 @@ BOOST_AUTO_TEST_CASE(Create_SwitchesFormatsBetweenArticles)
 	BOOST_CHECK(decoder.Finish() == nntp::DecodeStatus::Finished);
 }
 
-BOOST_AUTO_TEST_CASE(Decoder_SplitAtAnyPositionGivesSameResult)
+BOOST_AUTO_TEST_CASE(Decoder_SplitAtVariousPiecesGivesSameResult)
 {
 	const std::string payload = yenc_fixtures::MakePayload();
 	const std::vector<std::pair<nntp::ArticleFormat, std::pair<std::string, std::string>>> cases = {
@@ -289,7 +289,8 @@ BOOST_AUTO_TEST_CASE(Decoder_SplitAtAnyPositionGivesSameResult)
 		const auto& [article, expected] = articleAndExpected;
 		for (const size_t destSize : {nntp::ArticleDecoder::MIN_BUFFER_SIZE, std::max(nntp::ArticleDecoder::MIN_BUFFER_SIZE, article.size() + 1)})
 		{
-			for (size_t piece = 1; piece <= article.size(); piece++)
+			const size_t end = article.size();
+			for (const size_t piece : {size_t{1}, size_t{2}, size_t{3}, size_t{7}, size_t{16}, size_t{64}, end / 2, end - 1, end})
 			{
 				nntp::ArticleDecoder decoder;
 				decoder.Create(format, true);

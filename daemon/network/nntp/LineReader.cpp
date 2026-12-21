@@ -88,20 +88,22 @@ Awaitable<Result<void>> ReadMore(Transport& transport, ReadBuffer& buffer)
 	co_return Result<void>{};
 }
 
-Awaitable<Result<std::string_view>> ReadLine(Transport& transport, ReadBuffer& buffer, size_t maxLength)
+Awaitable<Result<LineRead>> ReadLine(Transport& transport, ReadBuffer& buffer, size_t maxLength)
 {
+	bool waited = false;
 	for (;;)
 	{
 		const Line line = TakeLine(buffer, maxLength);
 		if (line.status == LineStatus::Complete)
 		{
-			co_return line.text;
+			co_return LineRead{line.text, waited};
 		}
 		if (line.status == LineStatus::TooLong)
 		{
 			co_return Error::ProtocolViolation;
 		}
 
+		waited = waited || !transport.HasBufferedInput();
 		if (auto read = co_await ReadMore(transport, buffer); read.has_error())
 		{
 			co_return read.error();
