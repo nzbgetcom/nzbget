@@ -665,7 +665,7 @@ void XmlRpcProcessor::Dispatch()
 		command->SetUserAccess(m_userAccess);
 		command->PrepareParams();
 		m_safeMethod = command->IsSafeMethod();
-		bool safeToExecute = m_safeMethod || m_httpMethod == XmlRpcProcessor::hmPost || m_protocol == XmlRpcProcessor::rpJsonPRpc;
+		bool safeToExecute = m_safeMethod || m_httpMethod == XmlRpcProcessor::hmPost;
 		if (safeToExecute || command->IsError())
 		{
 			command->Execute();
