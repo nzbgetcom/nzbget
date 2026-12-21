@@ -470,6 +470,49 @@ BOOST_AUTO_TEST_CASE(DirectUnpackParFailureStillFinalizesUnpack)
 	}
 }
 
+BOOST_AUTO_TEST_CASE(DirectUnpackCanStartChecksArchiveFailures)
+{
+	auto addCompleted = [](NzbInfo& nzbInfo, const char* filename, CompletedFile::EStatus status)
+	{
+		nzbInfo.GetCompletedFiles()->emplace_back(
+			0, filename, "", status, 0, false, "", "");
+	};
+	auto addActive = [](NzbInfo& nzbInfo, const char* filename, int failedArticles, int missedArticles)
+	{
+		auto fileInfo = std::make_unique<FileInfo>();
+		fileInfo->SetFilename(filename);
+		fileInfo->SetFailedArticles(failedArticles);
+		fileInfo->SetMissedArticles(missedArticles);
+		nzbInfo.GetFileList()->Add(std::move(fileInfo));
+	};
+
+	NzbInfo nonArchiveFailures;
+	addCompleted(nonArchiveFailures, "release.nfo", CompletedFile::cfFailure);
+	addCompleted(nonArchiveFailures, "release.par2", CompletedFile::cfPartial);
+	addCompleted(nonArchiveFailures, "release.part01.rar", CompletedFile::cfSuccess);
+	addActive(nonArchiveFailures, "release.part02.rar", 0, 0);
+	addActive(nonArchiveFailures, "release.sfv", 1, 1);
+	BOOST_CHECK(DirectUnpack::CanStart(&nonArchiveFailures));
+
+	for (CompletedFile::EStatus status : {CompletedFile::cfNone, CompletedFile::cfPartial, CompletedFile::cfFailure})
+	{
+		NzbInfo nzbInfo;
+		addCompleted(nzbInfo, "release.part02.rar", status);
+		BOOST_CHECK(!DirectUnpack::CanStart(&nzbInfo));
+	}
+
+	{
+		NzbInfo nzbInfo;
+		addActive(nzbInfo, "release.part02.rar", 1, 0);
+		BOOST_CHECK(!DirectUnpack::CanStart(&nzbInfo));
+	}
+	{
+		NzbInfo nzbInfo;
+		addActive(nzbInfo, "release.part02.rar", 0, 1);
+		BOOST_CHECK(!DirectUnpack::CanStart(&nzbInfo));
+	}
+}
+
 BOOST_AUTO_TEST_CASE(ParFailureWithoutSuccessfulDirectUnpackStillSkipsUnpack)
 {
 	for (NzbInfo::EDirectUnpackStatus directStatus : {NzbInfo::nsNone, NzbInfo::nsFailure})
