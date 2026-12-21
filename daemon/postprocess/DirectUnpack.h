@@ -38,6 +38,7 @@ public:
 	void NzbDownloaded(DownloadQueue* downloadQueue, NzbInfo* nzbInfo);
 	void NzbDeleted(DownloadQueue* downloadQueue, NzbInfo* nzbInfo);
 	static bool IsArchiveFilename(const char* filename);
+	static bool CanStart(NzbInfo* nzbInfo);
 
 protected:
 	virtual bool ReadLine(char* buf, int bufSize, FILE* stream);
@@ -56,7 +57,7 @@ private:
 	 *  @return True if direct unpack is permitted (either the file is not an
  	 *          archive or the archive contains no failed articles), false otherwise.
 	 */
-	bool CanProceed(FileInfo* fileInfo) const;
+	static bool CanProceed(FileInfo* fileInfo);
 
 	typedef std::deque<CString> ArchiveList;
 

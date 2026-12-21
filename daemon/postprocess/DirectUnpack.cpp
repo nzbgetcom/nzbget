@@ -498,12 +498,34 @@ void DirectUnpack::FileDownloaded(DownloadQueue* downloadQueue, FileInfo* fileIn
 	}
 }
 
-bool DirectUnpack::CanProceed(FileInfo* fileInfo) const
+bool DirectUnpack::CanProceed(FileInfo* fileInfo)
 {
-	if (!IsArchiveFilename(fileInfo->GetFilename())) 
+	if (!IsArchiveFilename(fileInfo->GetFilename()))
 		return true;
 
-	return fileInfo->GetFailedArticles() == 0;
+	return fileInfo->GetFailedArticles() + fileInfo->GetMissedArticles() == 0;
+}
+
+bool DirectUnpack::CanStart(NzbInfo* nzbInfo)
+{
+	for (FileInfo* fileInfo : nzbInfo->GetFileList())
+	{
+		if (!CanProceed(fileInfo))
+		{
+			return false;
+		}
+	}
+
+	for (CompletedFile& completedFile : nzbInfo->GetCompletedFiles())
+	{
+		if (completedFile.GetStatus() != CompletedFile::cfSuccess &&
+			IsArchiveFilename(completedFile.GetFilename()))
+		{
+			return false;
+		}
+	}
+
+	return true;
 }
 
 void DirectUnpack::NzbDownloaded(DownloadQueue* downloadQueue, NzbInfo* nzbInfo)

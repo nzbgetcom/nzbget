@@ -1070,7 +1070,7 @@ void PrePostProcessor::FileDownloaded(DownloadQueue* downloadQueue, NzbInfo* nzb
 		{
 			NzbParameter* unpackParameter = nzbInfo->GetParameters()->Find("*Unpack:");
 			bool wantUnpack = !(unpackParameter && !strcasecmp(unpackParameter->GetValue(), "no"));
-			if (wantUnpack && nzbInfo->GetFailedArticles() == 0)
+			if (wantUnpack && DirectUnpack::CanStart(nzbInfo))
 			{
 				DirectUnpack::StartJob(nzbInfo);
 			}
