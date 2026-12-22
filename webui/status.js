@@ -1651,7 +1651,7 @@ var LimitDialog = (new function($)
 			{
 				return;
 			}
-			rate = Util.megaValueToKilobytes(parsed);
+			rate = Util.megaValueToRate(parsed);
 		}
 
 		var checkedRows = $ServerTable.fasttable('checkedRows');

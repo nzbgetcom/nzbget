@@ -251,9 +251,11 @@ var Util = (new function($)
 		return parseFloat(Util.round2(mega));
 	}
 
-	this.megaValueToKilobytes = function(value)
+	this.megaValueToRate = function(value)
 	{
-		return Util.round0(Util.useBits() ? value * 1000 * 1000 / 8 / 1024 : value * 1000);
+		// The rate RPC expects KiB/s (the daemon multiplies by 1024), so the
+		// 1024 below is the RPC unit, not a binary display unit.
+		return Util.round0(Util.useBits() ? value * 1000 * 1000 / 8 / 1024 : value * 1000 * 1000 / 1024);
 	}
 
 	this.formatNetworkSpeed = function(speedMbps) 
