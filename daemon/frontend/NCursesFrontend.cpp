@@ -3,7 +3,7 @@
  *
  *  Copyright (C) 2004 Sven Henkel <sidddy@users.sourceforge.net>
  *  Copyright (C) 2007-2019 Andrey Prygunkov <hugbug@users.sourceforge.net>
- *  Copyright (C) 2024-2025 Denis <denis@nzbget.com>
+ *  Copyright (C) 2024-2026 Denis <denis@nzbget.com>
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License as published by
@@ -591,7 +591,7 @@ void NCursesFrontend::PrintStatus()
 	BString<100> downloadLimit;
 	if (m_downloadLimit > 0)
 	{
-		downloadLimit.Format(", Limit %i KB/s", m_downloadLimit / 1024);
+		downloadLimit.Format(", Limit %i KB/s", m_downloadLimit / 1000);
 	}
 
 	BString<100> postStatus;
