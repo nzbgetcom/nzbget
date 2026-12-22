@@ -178,9 +178,26 @@ bool IsClutterFile(std::string_view filename)
 		[&](std::string_view file) { return Util::StrCaseCmp(bare, file); });
 }
 
+bool IsPar2Ext(std::string_view ext)
+{
+	return Util::StrCaseCmp(ext, ".par2");
+}
+
+bool IsSfvExt(std::string_view ext)
+{
+	return Util::StrCaseCmp(ext, ".sfv");
+}
+
 bool IsParityExt(std::string_view ext)
 {
-	return Util::StrCaseCmp(ext, ".par2") || Util::StrCaseCmp(ext, ".sfv");
+	return IsPar2Ext(ext) || IsSfvExt(ext);
+}
+
+bool ContainsPar2Ext(std::string_view filename)
+{
+	static constexpr std::string_view PAR2 = ".par2";
+	return std::search(filename.begin(), filename.end(), PAR2.begin(), PAR2.end(),
+		[](unsigned char c, char expected) { return std::tolower(c) == expected; }) != filename.end();
 }
 
 bool IsVideoExt(std::string_view ext)

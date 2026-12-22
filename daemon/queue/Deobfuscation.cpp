@@ -39,6 +39,7 @@ namespace
 	constexpr size_t MAX_MOVIE_TITLE_LEN = 15;
 	constexpr size_t MIN_NUMERIC_HASH_LEN = 16;
 	constexpr size_t MIN_INTERIOR_CAPS_COUNT = 2;
+	constexpr size_t MAX_SEARCH_SUBJECT_LEN = 1024; // std::regex cost and stack depth grow with the input
 	constexpr size_t MIN_CASE_TRANSITIONS_FOR_HASH = 3;
 	constexpr size_t MIN_ALNUM_ALTERNATIONS_FOR_HASH = 6;
 
@@ -46,6 +47,17 @@ namespace
 	static const std::regex EXCLUDED_MULTIPART_REGEX{ 
 		R"((part\d+\.(rar|par2)$)|(vol\d+\+\d+\.par2$))", std::regex::icase 
 	};
+	// A filename inside free text. Excluding ASCII delimiters instead of using \w keeps UTF-8 names whole,
+	// an extension closed by a quote may be of any length, and a match starts only after a delimiter, which
+	// spares a retry at every byte. An unquoted extension counts only where subjects end a filename.
+	static const std::regex FILENAME_REGEX = []
+	{
+		const std::string delimiters = R"([:cntrl:]!"#$%&*:;<=>?@\[\\\]^`{|}~)"; // '/' is allowed inside [tags]
+		const std::string name = "[^/" + delimiters + "]";
+		const std::string tag = "\\[[^" + delimiters + "]*\\]";
+		const std::string extension = R"re(\.(?:[A-Za-z0-9]+(?=")|[A-Za-z0-9]{2,4}(?=$|\]|[ -]*(?:yEnc|\())))re";
+		return std::regex{ "(?:^|[/" + delimiters + "])(" + name + "+(?:" + tag + name + "*)*" + extension + ")" };
+	}();
 	static const std::array<std::regex, 11> HASHED_RELEASES_REGEXES{
 		std::regex{ "^[0-9a-zA-Z]{24,}" },
 		std::regex{ "^[a-z0-9]{16,256}$" },
@@ -480,6 +492,77 @@ namespace
 
 		return result;
 	}
+
+	// Text between the first pair of quotes
+	std::string_view QuotedName(std::string_view sv)
+	{
+		size_t open = sv.find('"');
+		if (open == std::string_view::npos) return {};
+		size_t close = sv.find('"', open + 1);
+		if (close == std::string_view::npos) return {};
+		return sv.substr(open + 1, close - open - 1);
+	}
+
+	// A lone quote followed only by the yEnc marker closed the name, so what follows it is not one
+	bool IsLoneClosingQuote(std::string_view sv)
+	{
+		size_t quote = sv.find('"');
+		if (quote == 0 || quote == std::string_view::npos || sv.find('"', quote + 1) != std::string_view::npos)
+			return false;
+		size_t marker = sv.find_first_not_of(" -", quote + 1);
+		return marker != std::string_view::npos && sv.substr(marker).starts_with("yEnc");
+	}
+
+	bool HasExtension(std::string_view str)
+	{
+		const auto ext = FileSystem::GetFileExtension(str);
+		return ext && ext->size() > 1 && std::all_of(ext->begin() + 1, ext->end(),
+			[](unsigned char c) { return std::isalnum(c); });
+	}
+
+	std::string FindFilename(std::string_view subject)
+	{
+		if (subject.size() > MAX_SEARCH_SUBJECT_LEN) return "";
+
+		std::cmatch match;
+		try
+		{
+			if (!std::regex_search(subject.data(), subject.data() + subject.size(), match, FILENAME_REGEX))
+				return "";
+		}
+		catch (const std::regex_error&)
+		{
+			return ""; // the implementation gave up on the input; the caller keeps its own guess
+		}
+
+		std::string name = match.str(1);
+		name.erase(0, name.find_first_not_of(" -.,+'"));
+		return name;
+	}
+
+	std::string GuessName(std::string_view str)
+	{
+		if (str.size() < MIN_DEOBFUSCATE_SIZE)
+			return std::string(str);
+
+		size_t firstQuotPos = str.find('"');
+		if (firstQuotPos == std::string_view::npos)
+			return std::string(ParseWithoutQuotes(str));
+
+		if (firstQuotPos + 1 >= str.size())
+			return std::string(str.substr(firstQuotPos + 1));
+
+		size_t secondQuotPos = str.find('"', firstQuotPos + 1);
+		if (secondQuotPos == std::string_view::npos)
+			return std::string(str.substr(firstQuotPos + 1));
+
+		size_t distance = secondQuotPos - firstQuotPos - 1;
+		// Empty quotes indicate [PRiVATE]-[signature] formatted releases
+		if (distance == 0)
+			return ParsePRiVATEnzb(str);
+
+		return std::string(str.substr(firstQuotPos + 1, distance));
+	}
 }
 
 namespace Deobfuscation
@@ -575,26 +658,24 @@ namespace Deobfuscation
 
 	std::string Deobfuscate(std::string_view str)
 	{
-		if (str.size() < MIN_DEOBFUSCATE_SIZE)
-			return std::string(str);
+		std::string guess = GuessName(str);
+		// A non-empty quoted part is the name as the poster delimited it
+		if (!QuotedName(str).empty())
+			return guess;
 
-		std::string_view sv(str);
-		size_t firstQuotPos = sv.find('"');
-		if (firstQuotPos == std::string_view::npos)
-			return std::string(ParseWithoutQuotes(sv));
+		if (IsLoneClosingQuote(str))
+			guess = str;
+		if (HasExtension(guess))
+			return guess;
 
-		if (firstQuotPos + 1 >= sv.size())
-			return std::string(sv.substr(firstQuotPos + 1));
+		std::string found = FindFilename(str);
+		return found.empty() ? guess : found;
+	}
 
-		size_t secondQuotPos = sv.find('"', firstQuotPos + 1);
-		if (secondQuotPos == std::string_view::npos)
-			return std::string(sv.substr(firstQuotPos + 1));
-
-		size_t distance = secondQuotPos - firstQuotPos - 1;
-		// Empty quotes indicate [PRiVATE]-[signature] formatted releases
-		if (distance == 0)
-			return ParsePRiVATEnzb(sv);
-
-		return std::string(sv.substr(firstQuotPos + 1, distance));
+	bool IsDelimitedName(std::string_view subject, std::string_view name)
+	{
+		size_t quote = subject.find('"');
+		if (name.empty() || quote == std::string_view::npos) return false;
+		return subject.substr(0, quote).ends_with(name) || QuotedName(subject) == name;
 	}
 }

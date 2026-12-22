@@ -50,11 +50,11 @@ private:
 
 	ArticleInfo* AddArticle(FileInfo* fileInfo, std::unique_ptr<ArticleInfo> articleInfo);
 	void AddFileInfo(std::unique_ptr<FileInfo> fileInfo);
-	void ParseSubject(FileInfo* fileInfo);
+	std::vector<std::string> ParseFilenames();
 	void BuildFilenames();
 	void ProcessFiles();
 	void CalcHashes();
-	bool HasDuplicateFilenames();
+	bool HasDuplicateFilenames(const std::vector<std::string>& names);
 	void ReadPasswordFromFilename();
 	bool ParseSegmentValue(const char* text, int64_t max, int64_t& value);
 

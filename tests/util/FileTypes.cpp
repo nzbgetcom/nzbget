@@ -261,6 +261,17 @@ BOOST_AUTO_TEST_CASE(IsParityExtTest)
 	BOOST_CHECK(!FileTypes::IsParityExt(".rar"));
 	BOOST_CHECK(!FileTypes::IsParityExt(".par"));
 	BOOST_CHECK(!FileTypes::IsParityExt(""));
+
+	BOOST_CHECK(FileTypes::IsPar2Ext(".Par2"));
+	BOOST_CHECK(!FileTypes::IsPar2Ext(".sfv"));
+	BOOST_CHECK(FileTypes::IsSfvExt(".Sfv"));
+	BOOST_CHECK(!FileTypes::IsSfvExt(".par2"));
+
+	BOOST_CHECK(FileTypes::ContainsPar2Ext("show.vol00+01.PAR2"));
+	BOOST_CHECK(FileTypes::ContainsPar2Ext("show.par2 yEnc (1_2)"));
+	BOOST_CHECK(!FileTypes::ContainsPar2Ext("show.sfv"));
+	BOOST_CHECK(!FileTypes::ContainsPar2Ext(".par"));
+	BOOST_CHECK(!FileTypes::ContainsPar2Ext(""));
 }
 
 BOOST_AUTO_TEST_CASE(IsVideoExtTest)

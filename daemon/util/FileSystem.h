@@ -57,9 +57,19 @@ inline std::string u8string(const path& p)
 	return p.string();
 #endif
 }
+
+inline bool hard_link(std::string_view src, std::string_view dst, error_code& ec)
+{
+	ec.clear();
+	path dstPath = u8path(dst);
+	create_directories(dstPath.parent_path(), ec);
+	if (!ec)
+	{
+		create_hard_link(u8path(src), dstPath, ec);
+	}
+	return !ec;
 }
-
-
+}
 
 namespace fs
 {
@@ -162,7 +172,6 @@ public:
 
 	static bool DeleteDirectoryWithContent(const char* dirFilename, CString& errmsg);
 	static bool ForceDirectories(const char* path, CString& errmsg);
-	static bool CreateHardLink(const char *from, const char *to, CString& errmsg);
 	static CString GetCurrentDirectory();
 	static bool SetCurrentDirectory(const char* dirFilename);
 	static int64 FileSize(const char* filename);

@@ -29,6 +29,7 @@
 #include "Util.h"
 #include "FileSystem.h"
 #include "Deobfuscation.h"
+#include "FileTypes.h"
 #include <charconv>
 #include <system_error>
 
@@ -134,37 +135,15 @@ void NzbFile::AddFileInfo(std::unique_ptr<FileInfo> fileInfo)
 	m_nzbInfo->GetFileList()->Add(std::move(fileInfo));
 }
 
-void NzbFile::ParseSubject(FileInfo* fileInfo)
+bool NzbFile::HasDuplicateFilenames(const std::vector<std::string>& names)
 {
-	if (!fileInfo) return;
-
-	if (!fileInfo->GetSubject())
+	const FileList* files = m_nzbInfo->GetFileList();
+	for (size_t i = 0; i < names.size(); i++)
 	{
-		// Malformed file element without subject. We generate subject using internal element id.
-		fileInfo->SetSubject(CString::FormatStr("%d", fileInfo->GetId()));
-		return;
-	}
-
-	detail("Extracting a filename from Subject %s", fileInfo->GetSubject());
-
-	std::string filename = Deobfuscation::Deobfuscate(fileInfo->GetSubject());
-
-	detail("Extracted Filename: %s", filename.c_str());
-
-	fileInfo->SetFilename(std::move(filename));
-}
-
-bool NzbFile::HasDuplicateFilenames()
-{
-	for (FileList::iterator it = m_nzbInfo->GetFileList()->begin(); it != m_nzbInfo->GetFileList()->end(); ++it)
-	{
-		FileInfo* fileInfo1 = (*it).get();
 		int dupe = 1;
-		for (FileList::iterator it2 = it + 1; it2 != m_nzbInfo->GetFileList()->end(); ++it2)
+		for (size_t j = i + 1; j < names.size(); j++)
 		{
-			FileInfo* fileInfo2 = (*it2).get();
-			if (!strcmp(fileInfo1->GetFilename(), fileInfo2->GetFilename()) &&
-				strcmp(fileInfo1->GetSubject(), fileInfo2->GetSubject()))
+			if (names[i] == names[j] && strcmp(files->at(i)->GetSubject(), files->at(j)->GetSubject()))
 			{
 				dupe++;
 			}
@@ -176,7 +155,7 @@ bool NzbFile::HasDuplicateFilenames()
 		// false "duplicate files"-alarm.
 		// It's Ok for just two files to have the same filename, this is
 		// an often case by posting-errors to repost bad files
-		if (dupe > 2 || (dupe == 2 && m_nzbInfo->GetFileList()->size() == 2))
+		if (dupe > 2 || (dupe == 2 && names.size() == 2))
 		{
 			return true;
 		}
@@ -185,48 +164,81 @@ bool NzbFile::HasDuplicateFilenames()
 	return false;
 }
 
+// Files without <subject> are named after the nzb-file and get the element id as subject
+std::vector<std::string> NzbFile::ParseFilenames()
+{
+	FileList* files = m_nzbInfo->GetFileList();
+	std::vector<std::string> names;
+	std::vector<size_t> withoutSubject;
+	names.reserve(files->size());
+	for (size_t i = 0; i < files->size(); i++)
+	{
+		FileInfo* fileInfo = files->at(i).get();
+		if (fileInfo->GetSubject())
+		{
+			names.push_back(Deobfuscation::Deobfuscate(fileInfo->GetSubject()));
+			continue;
+		}
+
+		// Malformed file element without subject. We generate subject using internal element id.
+		fileInfo->SetSubject(CString::FormatStr("%d", fileInfo->GetId()));
+		names.push_back(m_fileName);
+		withoutSubject.push_back(i);
+	}
+
+	// the id of a generated subject needs no parsing, so it is the name if the names collide
+	if (!withoutSubject.empty() && HasDuplicateFilenames(names))
+	{
+		for (size_t i : withoutSubject)
+		{
+			names[i] = files->at(i)->GetSubject();
+		}
+	}
+
+	return names;
+}
+
 /**
- * Generate filenames from subjects and check if the parsing of subject was correct
+ * Generate filenames from subjects and check if the parsing of subject was correct.
  */
 void NzbFile::BuildFilenames()
 {
-	for (FileInfo* fileInfo : m_nzbInfo->GetFileList())
-	{
-		ParseSubject(fileInfo);
-	}
+	FileList* files = m_nzbInfo->GetFileList();
 
-	if (HasDuplicateFilenames())
-	{
-		for (FileInfo* fileInfo : m_nzbInfo->GetFileList())
-		{
-			ParseSubject(fileInfo);
-		}
-	}
-
-	if (HasDuplicateFilenames())
+	std::vector<std::string> names = ParseFilenames();
+	if (HasDuplicateFilenames(names))
 	{
 		m_nzbInfo->SetManyDupeFiles(true);
-		for (FileInfo* fileInfo : m_nzbInfo->GetFileList())
+		for (size_t i = 0; i < files->size(); i++)
 		{
-			fileInfo->SetFilename(fileInfo->GetSubject());
+			const char* subject = files->at(i)->GetSubject();
+			if (!Deobfuscation::IsDelimitedName(subject, names[i]))
+			{
+				names[i] = subject;
+			}
 		}
+	}
+
+	for (size_t i = 0; i < files->size(); i++)
+	{
+		FileInfo* fileInfo = files->at(i).get();
+		detail("Filename from subject %s: %s", fileInfo->GetSubject(), names[i].c_str());
+		fileInfo->SetFilename(std::move(names[i]));
 	}
 }
 
+// Files are hashed in the order of their filenames, so the hashes do not depend on the order of files in the nzb
 void NzbFile::CalcHashes()
 {
-	RawFileList sortedFiles;
-
+	std::vector<FileInfo*> sortedFiles;
+	sortedFiles.reserve(m_nzbInfo->GetFileList()->size());
 	for (FileInfo* fileInfo : m_nzbInfo->GetFileList())
 	{
 		sortedFiles.push_back(fileInfo);
 	}
 
 	std::sort(sortedFiles.begin(), sortedFiles.end(),
-		[](FileInfo* first, FileInfo* second)
-		{
-			return strcmp(first->GetFilename(), second->GetFilename()) > 0;
-		});
+		[](FileInfo* first, FileInfo* second) { return strcmp(first->GetFilename(), second->GetFilename()) > 0; });
 
 	uint32 fullContentHash = 0;
 	uint32 filteredContentHash = 0;
@@ -251,7 +263,7 @@ void NzbFile::CalcHashes()
 	}
 
 	// if filtered hash is based on less than a half of files - do not use filtered hash at all
-	if (useForFilteredCount < (int)sortedFiles.size() / 2)
+	if (useForFilteredCount < static_cast<int>(sortedFiles.size()) / 2)
 	{
 		filteredContentHash = 0;
 	}
@@ -268,9 +280,7 @@ void NzbFile::ProcessFiles()
 	{
 		fileInfo->MakeValidFilename();
 
-		BString<1024> loFileName = fileInfo->GetFilename();
-		for (char* p = loFileName; *p; p++) *p = tolower(*p); // convert string to lowercase
-		bool parFile = strstr(loFileName, ".par2");
+		bool parFile = FileTypes::ContainsPar2Ext(fileInfo->GetFilename());
 
 		m_nzbInfo->SetFileCount(m_nzbInfo->GetFileCount() + 1);
 		m_nzbInfo->SetTotalArticles(m_nzbInfo->GetTotalArticles() + fileInfo->GetTotalArticles());
