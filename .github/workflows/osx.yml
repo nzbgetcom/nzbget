@@ -13,7 +13,7 @@ jobs:
   # One runner, sequential: static libc++ -> arm64 -> x64 -> universal -> sign -> combine
   build-osx:
     runs-on: macos-26
-    timeout-minutes: 360
+    timeout-minutes: 45
 
     steps:
 
