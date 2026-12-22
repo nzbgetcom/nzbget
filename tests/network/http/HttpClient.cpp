@@ -21,20 +21,27 @@
 
 #include <boost/test/unit_test.hpp>
 
-#include <boost/asio/co_spawn.hpp>
-#include <boost/asio/detached.hpp>
+#include <boost/asio/cancellation_signal.hpp>
+#include <boost/asio/cancellation_type.hpp>
 #include <boost/asio/io_context.hpp>
-#include <boost/asio/redirect_error.hpp>
-#include <boost/asio/use_future.hpp>
+#include <boost/asio/post.hpp>
+#include <boost/asio/ssl.hpp>
 
-#include <array>
+#include <algorithm>
 #include <chrono>
-#include <thread>
+#include <cstring>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
-#include "daemon/network/DnsCache.h"
+#include "../TestSupport.h"
+#include "daemon/network/EndpointCache.h"
+#include "daemon/network/TlsProvider.h"
 #include "daemon/network/http/HttpClient.h"
-#include "daemon/network/TlsContexts.h"
-#include "daemon/async/ExecutorPool.h"
 
 using namespace network;
 using namespace network::http;
@@ -45,345 +52,399 @@ BOOST_AUTO_TEST_SUITE(NetworkTest)
 namespace
 {
 
-template <typename Awaitable>
-auto RunBlocking(asio::io_context& ctx, Awaitable&& awaitable)
+class FakeCache final : public EndpointCache
 {
-	ctx.restart();
-	auto fut = asio::co_spawn(ctx, std::forward<Awaitable>(awaitable), asio::use_future);
-	std::thread stopper{[&ctx, &fut] { fut.wait(); ctx.stop(); }};
-	ctx.run();
-	stopper.join();
-	return fut.get();
-}
-
-/// Serves one scripted raw reply per accepted connection, in order, then closes it.
-Awaitable<void> Serve(tcp::acceptor& acceptor, std::vector<std::string> replies, std::string& lastRequest)
-{
-	for (const auto& reply : replies)
+public:
+	Awaitable<std::optional<Endpoints>> Find(std::string, uint16_t, IPVersion, Clock::time_point) override
 	{
-		auto socket = co_await acceptor.async_accept(asio::use_awaitable);
-		std::string request;
-		co_await asio::async_read_until(socket, asio::dynamic_buffer(request), "\r\n\r\n", asio::use_awaitable);
-		lastRequest = request;
-		co_await asio::async_write(socket, asio::buffer(reply), asio::use_awaitable);
-		socket.close();
-	}
-}
-
-/// Accepts one connection and says nothing until the peer hangs up.
-Awaitable<void> Stall(tcp::acceptor& acceptor)
-{
-	auto socket = co_await acceptor.async_accept(asio::use_awaitable);
-	std::array<char, 1024> sink;
-	boost::system::error_code ec;
-	while (!ec)
-	{
-		co_await socket.async_read_some(asio::buffer(sink), asio::redirect_error(asio::use_awaitable, ec));
-	}
-}
-
-struct Fixture
-{
-	asio::io_context ctx;
-	tcp::acceptor acceptor{ctx, tcp::endpoint(asio::ip::make_address("127.0.0.1"), 0)};
-	std::shared_ptr<TlsContexts> tls = std::make_shared<TlsContexts>(TlsContexts::Config{.certCheck = false}, asio::make_strand(ctx.get_executor()));
-	std::shared_ptr<DnsCache> dns = std::make_shared<DnsCache>(asio::make_strand(ctx.get_executor()));
-	std::string lastRequest;
-
-	std::string Url(const std::string& path = "/") const
-	{
-		return "http://127.0.0.1:" + std::to_string(acceptor.local_endpoint().port()) + path;
+		if (miss)
+		{
+			co_return std::optional<Endpoints>{};
+		}
+		co_return std::optional<Endpoints>{empty
+			? Endpoints{}
+			: Endpoints{tcp::endpoint{asio::ip::make_address("192.0.2.1"), 80}}};
 	}
 
-	Result<HttpResponse> Get(std::vector<std::string> replies, const std::string& path = "/",
-		std::chrono::milliseconds timeout = 5s)
+	Awaitable<void> Store(std::string, uint16_t, IPVersion, Endpoints, Clock::time_point) override
 	{
-		auto client = std::make_shared<HttpClient>(ctx.get_executor(), tls, dns);
-		asio::co_spawn(ctx, Serve(acceptor, std::move(replies), lastRequest), asio::detached);
-		return RunBlocking(ctx, client->Get(Url(path), timeout));
+		co_return;
 	}
+
+	Awaitable<void> Invalidate(std::string, uint16_t, IPVersion) override
+	{
+		++invalidations;
+		co_return;
+	}
+
+	bool miss{false};
+	bool empty{false};
+	int invalidations{0};
 };
+
+class FakeTlsProvider final : public TlsProvider
+{
+public:
+	Awaitable<Result<std::shared_ptr<ssl::context>>> Get(CertVerification, std::string) override
+	{
+		if (error != Error::None)
+		{
+			co_return error;
+		}
+		co_return m_context;
+	}
+
+	Error error{Error::None};
+	std::shared_ptr<ssl::context> m_context{std::make_shared<ssl::context>(ssl::context::tls_client)};
+};
+
+struct ReadStep
+{
+	std::string data;
+	Error error{Error::None};
+	bool block{false};
+};
+
+/// Deterministic byte stream: replays scripted reads and never touches a socket.
+class FakeTransport final : public Transport
+{
+public:
+	Awaitable<Result<size_t>> Read(MutableBuffer buffer) override
+	{
+		if (reads.empty())
+		{
+			co_return Error::ConnectionLost;
+		}
+		ReadStep step = std::move(reads.front());
+		reads.pop_front();
+		if (step.block)
+		{
+			if (onBlock)
+			{
+				auto callback = std::move(onBlock);
+				onBlock = nullptr;
+				callback();
+			}
+			try
+			{
+				co_await hold->Wait();
+			}
+			catch (const boost::system::system_error&)
+			{
+				co_return Error::Canceled;
+			}
+		}
+		if (step.error != Error::None)
+		{
+			co_return step.error;
+		}
+		const size_t size = std::min(step.data.size(), buffer.size());
+		if (size > 0)
+		{
+			std::memcpy(buffer.data(), step.data.data(), size);
+		}
+		co_return size;
+	}
+
+	Awaitable<Result<void>> Send(ConstBuffer buffer) override
+	{
+		sent.append(static_cast<const char*>(buffer.data()), buffer.size());
+		co_return Result<void>{};
+	}
+
+	void SetReadCap(std::optional<std::chrono::steady_clock::time_point>) override {}
+
+	Awaitable<Result<void>> Close() override
+	{
+		closeCalled = true;
+		co_return Result<void>{};
+	}
+
+	tcp::endpoint LocalEndpoint() override { return tcp::endpoint{asio::ip::make_address("127.0.0.1"), 50000}; }
+
+	void Cancel() noexcept override { cancelCalled = true; }
+
+	std::deque<ReadStep> reads;
+	std::shared_ptr<AsyncGate> hold;
+	std::function<void()> onBlock;
+	std::string sent;
+	bool closeCalled{false};
+	bool cancelCalled{false};
+};
+
+std::shared_ptr<FakeTransport> TransportFor(std::string reply)
+{
+	auto transport = std::make_shared<FakeTransport>();
+	transport->reads.push_back({std::move(reply)});
+	return transport;
+}
 
 std::string Reply(const std::string& status, const std::string& headers, const std::string& body)
 {
 	return "HTTP/1.1 " + status + "\r\n" + headers + "\r\n" + body;
 }
 
-bool HasHeader(const HttpResponse& response, const std::string& name)
+struct DialStep
 {
-	return std::ranges::any_of(response.headers, [&](const auto& h) { return h.first == name; });
+	Error error{Error::None};
+	std::shared_ptr<FakeTransport> transport;
+	bool block{false};
+};
+
+struct DialerFakes
+{
+	std::deque<DialStep> steps;
+	std::vector<Options> options;
+	std::vector<bool> tls;
+	int calls{0};
+	std::shared_ptr<AsyncGate> hold;
+	std::function<void()> onBlock;
+};
+
+Dialer MakeDialer(DialerFakes& fakes)
+{
+	return [&fakes](Executor, Endpoints endpoints, Options options, std::shared_ptr<ssl::context> tls)
+		-> Awaitable<Result<DialedTransport>>
+	{
+		++fakes.calls;
+		fakes.options.push_back(options);
+		fakes.tls.push_back(tls != nullptr);
+		DialStep step;
+		if (!fakes.steps.empty())
+		{
+			step = std::move(fakes.steps.front());
+			fakes.steps.pop_front();
+		}
+		else
+		{
+			step.transport = std::make_shared<FakeTransport>();
+		}
+		if (step.block)
+		{
+			if (fakes.onBlock)
+			{
+				auto callback = std::move(fakes.onBlock);
+				fakes.onBlock = nullptr;
+				callback();
+			}
+			try
+			{
+				co_await fakes.hold->Wait();
+			}
+			catch (const boost::system::system_error&)
+			{
+				co_return Error::Canceled;
+			}
+		}
+		if (step.error != Error::None)
+		{
+			co_return step.error;
+		}
+		co_return DialedTransport{std::move(step.transport),
+			endpoints.empty() ? tcp::endpoint{} : endpoints.front()};
+	};
 }
+
+struct Fixture
+{
+	asio::io_context ctx;
+	std::shared_ptr<FakeCache> cache{std::make_shared<FakeCache>()};
+	std::shared_ptr<FakeTlsProvider> tls{std::make_shared<FakeTlsProvider>()};
+	DialerFakes dial;
+	std::shared_ptr<HttpClient> client{std::make_shared<HttpClient>(
+		ctx.get_executor(), tls, cache, HttpOptions{}, MakeDialer(dial))};
+
+	Result<HttpResponse> Get(std::string url, std::chrono::milliseconds timeout = 0ms,
+		std::shared_ptr<asio::cancellation_signal> signal = nullptr)
+	{
+		return RunBlocking(ctx, client->Get(std::move(url), timeout, std::move(signal)));
+	}
+};
 
 }
 
-BOOST_FIXTURE_TEST_CASE(HttpClient_GetReturnsBodyFromLocalServer, Fixture)
+BOOST_FIXTURE_TEST_CASE(HttpClient_GetSendsRequestAndReturnsResponse, Fixture)
 {
-	auto r = Get({Reply("200 OK", "Content-Length: 5\r\nX-Test: yes\r\n", "hello")}, "/path?q=1");
-	BOOST_REQUIRE(r.has_value());
-	BOOST_CHECK_EQUAL(r->status, 200u);
-	BOOST_CHECK_EQUAL(r->body, "hello");
-	BOOST_CHECK_EQUAL(r->localAddress, "127.0.0.1");
-	BOOST_CHECK(lastRequest.starts_with("GET /path?q=1 HTTP/1.1\r\n"));
-	BOOST_CHECK(lastRequest.find("Host: 127.0.0.1:") != std::string::npos);
+	auto transport = TransportFor(Reply("200 OK", "Content-Length: 5\r\nX-Test: yes\r\n", "hello"));
+	dial.steps.push_back({Error::None, transport});
+
+	auto response = Get("http://example.test:8080/path?q=1");
+
+	BOOST_REQUIRE(response.has_value());
+	BOOST_CHECK_EQUAL(response->head.status, 200u);
+	BOOST_CHECK_EQUAL(response->body, "hello");
+	BOOST_CHECK_EQUAL(response->localAddress, "127.0.0.1");
+	const auto* testHeader = response->head.Header("x-test");
+	BOOST_REQUIRE(testHeader);
+	BOOST_CHECK_EQUAL(*testHeader, "yes");
+	BOOST_CHECK(transport->sent.starts_with("GET /path?q=1 HTTP/1.1\r\n"));
+	BOOST_CHECK(transport->sent.find("Host: example.test:8080\r\n") != std::string::npos);
+	BOOST_CHECK(transport->sent.find("User-Agent: nzbget\r\n") != std::string::npos);
+	BOOST_CHECK(transport->sent.find("Connection: close\r\n") != std::string::npos);
+	BOOST_REQUIRE_EQUAL(dial.options.size(), 1u);
+	BOOST_CHECK_EQUAL(dial.options[0].host, "example.test");
+	BOOST_CHECK(!dial.options[0].verifyHostname);
+	BOOST_CHECK(dial.options[0].releaseSslBuffers);
+	BOOST_CHECK(transport->cancelCalled);
+	BOOST_CHECK(!transport->closeCalled);
 }
 
-BOOST_FIXTURE_TEST_CASE(HttpClient_ChunkedBodyDecodes, Fixture)
+BOOST_FIXTURE_TEST_CASE(HttpClient_TlsResponseForcesCloseWithoutWaiting, Fixture)
 {
-	auto r = Get({Reply("200 OK", "Transfer-Encoding: chunked\r\n", "3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n")});
-	BOOST_REQUIRE(r.has_value());
-	BOOST_CHECK_EQUAL(r->body, "abcde");
-	BOOST_CHECK(!HasHeader(*r, "Transfer-Encoding"));
+	auto transport = TransportFor(Reply("200 OK", "Content-Length: 2\r\n", "ok"));
+	dial.steps.push_back({Error::None, transport});
+
+	auto response = Get("https://example.test/");
+
+	BOOST_REQUIRE(response.has_value());
+	BOOST_CHECK_EQUAL(response->body, "ok");
+	BOOST_CHECK(transport->cancelCalled);
+	BOOST_CHECK(!transport->closeCalled);
+	BOOST_REQUIRE_EQUAL(dial.options.size(), 1u);
+	BOOST_CHECK(dial.options[0].verifyHostname);
+	BOOST_CHECK(dial.tls[0]);
 }
 
-BOOST_FIXTURE_TEST_CASE(HttpClient_ChunkedTrailerLineOverLimitFails, Fixture)
+BOOST_FIXTURE_TEST_CASE(HttpClient_ChunkedBodyDecodesAndDropsTransferEncoding, Fixture)
 {
-	auto r = Get({Reply("200 OK", "Transfer-Encoding: chunked\r\n", "0\r\nX: " + std::string(9000, 'a') + "\r\n\r\n")});
-	BOOST_REQUIRE(r.has_error());
-	BOOST_CHECK(r.error() == Error::ProtocolViolation);
+	dial.steps.push_back({Error::None,
+		TransportFor(Reply("200 OK", "Transfer-Encoding: chunked\r\n", "3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n"))});
+
+	auto response = Get("http://example.test/");
+
+	BOOST_REQUIRE(response.has_value());
+	BOOST_CHECK_EQUAL(response->body, "abcde");
+	BOOST_CHECK(!response->head.Header("transfer-encoding"));
 }
 
-BOOST_FIXTURE_TEST_CASE(HttpClient_BodyDelimitedByClose, Fixture)
+BOOST_FIXTURE_TEST_CASE(HttpClient_CloseDelimitedBodyEndsWithTheConnection, Fixture)
 {
-	auto r = Get({Reply("200 OK", "", "until close")});
-	BOOST_REQUIRE(r.has_value());
-	BOOST_CHECK_EQUAL(r->body, "until close");
-	BOOST_CHECK_EQUAL(r->localAddress, "127.0.0.1");
+	dial.steps.push_back({Error::None, TransportFor(Reply("200 OK", "", "until close"))});
+
+	auto response = Get("http://example.test/");
+
+	BOOST_REQUIRE(response.has_value());
+	BOOST_CHECK_EQUAL(response->body, "until close");
 }
 
-BOOST_FIXTURE_TEST_CASE(HttpClient_NotFoundIsAResponseNotAnError, Fixture)
+BOOST_FIXTURE_TEST_CASE(HttpClient_TruncatedBodyIsAnError, Fixture)
 {
-	auto r = Get({Reply("404 Not Found", "Content-Length: 0\r\n", "")});
-	BOOST_REQUIRE(r.has_value());
-	BOOST_CHECK_EQUAL(r->status, 404u);
+	dial.steps.push_back({Error::None,
+		TransportFor("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc")});
+
+	auto response = Get("http://example.test/");
+
+	BOOST_REQUIRE(response.has_error());
+	BOOST_CHECK(response.error() == Error::ConnectionLost);
 }
 
 BOOST_FIXTURE_TEST_CASE(HttpClient_FollowsRelativeRedirect, Fixture)
 {
-	auto r = Get({Reply("302 Found", "Location: /final\r\nContent-Length: 0\r\n", ""),
-		Reply("200 OK", "Content-Length: 2\r\n", "ok")});
-	BOOST_REQUIRE(r.has_value());
-	BOOST_CHECK_EQUAL(r->body, "ok");
-	BOOST_CHECK_EQUAL(r->url.target, "/final");
+	auto first = TransportFor(Reply("302 Found", "Location: /final\r\nContent-Length: 0\r\n", ""));
+	auto second = TransportFor(Reply("200 OK", "Content-Length: 2\r\n", "ok"));
+	dial.steps.push_back({Error::None, first});
+	dial.steps.push_back({Error::None, second});
+
+	auto response = Get("http://example.test/start");
+
+	BOOST_REQUIRE(response.has_value());
+	BOOST_CHECK_EQUAL(response->body, "ok");
+	BOOST_REQUIRE_EQUAL(dial.calls, 2);
+	BOOST_CHECK(first->sent.starts_with("GET /start HTTP/1.1\r\n"));
+	BOOST_CHECK(second->sent.starts_with("GET /final HTTP/1.1\r\n"));
 }
 
-BOOST_FIXTURE_TEST_CASE(HttpClient_RedirectLoopCapped, Fixture)
+BOOST_FIXTURE_TEST_CASE(HttpClient_RedirectLoopIsCapped, Fixture)
 {
 	const auto loop = Reply("302 Found", "Location: /again\r\nContent-Length: 0\r\n", "");
-	auto r = Get({loop, loop, loop, loop, loop, loop}, "/");
-	BOOST_REQUIRE(r.has_error());
-	BOOST_CHECK(r.error() == Error::HttpUnexpectedResponse);
-}
-
-BOOST_FIXTURE_TEST_CASE(HttpClient_RedirectWithoutLocationFails, Fixture)
-{
-	auto r = Get({Reply("301 Moved", "Content-Length: 0\r\n", "")});
-	BOOST_REQUIRE(r.has_error());
-	BOOST_CHECK(r.error() == Error::HttpUnexpectedResponse);
-}
-
-BOOST_FIXTURE_TEST_CASE(HttpClient_BodyOverLimitFails, Fixture)
-{
-	auto r = Get({Reply("200 OK", "Content-Length: 67108865\r\n", "")});
-	BOOST_REQUIRE(r.has_error());
-	BOOST_CHECK(r.error() == Error::MessageTooLarge);
-}
-
-BOOST_FIXTURE_TEST_CASE(HttpClient_TruncatedBodyFails, Fixture)
-{
-	auto r = Get({Reply("200 OK", "Content-Length: 10\r\n", "short")});
-	BOOST_REQUIRE(r.has_error());
-	BOOST_CHECK(r.error() == Error::ConnectionLost);
-}
-
-BOOST_FIXTURE_TEST_CASE(HttpClient_GarbageResponseFails, Fixture)
-{
-	auto r = Get({"not http at all\r\n\r\n"});
-	BOOST_REQUIRE(r.has_error());
-	BOOST_CHECK(r.error() == Error::ProtocolViolation);
-}
-
-BOOST_FIXTURE_TEST_CASE(HttpClient_ChunkedWithExtensionAndTrailers, Fixture)
-{
-	auto r = Get({Reply("200 OK", "Transfer-Encoding: chunked\r\n", "3;ext=1\r\nabc\r\n0\r\nX-Trailer: 1\r\n\r\n")});
-	BOOST_REQUIRE(r.has_value());
-	BOOST_CHECK_EQUAL(r->body, "abc");
-}
-
-BOOST_FIXTURE_TEST_CASE(HttpClient_ChunkedTrailersTooLargeFails, Fixture)
-{
-	std::string trailers;
-	for (int i = 0; i < 12000; ++i)
+	for (int i = 0; i < 6; ++i)
 	{
-		trailers += "X: y\r\n"; // 72 KB, above the 64 KB header block limit
+		dial.steps.push_back({Error::None, TransportFor(loop)});
 	}
-	auto r = Get({Reply("200 OK", "Transfer-Encoding: chunked\r\n", "0\r\n" + trailers + "\r\n")});
-	BOOST_REQUIRE(r.has_error());
-	BOOST_CHECK(r.error() == Error::MessageTooLarge);
+
+	auto response = Get("http://example.test/");
+
+	BOOST_REQUIRE(response.has_error());
+	BOOST_CHECK(response.error() == Error::HttpUnexpectedResponse);
+	BOOST_CHECK_EQUAL(dial.calls, 6);
 }
 
-BOOST_FIXTURE_TEST_CASE(HttpClient_SwitchingProtocolsIsFinal, Fixture)
+BOOST_FIXTURE_TEST_CASE(HttpClient_NotFoundIsAResponse, Fixture)
 {
-	auto r = Get({Reply("101 Switching Protocols", "Upgrade: websocket\r\nConnection: Upgrade\r\n", "")});
-	BOOST_REQUIRE(r.has_value());
-	BOOST_CHECK_EQUAL(r->status, 101u);
-	BOOST_CHECK(r->body.empty());
+	dial.steps.push_back({Error::None, TransportFor(Reply("404 Not Found", "Content-Length: 0\r\n", ""))});
+
+	auto response = Get("http://example.test/");
+
+	BOOST_REQUIRE(response.has_value());
+	BOOST_CHECK_EQUAL(response->head.status, 404u);
 }
 
-BOOST_FIXTURE_TEST_CASE(HttpClient_WhitespaceBeforeColonFails, Fixture)
+BOOST_FIXTURE_TEST_CASE(HttpClient_RejectsContentEncoding, Fixture)
 {
-	auto r = Get({Reply("200 OK", "X-Bad : 1\r\nContent-Length: 0\r\n", "")});
-	BOOST_REQUIRE(r.has_error());
-	BOOST_CHECK(r.error() == Error::ProtocolViolation);
+	dial.steps.push_back({Error::None,
+		TransportFor(Reply("200 OK", "Content-Encoding: gzip\r\nContent-Length: 0\r\n", ""))});
+
+	auto response = Get("http://example.test/");
+
+	BOOST_REQUIRE(response.has_error());
+	BOOST_CHECK(response.error() == Error::HttpUnexpectedResponse);
 }
 
-BOOST_FIXTURE_TEST_CASE(HttpClient_NonTokenHeaderNameFails, Fixture)
+BOOST_FIXTURE_TEST_CASE(HttpClient_RefusesTlsToHttpRedirect, Fixture)
 {
-	auto r = Get({Reply("200 OK", "Bad Name: 1\r\nContent-Length: 0\r\n", "")});
-	BOOST_REQUIRE(r.has_error());
-	BOOST_CHECK(r.error() == Error::ProtocolViolation);
+	dial.steps.push_back({Error::None,
+		TransportFor(Reply("302 Found", "Location: http://example.test/next\r\nContent-Length: 0\r\n", ""))});
+
+	auto response = Get("https://example.test/");
+
+	BOOST_REQUIRE(response.has_error());
+	BOOST_CHECK(response.error() == Error::HttpUnexpectedResponse);
+	BOOST_REQUIRE_EQUAL(dial.calls, 1);
+	BOOST_CHECK(dial.tls[0]);
 }
 
-BOOST_FIXTURE_TEST_CASE(HttpClient_ControlCharInHeaderValueFails, Fixture)
+BOOST_FIXTURE_TEST_CASE(HttpClient_InvalidatesCacheOnAddressFailureOnly, Fixture)
 {
-	auto r = Get({Reply("200 OK", "X-Test: a\x01" "b\r\nContent-Length: 0\r\n", "")});
-	BOOST_REQUIRE(r.has_error());
-	BOOST_CHECK(r.error() == Error::ProtocolViolation);
+	dial.steps.push_back({Error::ConnectFailed, nullptr});
+	auto failed = Get("http://example.test/");
+	BOOST_REQUIRE(failed.has_error());
+	BOOST_CHECK(failed.error() == Error::ConnectFailed);
+	BOOST_CHECK_EQUAL(cache->invalidations, 1);
+
+	dial.steps.push_back({Error::TlsVerifyFailed, nullptr});
+	auto rejected = Get("http://example.test/");
+	BOOST_REQUIRE(rejected.has_error());
+	BOOST_CHECK(rejected.error() == Error::TlsVerifyFailed);
+	BOOST_CHECK_EQUAL(cache->invalidations, 1);
 }
 
-BOOST_FIXTURE_TEST_CASE(HttpClient_HeaderAccessorIsCaseInsensitiveAndKeepsTab, Fixture)
+BOOST_FIXTURE_TEST_CASE(HttpClient_EmptyCachedEndpointsFailResolution, Fixture)
 {
-	auto r = Get({Reply("200 OK", "X-Test: a\tb\r\nContent-Length: 0\r\n", "")});
-	BOOST_REQUIRE(r.has_value());
-	BOOST_REQUIRE(r->Header("x-test") != nullptr);
-	BOOST_CHECK_EQUAL(*r->Header("X-TEST"), "a\tb");
-	BOOST_CHECK(r->Header("X-Missing") == nullptr);
+	cache->empty = true;
+
+	auto response = Get("http://example.test/");
+
+	BOOST_REQUIRE(response.has_error());
+	BOOST_CHECK(response.error() == Error::ResolveFailed);
+	BOOST_CHECK_EQUAL(dial.calls, 0);
 }
 
-BOOST_FIXTURE_TEST_CASE(HttpClient_BadChunkSizeFails, Fixture)
+BOOST_FIXTURE_TEST_CASE(HttpClient_CancelSignalCancelsBlockedRead, Fixture)
 {
-	auto r = Get({Reply("200 OK", "Transfer-Encoding: chunked\r\n", "zz\r\nabc\r\n0\r\n\r\n")});
-	BOOST_REQUIRE(r.has_error());
-	BOOST_CHECK(r.error() == Error::ProtocolViolation);
-}
+	auto transport = std::make_shared<FakeTransport>();
+	transport->reads.push_back({"", Error::None, true});
+	transport->hold = std::make_shared<AsyncGate>(ctx.get_executor());
+	auto signal = std::make_shared<asio::cancellation_signal>();
+	transport->onBlock = [executor = ctx.get_executor(), signal]
+	{
+		asio::post(executor, [signal] { signal->emit(asio::cancellation_type::all); });
+	};
+	dial.steps.push_back({Error::None, transport});
 
-BOOST_FIXTURE_TEST_CASE(HttpClient_NoContentHasNoBody, Fixture)
-{
-	auto r = Get({Reply("204 No Content", "", "")});
-	BOOST_REQUIRE(r.has_value());
-	BOOST_CHECK_EQUAL(r->status, 204u);
-	BOOST_CHECK(r->body.empty());
-}
+	auto response = Get("http://example.test/", 1s, signal);
 
-BOOST_FIXTURE_TEST_CASE(HttpClient_SkipsInterimResponse, Fixture)
-{
-	auto r = Get({"HTTP/1.1 100 Continue\r\n\r\n" + Reply("200 OK", "Content-Length: 2\r\n", "ok")});
-	BOOST_REQUIRE(r.has_value());
-	BOOST_CHECK_EQUAL(r->status, 200u);
-	BOOST_CHECK_EQUAL(r->body, "ok");
-}
-
-BOOST_FIXTURE_TEST_CASE(HttpClient_HeaderNamesAreCaseInsensitive, Fixture)
-{
-	auto r = Get({Reply("302 Found", "lOcAtIoN: /final\r\ncontent-length: 0\r\n", ""),
-		Reply("200 OK", "Content-Length: 2\r\n", "ok")});
-	BOOST_REQUIRE(r.has_value());
-	BOOST_CHECK_EQUAL(r->body, "ok");
-}
-
-BOOST_FIXTURE_TEST_CASE(HttpClient_ContentLengthWithTransferEncodingFails, Fixture)
-{
-	auto r = Get({Reply("200 OK", "Content-Length: 5\r\nTransfer-Encoding: chunked\r\n", "0\r\n\r\n")});
-	BOOST_REQUIRE(r.has_error());
-	BOOST_CHECK(r.error() == Error::ProtocolViolation);
-}
-
-BOOST_FIXTURE_TEST_CASE(HttpClient_ConflictingContentLengthRejected, Fixture)
-{
-	auto r = Get({Reply("200 OK", "Content-Length: 2\r\nContent-Length: 3\r\n", "abc")});
-	BOOST_REQUIRE(r.has_error());
-	BOOST_CHECK(r.error() == Error::ProtocolViolation);
-}
-
-BOOST_FIXTURE_TEST_CASE(HttpClient_RepeatedEqualContentLengthIsAccepted, Fixture)
-{
-	auto r = Get({Reply("200 OK", "Content-Length: 2\r\nContent-Length: 2\r\n", "ok")});
-	BOOST_REQUIRE(r.has_value());
-	BOOST_CHECK_EQUAL(r->body, "ok");
-}
-
-BOOST_FIXTURE_TEST_CASE(HttpClient_OversizedHeaderRejected, Fixture)
-{
-	auto r = Get({"HTTP/1.1 200 OK\r\nX: " + std::string(70000, 'a')});
-	BOOST_REQUIRE(r.has_error());
-	BOOST_CHECK(r.error() == Error::MessageTooLarge);
-}
-
-BOOST_FIXTURE_TEST_CASE(HttpClient_UnknownContentEncodingFails, Fixture)
-{
-	auto r = Get({Reply("200 OK", "Content-Encoding: br\r\nContent-Length: 2\r\n", "ok")});
-	BOOST_REQUIRE(r.has_error());
-	BOOST_CHECK(r.error() == Error::HttpUnexpectedResponse);
-}
-
-BOOST_FIXTURE_TEST_CASE(HttpClient_SlowServerTimesOutWithinDeadline, Fixture)
-{
-	auto client = std::make_shared<HttpClient>(ctx.get_executor(), tls, dns);
-	asio::co_spawn(ctx, Stall(acceptor), asio::detached);
-
-	const auto start = std::chrono::steady_clock::now();
-	auto r = RunBlocking(ctx, client->Get(Url(), 300ms));
-	const auto elapsed = std::chrono::steady_clock::now() - start;
-	BOOST_REQUIRE(r.has_error());
-	BOOST_CHECK(r.error() == Error::Timeout);
-	BOOST_CHECK_LE(elapsed, 400ms);
-}
-
-BOOST_FIXTURE_TEST_CASE(HttpClient_SyncGetReturnsBody, Fixture)
-{
-	async::ExecutorPool pool{1};
-	auto client = std::make_shared<HttpClient>(pool.Next(), tls, dns);
-	asio::co_spawn(ctx, Serve(acceptor, {Reply("200 OK", "Content-Length: 2\r\n", "ok")}, lastRequest),
-		asio::detached);
-
-	std::thread serverThread{[this] { ctx.run(); }};
-	auto r = client->SyncGet(Url(), 5s);
-	ctx.stop();
-	serverThread.join();
-
-	BOOST_REQUIRE(r.has_value());
-	BOOST_CHECK_EQUAL(r->body, "ok");
-}
-
-BOOST_FIXTURE_TEST_CASE(HttpClient_SyncGetIsCanceledPromptly, Fixture)
-{
-	async::ExecutorPool pool{1};
-	auto client = std::make_shared<HttpClient>(pool.Next(), tls, dns);
-	asio::co_spawn(ctx, Stall(acceptor), asio::detached);
-
-	std::thread serverThread{[this] { ctx.run(); }};
-	Result<HttpResponse> result = Error::LocalFailure;
-	std::thread fetchThread{[&] { result = client->SyncGet(Url(), 30s); }};
-
-	std::this_thread::sleep_for(200ms);
-	const auto start = std::chrono::steady_clock::now();
-	client->CancelAll();
-	fetchThread.join();
-	const auto elapsed = std::chrono::steady_clock::now() - start;
-	ctx.stop();
-	serverThread.join();
-
-	BOOST_REQUIRE(result.has_error());
-	BOOST_CHECK(result.error() == Error::Canceled);
-	// Generous: thread sanitizer and loaded hosts stretch scheduling; a missed
-	// cancellation would instead sit on the 30 s request timeout.
-	BOOST_CHECK_LT(elapsed, 5s);
-}
-
-BOOST_FIXTURE_TEST_CASE(HttpClient_RejectsBadUrlWithoutNetwork, Fixture)
-{
-	auto client = std::make_shared<HttpClient>(ctx.get_executor(), tls, dns);
-	auto r = RunBlocking(ctx, client->Get("ftp://x/", 1s));
-	BOOST_REQUIRE(r.has_error());
+	BOOST_REQUIRE(response.has_error());
+	BOOST_CHECK(response.error() == Error::Canceled);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

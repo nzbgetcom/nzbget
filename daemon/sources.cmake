@@ -4,18 +4,21 @@ target_sources(libnzbget PRIVATE
 	${CMAKE_SOURCE_DIR}/daemon/disk/OpenFiles.cpp
 	${CMAKE_SOURCE_DIR}/daemon/disk/PositionalFile.cpp
 
+	${CMAKE_SOURCE_DIR}/daemon/network/TcpTransport.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/TlsTransport.cpp
 	${CMAKE_SOURCE_DIR}/daemon/connect/Connection.cpp
 	${CMAKE_SOURCE_DIR}/daemon/connect/TlsSocket.cpp
 	${CMAKE_SOURCE_DIR}/daemon/connect/WebDownloader.cpp
 	${CMAKE_SOURCE_DIR}/daemon/connect/NetworkSpeedTest.cpp
 
-	${CMAKE_SOURCE_DIR}/daemon/network/Connection.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/nntp/LineReader.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/Url.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/Dial.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/StreamConnector.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/HostResolver.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/TlsContexts.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/DnsCache.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/EndpointSelector.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/http/Parser.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/http/HttpClient.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/NetworkComponent.cpp

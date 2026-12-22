@@ -120,7 +120,7 @@ using nntp_test::DecodeAtSourceStart;
 using nntp_test::Run;
 } // namespace
 
-BOOST_AUTO_TEST_SUITE(YencDecoderSuite)
+BOOST_AUTO_TEST_SUITE(NetworkTest)
 
 BOOST_AUTO_TEST_CASE(YencDecoder_RoundTripsSinglePartInSmallPieces)
 {

@@ -78,13 +78,13 @@ bool UuDecoder::IsUuBegin(std::string_view line)
 bool UuDecoder::IsUuBody(std::string_view line)
 {
 	line = StripEol(line);
-	if (line.size() < 2 || line.size() > 61)
+	if (line.size() < 2 || line.size() > MAX_ENCODED_LINE)
 	{
 		return false;
 	}
 
 	const int length = UuChar(line[0]);
-	if (length < 0 || length > 45)
+	if (length < 0 || length > static_cast<int>(MAX_DECODED_LINE))
 	{
 		return false;
 	}

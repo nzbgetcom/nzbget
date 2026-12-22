@@ -35,6 +35,7 @@ class UuDecoder final
 public:
 	static constexpr size_t MAX_LINE = 1024;
 	static constexpr size_t MAX_DECODED_LINE = 45;
+	static constexpr size_t MAX_ENCODED_LINE = 61; // the length char plus 60 encoded chars for 45 bytes
 
 	/// A whole encoded line must fit in dest. An in-place caller needs a window of at
 	/// least MAX_LINE and must keep the unconsumed tail between calls.

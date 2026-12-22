@@ -115,4 +115,91 @@ BOOST_AUTO_TEST_CASE(ReadBuffer_CommitBeyondCapacityIsClamped)
 	BOOST_CHECK_EQUAL(buffer.Pending().size(), ReadBuffer::CAPACITY);
 }
 
+
+BOOST_AUTO_TEST_CASE(ReadBuffer_StageClampedToConsumedGap)
+{
+	ReadBuffer buffer;
+	Append(buffer, "abcd");
+	buffer.Consume(2);
+	const std::span<char> staged = buffer.Stage(10);
+	BOOST_CHECK_EQUAL(staged.size(), 2u);
+	BOOST_CHECK_EQUAL(buffer.DecodeDest().size(), 2u);
+	BOOST_CHECK(Pending(buffer) == "cd");
+}
+
+BOOST_AUTO_TEST_CASE(ReadBuffer_StageBeforeConsumeStagesNothing)
+{
+	ReadBuffer buffer;
+	Append(buffer, "abcd");
+	BOOST_CHECK_EQUAL(buffer.Stage(2).size(), 0u);
+	BOOST_CHECK_EQUAL(buffer.DecodeDest().size(), 4u);
+}
+
+BOOST_AUTO_TEST_CASE(ReadBuffer_StageAccumulates)
+{
+	ReadBuffer buffer;
+	Append(buffer, "abcdef");
+	buffer.Consume(4);
+	const std::span<char> first = buffer.Stage(1);
+	const std::span<char> second = buffer.Stage(2);
+	BOOST_CHECK_EQUAL(first.size(), 1u);
+	BOOST_CHECK_EQUAL(second.size(), 2u);
+	BOOST_CHECK(second.data() == first.data() + 1);
+	BOOST_CHECK_EQUAL(buffer.DecodeDest().size(), 3u);
+}
+
+BOOST_AUTO_TEST_CASE(ReadBuffer_DecodeDestSpansStagedEndToEnd)
+{
+	ReadBuffer buffer;
+	Append(buffer, "abcd");
+	buffer.Consume(2);
+	buffer.Stage(1);
+	BOOST_CHECK_EQUAL(buffer.DecodeDest().size(), 3u);
+}
+
+BOOST_AUTO_TEST_CASE(ReadBuffer_PrepareDoesNotCompactWhileStaged)
+{
+	ReadBuffer buffer;
+	const std::string text(ReadBuffer::CAPACITY - 1000, 'x');
+	Append(buffer, text);
+	buffer.Consume(500);
+	const std::span<char> staged = buffer.Stage(100);
+	std::memset(staged.data(), 'S', staged.size());
+	BOOST_CHECK_EQUAL(buffer.Prepare().size(), 1000u);
+	BOOST_CHECK(Pending(buffer) == std::string_view(text).substr(500));
+	BOOST_CHECK(std::string_view(staged.data(), staged.size()) == std::string(100, 'S'));
+}
+
+BOOST_AUTO_TEST_CASE(ReadBuffer_CompactsOnlyWhenStagedIsReleased)
+{
+	ReadBuffer buffer;
+	const std::string text(ReadBuffer::CAPACITY - 1000, 'x');
+	Append(buffer, text);
+	buffer.Consume(500);
+	buffer.Stage(100);
+	buffer.ReleaseStaged();
+	BOOST_CHECK_EQUAL(buffer.Prepare().size(), 1500u);
+	BOOST_CHECK(Pending(buffer) == std::string_view(text).substr(500));
+}
+
+BOOST_AUTO_TEST_CASE(ReadBuffer_DrainedRawKeepsStaged)
+{
+	ReadBuffer buffer;
+	Append(buffer, "abcd");
+	buffer.Consume(4);
+	buffer.Stage(2);
+	BOOST_CHECK_EQUAL(buffer.Prepare().size(), ReadBuffer::CAPACITY - 4);
+	BOOST_CHECK_EQUAL(buffer.Pending().size(), 0u);
+}
+
+BOOST_AUTO_TEST_CASE(ReadBuffer_StagedFullBufferHasNoSpace)
+{
+	ReadBuffer buffer;
+	buffer.Commit(ReadBuffer::CAPACITY);
+	buffer.Consume(ReadBuffer::CAPACITY - 10);
+	buffer.Stage(5);
+	BOOST_CHECK_EQUAL(buffer.Prepare().size(), 0u);
+	BOOST_CHECK_EQUAL(buffer.Pending().size(), 10u);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

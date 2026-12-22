@@ -6,6 +6,7 @@
 #include <chrono>
 #include <future>
 #include <memory>
+#include <stdexcept>
 #include <thread>
 #include <utility>
 
@@ -62,6 +63,20 @@ BOOST_AUTO_TEST_CASE(WorkGate_PostCountedSkipsClosedGate)
 
 	BOOST_REQUIRE(markerRan.wait_for(std::chrono::seconds{2}) == std::future_status::ready);
 	BOOST_CHECK(!ran);
+}
+
+// A throwing handler still releases its ticket, so CloseAndWait does not hang, and the shard keeps running.
+BOOST_AUTO_TEST_CASE(WorkGate_PostCountedHandlerThrowStillReleasesTicket)
+{
+	ExecutorPool pool{1};
+	WorkGate gate;
+	PostCounted(gate, pool.Next(), [] { throw std::runtime_error("boom"); });
+
+	BOOST_CHECK_NO_THROW(gate.CloseAndWait());
+	std::promise<void> marker;
+	std::future<void> markerRan = marker.get_future();
+	asio::post(pool.Next(), [&marker] { marker.set_value(); });
+	BOOST_REQUIRE(markerRan.wait_for(std::chrono::seconds{2}) == std::future_status::ready);
 }
 
 BOOST_AUTO_TEST_CASE(WorkGate_CloseAndWaitBlocksWhileTicketLives)

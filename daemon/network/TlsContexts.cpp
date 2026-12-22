@@ -22,6 +22,8 @@
 #include "TlsContexts.h"
 #include "Log.h"
 
+#include <algorithm>
+
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 
@@ -80,17 +82,50 @@ std::shared_ptr<ssl::context> BuildContext(X509_STORE* store, bool verify)
 {
 	auto context = std::make_shared<ssl::context>(ssl::context::tls_client);
 	context->set_options(ssl::context::no_sslv3 | ssl::context::no_tlsv1 | ssl::context::no_tlsv1_1);
+	// Read several records from the input BIO per SSL_read instead of one per call.
+	SSL_CTX_set_read_ahead(context->native_handle(), 1);
 	ConfigureVerification(context->native_handle(), store, verify);
 	return context;
 }
 
 bool ApplyCipher(SSL_CTX* ctx, std::string_view cipher)
 {
-	const std::string name(cipher);
-	const bool tls13 = SSL_CTX_set_ciphersuites(ctx, name.c_str()) == 1;
-	const bool legacy = SSL_CTX_set_cipher_list(ctx, name.c_str()) == 1;
+	const bool tls13Accepted = SSL_CTX_set_ciphersuites(ctx, cipher.data()) == 1;
+	const bool legacyAccepted = SSL_CTX_set_cipher_list(ctx, cipher.data()) == 1;
 	ERR_clear_error();
-	return tls13 || legacy;
+	if (!tls13Accepted && !legacyAccepted)
+	{
+		return false;
+	}
+
+	// LibreSSL also accepts TLS 1.3 suite names in a cipher list, so the names decide which protocol the list covers.
+	bool hasTls13 = false;
+	bool hasLegacy = false;
+	for (size_t pos = 0; pos <= cipher.size();)
+	{
+		const size_t end = std::min(cipher.find(':', pos), cipher.size());
+		const std::string_view name = cipher.substr(pos, end - pos);
+		if (name.starts_with("TLS_"))
+		{
+			hasTls13 = true;
+		}
+		else if (!name.empty())
+		{
+			hasLegacy = true;
+		}
+		pos = end + 1;
+	}
+
+	// A list with only one protocol's suites must still govern the handshake; otherwise the other version's defaults win.
+	if (hasLegacy && !hasTls13)
+	{
+		SSL_CTX_set_options(ctx, SSL_OP_NO_TLSv1_3);
+	}
+	else if (hasTls13 && !hasLegacy)
+	{
+		SSL_CTX_set_options(ctx, SSL_OP_NO_TLSv1_2);
+	}
+	return true;
 }
 
 }
@@ -143,7 +178,7 @@ Awaitable<Result<std::shared_ptr<ssl::context>>> TlsContexts::GetOnStrand(CertVe
 		co_return Error::TlsVerifyFailed;
 	}
 
-	Key key{verification, std::move(cipher)};
+	Key key{verify, std::move(cipher)};
 	if (auto it = m_contexts.find(key); it != m_contexts.end())
 	{
 		co_return it->second;

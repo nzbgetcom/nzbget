@@ -43,17 +43,22 @@ struct Line
 	std::string_view text;
 };
 
-/// Extracts one line from buffered data. Accepts LF and CRLF; a CR immediately
-/// before LF is stripped. On Complete the line and its terminator are consumed.
-/// On TooLong the buffer is consumed through the line's LF if it is buffered, otherwise entirely;
-/// in the latter case the rest of the line is still to come, so the caller must treat TooLong as fatal.
-/// The returned view is valid until the next ReadBuffer::Prepare().
+/// One line read from a connection. waited is true when the line was not buffered and needed a transport read.
+struct LineRead
+{
+	std::string_view line;
+	bool waited{false};
+};
+
+/// Extracts one line (LF or CRLF) from buffered data and consumes it with its terminator. TooLong consumes through the
+/// line's LF if buffered, otherwise everything, so the caller must treat it as fatal. The view is valid until the
+/// next ReadBuffer::Prepare().
 Line TakeLine(ReadBuffer& buffer, size_t maxLength);
 
 /// Reads one line from the connection, filling `buffer` as needed.
 /// ProtocolViolation when the line exceeds maxLength or no more input fits; ConnectionLost on EOF.
 /// ProtocolViolation is fatal for the stream: the rest of an over-long line is not skipped, so the caller closes it.
-Awaitable<Result<std::string_view>> ReadLine(Transport& transport, ReadBuffer& buffer, size_t maxLength);
+Awaitable<Result<LineRead>> ReadLine(Transport& transport, ReadBuffer& buffer, size_t maxLength);
 
 /// Appends one read to `buffer`. ProtocolViolation when the buffer is full; ConnectionLost on EOF.
 Awaitable<Result<void>> ReadMore(Transport& transport, ReadBuffer& buffer);

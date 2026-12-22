@@ -22,6 +22,7 @@
 #include <stdexcept>
 
 #include "ExecutorPool.h"
+#include "Log.h"
 
 using namespace async;
 
@@ -82,5 +83,18 @@ void ExecutorPool::Stop() noexcept
 
 void ExecutorPool::Run(size_t threadIndex)
 {
-	m_contexts[threadIndex]->run();
+	auto& context = *m_contexts[threadIndex];
+	for (;;)
+	{
+		try
+		{
+			context.run();
+			return;
+		}
+		catch (...)
+		{
+			// A throwing handler ended this run() pass; log and keep the shard alive for the remaining work.
+			error("Async executor %zu recovered from an unhandled exception", threadIndex);
+		}
+	}
 }

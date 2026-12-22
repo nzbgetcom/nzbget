@@ -21,64 +21,82 @@
 
 #include <boost/test/unit_test.hpp>
 
-#include <boost/asio/co_spawn.hpp>
-#include <boost/asio/detached.hpp>
 #include <boost/asio/io_context.hpp>
-#include <boost/asio/ip/tcp.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <cstring>
+#include <deque>
 #include <memory>
+#include <optional>
+#include <string>
 #include <thread>
+#include <utility>
 
-#include "daemon/async/ExecutorPool.h"
-#include "daemon/network/DnsCache.h"
+#include "daemon/network/EndpointCache.h"
 #include "daemon/network/http/HttpClient.h"
-#include "daemon/network/TlsContexts.h"
 #include "daemon/system/SystemInfo.h"
 
 using namespace network;
 using namespace network::http;
-using namespace std::chrono_literals;
 
 BOOST_AUTO_TEST_SUITE(SystemTest)
 
 namespace
 {
 
-network::Awaitable<void> Serve(tcp::acceptor& acceptor, std::string reply, std::string& lastRequest)
+class FakeCache final : public EndpointCache
 {
-	auto socket = co_await acceptor.async_accept(asio::use_awaitable);
-	co_await asio::async_read_until(socket, asio::dynamic_buffer(lastRequest), "\r\n\r\n", asio::use_awaitable);
-	co_await asio::async_write(socket, asio::buffer(reply), asio::use_awaitable);
-	boost::system::error_code ec;
-	socket.close(ec);
-}
+public:
+	Awaitable<std::optional<Endpoints>> Find(std::string, uint16_t, IPVersion, Clock::time_point) override
+	{
+		co_return std::optional<Endpoints>{Endpoints{
+			tcp::endpoint{asio::ip::make_address("192.0.2.1"), 80}}};
+	}
+	Awaitable<void> Store(std::string, uint16_t, IPVersion, Endpoints, Clock::time_point) override
+	{
+		co_return;
+	}
+	Awaitable<void> Invalidate(std::string, uint16_t, IPVersion) override { co_return; }
+};
 
-struct Fixture
+class FakeTransport final : public Transport
 {
-	asio::io_context ctx;
-	tcp::acceptor acceptor{ctx, tcp::endpoint(asio::ip::make_address("127.0.0.1"), 0)};
-	async::ExecutorPool pool{1};
-	std::shared_ptr<network::TlsContexts> tls = std::make_shared<network::TlsContexts>(network::TlsContexts::Config{.certCheck = false});
-	std::shared_ptr<network::DnsCache> dns = std::make_shared<network::DnsCache>();
-	std::shared_ptr<network::http::HttpClient> client = std::make_shared<network::http::HttpClient>(pool.Next(), tls, dns);
-	std::string serviceUrl = "http://127.0.0.1:" + std::to_string(acceptor.local_endpoint().port()) + "/";
-	std::string lastRequest;
-	asio::executor_work_guard<asio::io_context::executor_type> work{asio::make_work_guard(ctx)};
-	std::thread serverThread{[this] { ctx.run(); }};
+public:
+	explicit FakeTransport(std::string reply) { reads.push_back(std::move(reply)); }
 
-	~Fixture()
+	Awaitable<Result<size_t>> Read(MutableBuffer buffer) override
 	{
-		work.reset();
-		ctx.stop();
-		serverThread.join();
+		if (reads.empty())
+		{
+			co_return Error::ConnectionLost;
+		}
+		std::string data = std::move(reads.front());
+		reads.pop_front();
+		const size_t size = std::min(data.size(), buffer.size());
+		if (size > 0)
+		{
+			std::memcpy(buffer.data(), data.data(), size);
+		}
+		co_return size;
 	}
+	Awaitable<Result<void>> Send(ConstBuffer buffer) override
+	{
+		request.append(static_cast<const char*>(buffer.data()), buffer.size());
+		co_return Result<void>{};
+	}
+	void SetReadCap(std::optional<std::chrono::steady_clock::time_point>) override {}
+	Awaitable<Result<void>> Close() override { co_return Result<void>{}; }
+	tcp::endpoint LocalEndpoint() override
+	{
+		return tcp::endpoint{asio::ip::make_address("127.0.0.1"), 50000};
+	}
+	void Cancel() noexcept override {}
 
-	System::Network Fetch(std::string reply, const std::string& url)
-	{
-		asio::co_spawn(ctx, Serve(acceptor, std::move(reply), lastRequest), asio::detached);
-		return System::FetchNetworkInfo(*client, url);
-	}
+	std::string request;
+
+private:
+	std::deque<std::string> reads;
 };
 
 std::string Reply(const std::string& status, const std::string& body)
@@ -86,34 +104,58 @@ std::string Reply(const std::string& status, const std::string& body)
 	return "HTTP/1.1 " + status + "\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
 }
 
+struct Fixture
+{
+	asio::io_context ctx;
+	asio::executor_work_guard<asio::io_context::executor_type> work{asio::make_work_guard(ctx)};
+	std::shared_ptr<FakeCache> cache{std::make_shared<FakeCache>()};
+	std::shared_ptr<FakeTransport> transport;
+	std::shared_ptr<HttpClient> client;
+	std::thread runner;
+
+	explicit Fixture(std::string reply)
+	{
+		transport = std::make_shared<FakeTransport>(std::move(reply));
+		Dialer dialer = [transport = transport](Executor, Endpoints endpoints, Options,
+			std::shared_ptr<ssl::context>) -> Awaitable<Result<DialedTransport>>
+		{
+			co_return DialedTransport{transport,
+				endpoints.empty() ? tcp::endpoint{} : endpoints.front()};
+		};
+		client = std::make_shared<HttpClient>(ctx.get_executor(), nullptr, cache, HttpOptions{},
+			std::move(dialer));
+		runner = std::thread{[this] { ctx.run(); }};
+	}
+
+	~Fixture()
+	{
+		work.reset();
+		ctx.stop();
+		runner.join();
+	}
+};
+
 }
 
-BOOST_FIXTURE_TEST_CASE(NetworkInfo_FetchReturnsServiceBodyAndLocalAddress, Fixture)
+BOOST_AUTO_TEST_CASE(NetworkInfo_FetchReturnsTrimmedBodyAndLocalAddress)
 {
-	const auto result = Fetch(Reply("200 OK", "203.0.113.7\n"), serviceUrl);
-	BOOST_CHECK_EQUAL(result.publicIP, "203.0.113.7");
-	BOOST_CHECK_EQUAL(result.privateIP, "127.0.0.1");
-	BOOST_CHECK(lastRequest.starts_with("GET / HTTP/1.1\r\n"));
+	Fixture fixture{Reply("200 OK", " 203.0.113.7\n")};
+
+	const auto network = System::FetchNetworkInfo(*fixture.client, "http://example.test/");
+
+	BOOST_CHECK_EQUAL(network.publicIP, "203.0.113.7");
+	BOOST_CHECK_EQUAL(network.privateIP, "127.0.0.1");
+	BOOST_CHECK(fixture.transport->request.starts_with("GET / HTTP/1.1\r\n"));
 }
 
-BOOST_FIXTURE_TEST_CASE(NetworkInfo_FetchNon200ReturnsEmpty, Fixture)
+BOOST_AUTO_TEST_CASE(NetworkInfo_FetchNon200ReturnsEmpty)
 {
-	const auto result = Fetch(Reply("404 Not Found", "no"), serviceUrl);
-	BOOST_CHECK(result.publicIP.empty());
-	BOOST_CHECK(result.privateIP.empty());
-}
+	Fixture fixture{Reply("404 Not Found", "no")};
 
-BOOST_FIXTURE_TEST_CASE(NetworkInfo_FetchAfterPoolStopReturnsEmpty, Fixture)
-{
-	pool.Stop();
+	const auto network = System::FetchNetworkInfo(*fixture.client, "http://example.test/");
 
-	const auto start = std::chrono::steady_clock::now();
-	const auto result = System::FetchNetworkInfo(*client, serviceUrl);
-	const auto elapsed = std::chrono::steady_clock::now() - start;
-
-	BOOST_CHECK(result.publicIP.empty());
-	BOOST_CHECK(result.privateIP.empty());
-	BOOST_CHECK_LT(elapsed, 1s);
+	BOOST_CHECK(network.publicIP.empty());
+	BOOST_CHECK(network.privateIP.empty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

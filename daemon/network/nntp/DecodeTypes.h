@@ -30,6 +30,9 @@
 namespace network::nntp
 {
 
+/// Hard cap for one decoded article, independent of the NZB. Bounds memory per article.
+inline constexpr int64_t MAX_ARTICLE_BYTES = int64_t{16} << 20;
+
 enum class ArticleFormat
 {
 	Unknown,
@@ -60,6 +63,7 @@ struct ArticleMeta
 	uint32_t crc{0};
 	uint32_t calculatedCrc{0};
 	bool hasCrc{false};
+	bool multipart{false}; // =ybegin size= is the whole file only when this is false
 };
 
 /// One step of streaming decoding.

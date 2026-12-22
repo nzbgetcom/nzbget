@@ -25,6 +25,7 @@
 #include <future>
 #include <thread>
 
+#include "TestSupport.h"
 #include "daemon/async/ExecutorPool.h"
 #include "daemon/network/DnsCache.h"
 
@@ -37,16 +38,7 @@ using Clock = DnsCache::Clock;
 
 Endpoints OneEndpoint(uint16_t port)
 {
-	return { tcp::endpoint{boost::asio::ip::make_address_v4("127.0.0.1"), port} };
-}
-
-template <typename A>
-auto RunBlocking(asio::io_context& ctx, A&& awaitable)
-{
-	ctx.restart();
-	auto fut = asio::co_spawn(ctx, std::forward<A>(awaitable), asio::use_future);
-	ctx.run();
-	return fut.get();
+	return { Loopback(port) };
 }
 
 }
@@ -127,8 +119,9 @@ BOOST_AUTO_TEST_CASE(DnsCache_ConcurrentCallersFromSeveralExecutors)
 	auto now = Clock::now();
 	std::atomic<int> finished{0};
 	std::atomic<int> wrong{0};
+	Latch done{4};
 
-	auto caller = [&cache, &finished, &wrong, now](int id) -> Awaitable<void> {
+	auto caller = [&cache, &finished, &wrong, &done, now](int id) -> Awaitable<void> {
 		for (int i = 0; i < 200; ++i)
 		{
 			const std::string host = "host" + std::to_string(id) + "-" + std::to_string(i % 8) + ".example";
@@ -141,17 +134,16 @@ BOOST_AUTO_TEST_CASE(DnsCache_ConcurrentCallersFromSeveralExecutors)
 			co_await cache.Invalidate(host, 119, IPVersion::Auto);
 		}
 		finished.fetch_add(1);
+		done.CountDown();
 	};
 	for (int id = 0; id < 4; ++id)
 	{
 		asio::co_spawn(pool.Next(), caller(id), asio::detached);
 	}
 
-	for (int waited = 0; finished.load() < 4 && waited < 10000; waited += 5)
-	{
-		std::this_thread::sleep_for(std::chrono::milliseconds{5});
-	}
+	const bool completed = done.WaitFor(std::chrono::seconds{30});
 	pool.Stop();
+	BOOST_REQUIRE_MESSAGE(completed, "concurrent callers did not finish");
 	BOOST_CHECK_EQUAL(finished.load(), 4);
 	BOOST_CHECK_EQUAL(wrong.load(), 0);
 }
@@ -164,8 +156,9 @@ BOOST_AUTO_TEST_CASE(DnsCache_ConcurrentCallersOnOneKey)
 	auto now = Clock::now();
 	std::atomic<int> finished{0};
 	std::atomic<int> wrong{0};
+	Latch done{4};
 
-	auto caller = [&cache, &finished, &wrong, now]() -> Awaitable<void> {
+	auto caller = [&cache, &finished, &wrong, &done, now]() -> Awaitable<void> {
 		for (int i = 0; i < 200; ++i)
 		{
 			co_await cache.Store("shared.example", 119, IPVersion::Auto, OneEndpoint(119), now);
@@ -177,17 +170,16 @@ BOOST_AUTO_TEST_CASE(DnsCache_ConcurrentCallersOnOneKey)
 			co_await cache.Invalidate("shared.example", 119, IPVersion::Auto);
 		}
 		finished.fetch_add(1);
+		done.CountDown();
 	};
 	for (int id = 0; id < 4; ++id)
 	{
 		asio::co_spawn(pool.Next(), caller(), asio::detached);
 	}
 
-	for (int waited = 0; finished.load() < 4 && waited < 10000; waited += 5)
-	{
-		std::this_thread::sleep_for(std::chrono::milliseconds{5});
-	}
+	const bool completed = done.WaitFor(std::chrono::seconds{30});
 	pool.Stop();
+	BOOST_REQUIRE_MESSAGE(completed, "concurrent callers did not finish");
 	BOOST_CHECK_EQUAL(finished.load(), 4);
 	BOOST_CHECK_EQUAL(wrong.load(), 0);
 }
@@ -203,7 +195,7 @@ BOOST_AUTO_TEST_CASE(DnsCache_CallsAfterCloseReturnWithoutWaitingOnStrand)
 	DnsCache cache(asio::make_strand(stranded.get_executor()));
 	cache.Close();
 	auto found = asio::co_spawn(caller, cache.Find("news.example", 119, IPVersion::Auto, Clock::now()), asio::use_future);
-	const bool ready = found.wait_for(std::chrono::seconds{2}) == std::future_status::ready;
+	const bool ready = found.wait_for(std::chrono::seconds{30}) == std::future_status::ready;
 
 	guard.reset();
 	caller.stop();

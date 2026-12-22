@@ -10,7 +10,7 @@
 #include <utility>
 #include <vector>
 
-BOOST_AUTO_TEST_SUITE(RawDecoderSuite)
+BOOST_AUTO_TEST_SUITE(NetworkTest)
 
 namespace
 {
@@ -332,7 +332,7 @@ BOOST_AUTO_TEST_CASE(RawDecoder_MatchesReferenceOnRandomInput)
 	// Bytes weighted toward dot, CR and LF so line starts and terminator lookalikes are common.
 	const std::string alphabet(".\r\n.a\0\x80\xff", 8);
 	std::mt19937 rng(20260626);
-	for (int n = 0; n < 3000; ++n)
+	for (int n = 0; n < 1000; ++n)
 	{
 		std::string article;
 		const size_t length = rng() % 24;

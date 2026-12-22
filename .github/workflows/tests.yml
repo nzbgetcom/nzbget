@@ -182,7 +182,7 @@ jobs:
         cd build
         cmake .. -DENABLE_CCACHE=OFF -DBUILD_ONLY_TESTS=ON -DCURSES_INCLUDE_PATH=/usr/include -DBUILD_BOOST_FROM_SOURCE=ON
         cmake --build . --config Release -j 4
-        ctest -C Release
+        ctest -C Release --output-on-failure
 
     - name: Upload test artifacts
       uses: actions/upload-artifact@v7
@@ -213,7 +213,7 @@ jobs:
         cd build
         cmake .. -DBUILD_ONLY_TESTS=ON -DCURSES_INCLUDE_PATH=/usr/include -DBUILD_BOOST_FROM_SOURCE=ON
         cmake --build . --config Release -j 4
-        ctest -C Release
+        ctest -C Release --output-on-failure
 
     - name: Upload test artifacts
       uses: actions/upload-artifact@v7

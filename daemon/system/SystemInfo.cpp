@@ -59,7 +59,7 @@ namespace System
 			}
 
 			const auto& response = result.value();
-			const network::Error status = network::FromHttpStatus(response.status);
+			const network::Error status = network::FromHttpStatus(response.head.status);
 			if (status != network::Error::None)
 			{
 				error("Failed to get public and private IP: %s", network::ToString(status).data());
