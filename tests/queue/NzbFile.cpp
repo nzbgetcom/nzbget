@@ -412,6 +412,34 @@ namespace
 	{
 		return nzbInfo.GetFileList()->at(0).get();
 	}
+
+	// One single-segment <file> per subject; an empty one leaves the attribute out.
+	std::unique_ptr<NzbInfo> ParseSubjects(const std::vector<std::string>& subjects)
+	{
+		const fs::path tempNzb = fs::temp_directory_path() / "nzbget_test_subjects.nzb";
+		{
+			std::ofstream out(tempNzb.string());
+			out << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+			    << "<nzb xmlns=\"http://www.newzbin.com/DTD/2003/nzb\">\n";
+			int id = 0;
+			for (const std::string& subject : subjects)
+			{
+				out << "<file poster=\"poster@test.com\" date=\"1335508618\"";
+				if (!subject.empty()) out << " subject=\"" << *WebUtil::XmlEncode(subject.c_str()) << "\"";
+				out << ">\n"
+				    << "<groups><group>alt.binaries.test</group></groups>\n"
+				    << "<segments><segment bytes=\"100\" number=\"1\">msg" << id++ << "@test</segment></segments>\n"
+				    << "</file>\n";
+			}
+			out << "</nzb>\n";
+		}
+
+		NzbFile nzbFile(tempNzb.string().c_str(), "");
+		bool parsed = nzbFile.Parse();
+		fs::remove(tempNzb);
+		BOOST_REQUIRE(parsed);
+		return nzbFile.DetachNzbInfo();
+	}
 }
 
 // An invalid <segment> is skipped with a warning; the NZB still parses and the skipped segment counts as a missed
@@ -590,6 +618,100 @@ BOOST_AUTO_TEST_CASE(NzbSegmentGapsKeepExistingCounts)
 	BOOST_CHECK_EQUAL(fileInfo->GetTotalArticles(), 3);
 	BOOST_CHECK_EQUAL(fileInfo->GetMissedArticles(), 1);
 	BOOST_CHECK_EQUAL(fileInfo->GetSize(), int64(300));
+}
+
+// Equal names closed by a quote come from the poster: they are kept, the rest of the NZB is not renamed.
+BOOST_AUTO_TEST_CASE(NzbFileDuplicateDelimitedNamesAreKept)
+{
+	auto nzbInfo = ParseSubjects({
+		"Show [tag].mp4\" - yEnc (1/1)",
+		"Show [tag].mp4\" - yEnc (1/2)",
+		"Show [tag].mp4\" - yEnc (1/3)",
+		"[4/4] \"Other.mkv\" yEnc (1/1)"});
+	BOOST_CHECK(nzbInfo->GetManyDupeFiles());
+	BOOST_REQUIRE_EQUAL(nzbInfo->GetFileList()->size(), 4U);
+	for (int i = 0; i < 3; ++i)
+	{
+		BOOST_CHECK_EQUAL(std::string(nzbInfo->GetFileList()->at(i)->GetFilename()), "Show [tag].mp4");
+	}
+	BOOST_CHECK_EQUAL(std::string(nzbInfo->GetFileList()->at(3)->GetFilename()), "Other.mkv");
+}
+
+// Equal names guessed from unquoted subjects mean the guess was wrong: the subjects are used instead.
+BOOST_AUTO_TEST_CASE(NzbFileDuplicateGuessedNamesFallBackToSubjects)
+{
+	auto nzbInfo = ParseSubjects({
+		"Show - Episode One - Final Cut.mkv yEnc",
+		"Show - Episode Two - Final Cut.mkv yEnc",
+		"Show - Episode Three - Final Cut.mkv yEnc"});
+	BOOST_CHECK(nzbInfo->GetManyDupeFiles());
+	BOOST_REQUIRE_EQUAL(nzbInfo->GetFileList()->size(), 3U);
+	BOOST_CHECK_EQUAL(std::string(nzbInfo->GetFileList()->at(0)->GetFilename()), "Show - Episode One - Final Cut.mkv yEnc");
+	BOOST_CHECK_EQUAL(std::string(nzbInfo->GetFileList()->at(1)->GetFilename()), "Show - Episode Two - Final Cut.mkv yEnc");
+}
+
+// Without a subject a file is named after the nzb-file; if that makes names collide, after its internal id.
+BOOST_AUTO_TEST_CASE(NzbFileWithoutSubject)
+{
+	auto single = ParseSubjects({""});
+	BOOST_CHECK(std::string(FirstFile(*single)->GetFilename()).ends_with("nzbget_test_subjects.nzb"));
+
+	auto several = ParseSubjects({"", "", ""});
+	BOOST_CHECK(!several->GetManyDupeFiles());
+	for (const auto& fileInfo : *several->GetFileList())
+	{
+		BOOST_CHECK_EQUAL(std::string(fileInfo->GetFilename()), std::to_string(fileInfo->GetId()));
+	}
+}
+
+// Pins the hashes so that unintended changes to parsing or hashing show up. The hashes are computed from the parsed
+// filenames, so a change in parsing changes them and the duplicate detection of stored entries stops matching.
+BOOST_AUTO_TEST_CASE(NzbFileContentHashesAreStable)
+{
+	struct OptionsOverride
+	{
+		Options* previous = g_Options;
+		Options::CmdOptList cmdOpts{"SevenZipCmd=7z", "UnrarCmd=unrar", "ParIgnoreExt=.sfv, .nzb, .nfo"};
+		std::unique_ptr<Options> options = std::make_unique<Options>(&cmdOpts, nullptr);
+		~OptionsOverride() { options.reset(); g_Options = previous; }
+	} optionsOverride;
+	g_Options = optionsOverride.options.get();
+
+	struct Case { const char* name; std::vector<std::string> subjects; uint32 full; uint32 filtered; };
+	const Case cases[] = {
+		{"lone_quote", {
+			"[1/6] \"Zeta.mkv\" yEnc (1/1)",
+			"[2/6] \"Info.nfo\" yEnc (1/1)",
+			"Show [tag].mp4\" - yEnc (1/2)",
+			"Show [tag].mp4\" - yEnc (1/3)",
+			"Show [tag].mp4\" - yEnc (1/4)",
+			"Show [tag].nfo\" - yEnc (1/1)",
+			"Show [tag].par2\" - yEnc (1/1)"}, 1886780789u, 2636239846u},
+		{"quoted_duplicates", {
+			"\"same.bin\" yEnc (1/1)",
+			"\"same.bin\" yEnc (1/2)",
+			"\"same.bin\" yEnc (1/3)",
+			"\"aaa.bin\" yEnc (1/1)",
+			"\"zzz.nfo\" yEnc (1/1)"}, 4127847915u, 1888396499u},
+		{"equal_names", {
+			"[1/8] \"a.rar\"", "[2/8] \"b.rar\"", "[3/8] \"c.rar\"", "[4/8] \"d.rar\"",
+			"[5/8] \"d.rar\"", "[6/8] \"c.rar\"", "[7/8] \"b.rar\"", "[8/8] \"a.rar\""}, 2293424664u, 2293424664u},
+		{"unquoted", {
+			"Show - Episode One - Final Cut.mkv yEnc (1/1)",
+			"Singer - [04/25] - Sweetest Somebody (I Know).flac",
+			"Bla [Now it's done.exe]",
+			"Subject [02/30] - \"\"Part.nzb\"\" yEnc",
+			"[PRiVATE]-[WtFnZb]-[24]-[filename] - \"\" yEnc (2/12345)"}, 1057551050u, 3627951079u},
+	};
+
+	for (const Case& c : cases)
+	{
+		auto nzbInfo = ParseSubjects(c.subjects);
+		BOOST_CHECK_MESSAGE(nzbInfo->GetFullContentHash() == c.full,
+			c.name << " full " << nzbInfo->GetFullContentHash() << "u");
+		BOOST_CHECK_MESSAGE(nzbInfo->GetFilteredContentHash() == c.filtered,
+			c.name << " filtered " << nzbInfo->GetFilteredContentHash() << "u");
+	}
 }
 
 BOOST_AUTO_TEST_SUITE_END()

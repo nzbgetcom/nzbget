@@ -44,6 +44,8 @@ namespace FileTypes
 	bool IsGenericDiscImageExt(std::string_view ext);
 	bool IsClutterDir(std::string_view dirname);
 	bool IsClutterFile(std::string_view filename);
+	bool IsPar2Ext(std::string_view ext);
+	bool IsSfvExt(std::string_view ext);
 	bool IsParityExt(std::string_view ext);
 	bool IsVideoExt(std::string_view ext);
 	bool IsAudioExt(std::string_view ext);
@@ -56,6 +58,8 @@ namespace FileTypes
 	bool IsRarFile(std::string_view filename);
 	bool IsArchiveFile(std::string_view filename);
 	bool IsSampleFile(std::string_view filename);
+	// ".par2" anywhere in the name: a file named after its subject has it in the middle
+	bool ContainsPar2Ext(std::string_view filename);
 
 	std::string_view SniffExtension(std::span<const uint8_t> header);
 	std::string_view SniffExtension(const std::filesystem::path& filePath);

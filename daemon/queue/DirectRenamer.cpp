@@ -457,24 +457,32 @@ int DirectRenamer::RenameFilesInProgress(NzbInfo* nzbInfo, FileHashList* parHash
 				std::string nzbFinalDir = fileInfo->GetNzbInfo()->BuildFinalDirName().Str();
 				std::string finalOutputFilename = nzbFinalDir + PATH_SEPARATOR + newName;
 
-				nzbInfo->PrintMessage(Message::mkInfo,
-					"HardLinking in-progress file %s to %s",
-					fileInfo->GetFilename(), newName.c_str()
-				);
-
-				CString errmsg;
-				if (FileSystem::CreateHardLink(oldOutputFilename.c_str(), finalOutputFilename.c_str(), errmsg))
+				if (fs::exists(finalOutputFilename, ec))
 				{
-					fileInfo->SetHardLinkPath(std::move(finalOutputFilename));
-					nzbInfo->SetHardLinkPath(std::move(nzbFinalDir));
+					nzbInfo->PrintMessage(Message::mkWarning, "Skipping hardlink for %s: %s already exists",
+						fileInfo->GetFilename(), newName.c_str()
+					);
 				}
 				else
 				{
-					nzbInfo->PrintMessage(Message::mkError,
-						"Could not create hardlink %s to %s: %s",
-						fileInfo->GetFilename(), newName.c_str(), *errmsg
+					nzbInfo->PrintMessage(Message::mkInfo,
+						"HardLinking in-progress file %s to %s",
+						fileInfo->GetFilename(), newName.c_str()
 					);
-				}				
+
+					if (fs::hard_link(oldOutputFilename, finalOutputFilename, ec))
+					{
+						fileInfo->SetHardLinkPath(std::move(finalOutputFilename));
+						nzbInfo->SetHardLinkPath(std::move(nzbFinalDir));
+					}
+					else
+					{
+						nzbInfo->PrintMessage(Message::mkError,
+							"Could not create hardlink %s to %s: %s",
+							fileInfo->GetFilename(), newName.c_str(), ec.message().c_str()
+						);
+					}
+				}
 			}
 		}
 
@@ -542,19 +550,31 @@ int DirectRenamer::RenameCompletedFiles(NzbInfo* nzbInfo, FileHashList* parHashe
 				const std::string finalDir = nzbInfo->BuildFinalDirName().Str();
 				const std::string finalOutputFilename = finalDir + PATH_SEPARATOR + newName;
 
-				nzbInfo->PrintMessage(Message::mkInfo,
-					"HardLinking completed file %s to %s",
-					completedFile.GetFilename(), newName.c_str()
-				);
-
-				CString errmsg;
-				if (!FileSystem::CreateHardLink(oldOutputFilename.c_str(), finalOutputFilename.c_str(), errmsg))
+				if (fs::exists(finalOutputFilename, ec))
 				{
-					nzbInfo->PrintMessage(Message::mkError,
-						"Could not create hardlink %s to %s: %s",
-						completedFile.GetFilename(), newName.c_str(), *errmsg
+					// already linked when the file was downloaded, which is not a problem
+					if (!fs::equivalent(oldOutputFilename, finalOutputFilename, ec))
+					{
+						nzbInfo->PrintMessage(Message::mkWarning, "Skipping hardlink for %s: %s already exists",
+							completedFile.GetFilename(), newName.c_str()
+						);
+					}
+				}
+				else
+				{
+					nzbInfo->PrintMessage(Message::mkInfo,
+						"HardLinking completed file %s to %s",
+						completedFile.GetFilename(), newName.c_str()
 					);
-				}				
+
+					if (!fs::hard_link(oldOutputFilename, finalOutputFilename, ec))
+					{
+						nzbInfo->PrintMessage(Message::mkError,
+							"Could not create hardlink %s to %s: %s",
+							completedFile.GetFilename(), newName.c_str(), ec.message().c_str()
+						);
+					}
+				}
 			}
 		}
 

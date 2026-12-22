@@ -274,8 +274,8 @@ BOOST_AUTO_TEST_CASE(DeobfuscationTest)
 	BOOST_CHECK_EQUAL(Deobfuscate(""), "");
 	BOOST_CHECK_EQUAL(Deobfuscate("\"A\""), "A");
 	BOOST_CHECK_EQUAL(Deobfuscate("Not obfuscated"), "Not obfuscated");
-	BOOST_CHECK_EQUAL(Deobfuscate("\"filename.mkv yEnc (1/1)"), "filename.mkv yEnc (1/1)");
-	BOOST_CHECK_EQUAL(Deobfuscate("filename.mkv yEnc\""), "");
+	BOOST_CHECK_EQUAL(Deobfuscate("\"filename.mkv yEnc (1/1)"), "filename.mkv");
+	BOOST_CHECK_EQUAL(Deobfuscate("filename.mkv yEnc\""), "filename.mkv");
 	BOOST_CHECK_EQUAL(
 		Deobfuscate("Any.Show.2024.S01E01.Die.verborgene.Hand.GERMAN.5.1.DL.EAC3.2160p.WEB-DL.DV.HDR.x265-TvR.vol127+128.par2 (1/0)"),
 		"Any.Show.2024.S01E01.Die.verborgene.Hand.GERMAN.5.1.DL.EAC3.2160p.WEB-DL.DV.HDR.x265-TvR.vol127+128.par2"
@@ -339,6 +339,50 @@ BOOST_AUTO_TEST_CASE(DeobfuscationTest)
 	BOOST_CHECK_EQUAL(Deobfuscate("Re: A (2/3)"), "A");
 	BOOST_CHECK_EQUAL(Deobfuscate("Re: A"), "A");
 	BOOST_CHECK_EQUAL(Deobfuscate("[34/44] - id.bdmv yEnc (1/1) 104"), "id.bdmv");
+}
+
+// One line per subject shape. A new bad subject gets a new line here.
+BOOST_AUTO_TEST_CASE(DeobfuscationSubjectTableTest)
+{
+	const std::pair<const char*, const char*> cases[] = {
+		// Opening quote dropped by the indexer
+		{"Show [tag].mp4\" - yEnc (1/402)", "Show [tag].mp4"},
+		{"Mädchen [solo] 1080p.mp4\" - yEnc (1/773)", "Mädchen [solo] 1080p.mp4"},
+		{"Some.File.torrent\" - yEnc (1/2)", "Some.File.torrent"},
+		{"Show [tag].mp4\" (1/2)", "Show [tag].mp4"},
+		{"[7/9] Show [tag].mp4\" - yEnc (1/2)", "Show [tag].mp4"},
+		{"extensionless\" - yEnc (1/1)", "extensionless\" - yEnc (1/1)"},
+		// The parser's own answer already looks like a filename and is not second-guessed
+		{"Show - Episode One - Final Cut.mkv yEnc (1/1)", "Cut.mkv"},
+		// A dotted word inside a release name or a sentence is not an extension
+		{"Show.2024.S01E01.1080p.WEB-DL.x264-Group", "Show.2024.S01E01.1080p.WEB-DL.x264-Group"},
+		{"Visit www.site.com for more (1/5)", "Visit www.site.com for more"},
+		{"www.site.com - great post - \"\" yEnc", "www.site.com - great post - \"\" yEnc"},
+		{"_abc.part09.rar_ yEnc", "_abc.part09.rar_"},
+		// No extension from the parser: the filename search takes over
+		{"Subject-KrzpfTest [02/30] - \"\"KrzpfTest.part.nzb\"\" yEnc", "KrzpfTest.part.nzb"},
+		{"Singer - A Album (2005) - [04/25] - 02 Sweetest Somebody (I Know).flac", "Singer - A Album (2005) - [04/25] - 02 Sweetest Somebody (I Know).flac"},
+		{"Bla [Now it's done.exe]", "Now it's done.exe"},
+		{"Bla [Now it's done.123nonsense]", "Bla [Now it's done.123nonsense]"},
+	};
+	for (const auto& [subject, expected] : cases)
+	{
+		BOOST_CHECK_EQUAL(Deobfuscate(subject), expected);
+	}
+}
+
+// Subjects are untrusted input: a hostile one must neither throw nor stall the import.
+BOOST_AUTO_TEST_CASE(DeobfuscationHostileSubjectTest)
+{
+	for (std::string_view unit : {"a", "a.", "a[", "a[]", "[a/", ".aaaaa"})
+	{
+		for (size_t length : {1000U, 100000U})
+		{
+			std::string subject;
+			while (subject.size() < length) subject += unit;
+			BOOST_CHECK_NO_THROW(Deobfuscate(subject + "\" - yEnc"));
+		}
+	}
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -28,6 +28,8 @@ namespace Deobfuscation
 {
 	bool IsExcessivelyObfuscated(std::string_view str);
 	std::string Deobfuscate(std::string_view str);
+	// The name ends at a lone closing quote or fills the first quoted pair
+	bool IsDelimitedName(std::string_view subject, std::string_view name);
 }
 
 #endif
