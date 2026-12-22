@@ -373,33 +373,33 @@ CString Util::FormatSpeed(int64 bytesPerSecond)
 {
 	CString result;
 
-	if (bytesPerSecond >= 100ll * 1024 * 1024 * 1024)
+	if (bytesPerSecond >= 100ll * 1000 * 1000 * 1000)
 	{
-		result.Format("%" PRId64 " GB/s", bytesPerSecond / 1024 / 1024 / 1024);
+		result.Format("%" PRId64 " GB/s", bytesPerSecond / 1000 / 1000 / 1000);
 	}
-	else if (bytesPerSecond >= 10ll * 1024 * 1024 * 1024)
+	else if (bytesPerSecond >= 10ll * 1000 * 1000 * 1000)
 	{
-		result.Format("%0.1f GB/s", static_cast<double>(bytesPerSecond) / 1024 / 1024 / 1024);
+		result.Format("%0.1f GB/s", static_cast<double>(bytesPerSecond) / 1000 / 1000 / 1000);
 	}
-	else if (bytesPerSecond >= 1024 * 1024 * 1024)
+	else if (bytesPerSecond >= 1000ll * 1000 * 1000)
 	{
-		result.Format("%0.2f GB/s", static_cast<double>(bytesPerSecond) / 1024 / 1024 / 1024);
+		result.Format("%0.2f GB/s", static_cast<double>(bytesPerSecond) / 1000 / 1000 / 1000);
 	}
-	else if (bytesPerSecond >= 100 * 1024 * 1024)
+	else if (bytesPerSecond >= 100ll * 1000 * 1000)
 	{
-		result.Format("%" PRId64 " MB/s", bytesPerSecond / 1024 / 1024);
+		result.Format("%" PRId64 " MB/s", bytesPerSecond / 1000 / 1000);
 	}
-	else if (bytesPerSecond >= 10 * 1024 * 1024)
+	else if (bytesPerSecond >= 10ll * 1000 * 1000)
 	{
-		result.Format("%0.1f MB/s", static_cast<double>(bytesPerSecond) / 1024 / 1024);
+		result.Format("%0.1f MB/s", static_cast<double>(bytesPerSecond) / 1000 / 1000);
 	}
-	else if (bytesPerSecond >= 1024 * 1000)
+	else if (bytesPerSecond >= 1000ll * 1000)
 	{
-		result.Format("%0.2f MB/s", static_cast<double>(bytesPerSecond) / 1024 / 1024);
+		result.Format("%0.2f MB/s", static_cast<double>(bytesPerSecond) / 1000 / 1000);
 	}
 	else
 	{
-		result.Format("%" PRId64 " KB/s", bytesPerSecond / 1024);
+		result.Format("%" PRId64 " KB/s", bytesPerSecond / 1000);
 	}
 
 	return result;

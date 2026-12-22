@@ -632,10 +632,7 @@ var Statistics = new (function ($) {
 		var curRange = serverData.range;
 		var lineLabels = [];
 		var dataLabels = [];
-		var chartSpeedTB = [];
-		var chartSpeedGB = [];
 		var chartSpeedMB = [];
-		var chartSpeedKB = [];
 		var chartSpeedB = [];
 		var chartSpeedBits = [];
 		var curPoint = null;
@@ -649,10 +646,7 @@ var Statistics = new (function ($) {
 			var sizeMB = size64(data);
 			var speedMB = (sizeMB / timeIntervalSeconds);
 			var speedLoMB = (data.SizeLo / timeIntervalSeconds);
-			chartSpeedTB.push(speedMB / 1024.0 / 1024.0);
-			chartSpeedGB.push(speedMB / 1024.0);
 			chartSpeedMB.push(speedMB);
-			chartSpeedKB.push(speedMB * 1024.0);
 			chartSpeedB.push(speedMB * 1024.0 * 1024.0);
 			chartSpeedBits.push(speedMB * 1024.0 * 1024.0 * 8);
 			if (speedMB > maxSizeMB) {
@@ -737,17 +731,18 @@ var Statistics = new (function ($) {
 
 		var useBits = (I18n.getSpeedUnit() === 'Mb/s');
 		var unitSuffix = useBits ? 'b/s' : 'B/s';
-		var kBase = useBits ? 1000 : 1024;
-		var effectiveMaxSize = useBits ? (maxSizeMB * 1024 * 1024 * 8) / (kBase * kBase) : maxSizeMB;
+		var kBase = 1000;
+		var speedValues = useBits ? chartSpeedBits : chartSpeedB;
+		var effectiveMaxSize = useBits ? (maxSizeMB * 1024 * 1024 * 8) / (kBase * kBase) : (maxSizeMB * 1024 * 1024) / (kBase * kBase);
 
 		var serieData =
 			effectiveMaxSize >= kBase * kBase
-				? (useBits ? chartSpeedBits.map(function(b){return b / (kBase*kBase*kBase*kBase);}) : chartSpeedTB)
+				? speedValues.map(function(b){return b / (kBase*kBase*kBase*kBase);})
 				: effectiveMaxSize >= kBase
-					? (useBits ? chartSpeedBits.map(function(b){return b / (kBase*kBase*kBase);}) : chartSpeedGB)
+					? speedValues.map(function(b){return b / (kBase*kBase*kBase);})
 					: effectiveMaxSize >= 1
-						? (useBits ? chartSpeedBits.map(function(b){return b / (kBase*kBase);}) : chartSpeedMB)
-						: (useBits ? chartSpeedBits.map(function(b){return b / kBase;}) : chartSpeedKB);
+						? speedValues.map(function(b){return b / (kBase*kBase);})
+						: speedValues.map(function(b){return b / kBase;});
 		var units =
 			effectiveMaxSize >= kBase * kBase
 				? " T" + unitSuffix
