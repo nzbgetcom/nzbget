@@ -208,7 +208,7 @@ var Util = (new function($)
 		}
 
 		var useBits = Util.useBits();
-		var kBase = useBits ? 1000 : 1024;
+		var kBase = 1000;
 		var displayVal = useBits ? bytesPerSec * 8 : bytesPerSec;
 
 		if (displayVal >= 100 * kBase * kBase * kBase) 
@@ -231,7 +231,7 @@ var Util = (new function($)
 		{
 			return Util.round1(displayVal / kBase / kBase) + ' ' + I18n.translate(useBits ? 'unit_mbit_s' : 'unit_mb_s');
 		}
-		else if (displayVal >= kBase * 1000) 
+		else if (displayVal >= kBase * kBase)
 		{
 			return Util.round2(displayVal / kBase / kBase) + ' ' + I18n.translate(useBits ? 'unit_mbit_s' : 'unit_mb_s');
 		}
@@ -247,13 +247,15 @@ var Util = (new function($)
 
 	this.speedToMegaValue = function(bytesPerSec)
 	{
-		var mega = Util.useBits() ? bytesPerSec * 8 / 1000 / 1000 : bytesPerSec / 1024 / 1024;
+		var mega = Util.useBits() ? bytesPerSec * 8 / 1000 / 1000 : bytesPerSec / 1000 / 1000;
 		return parseFloat(Util.round2(mega));
 	}
 
-	this.megaValueToKilobytes = function(value)
+	this.megaValueToRate = function(value)
 	{
-		return Util.round0(Util.useBits() ? value * 1000 * 1000 / 8 / 1024 : value * 1024);
+		// The rate RPC expects KiB/s (the daemon multiplies by 1024), so the
+		// 1024 below is the RPC unit, not a binary display unit.
+		return Util.round0(Util.useBits() ? value * 1000 * 1000 / 8 / 1024 : value * 1000 * 1000 / 1024);
 	}
 
 	this.formatNetworkSpeed = function(speedMbps) 
