@@ -80,6 +80,9 @@ else()
 	include(cmake/posix.cmake)
 endif()
 
+# Web-interface built into the program (option EMBED_WEBUI); after the platform files, which set DISABLE_GZIP
+include(cmake/webui.cmake)
+
 configure_file(
 	${CMAKE_SOURCE_DIR}/cmake/config.h.in
 	${CMAKE_BINARY_DIR}/config.h
