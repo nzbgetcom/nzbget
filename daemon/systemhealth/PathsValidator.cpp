@@ -88,10 +88,13 @@ Status InterDirValidator::Validate() const
 
 Status InterDirValidator::Validate(const fs::path& path)
 {
+	// An empty InterDir is a supported choice: the files are downloaded directly into DestDir. The default is not
+	// empty, so this is never an oversight. An intermediate directory makes unpacking faster only on another drive
+	// than DestDir, so there is no reason for a warning at every start.
 	if (path.empty())
-		return Status::Warning(
-			"'" + std::string(Options::INTERDIR) +
-			"' is set to empty which is not recommended for optimal unpack performance");
+	{
+		return Status::Ok();
+	}
 
 	return Directory::Exists(path).And(&Directory::Writable, path);
 }
