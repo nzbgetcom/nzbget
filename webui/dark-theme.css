@@ -77,7 +77,12 @@ textarea,
 	color: inherit;
 }
 
-.pagination a:hover {
+.pagination a {
+	border-color: #626262;
+}
+
+.pagination a:hover,
+.pagination .active a {
 	background-color: #212529;
 }
 
@@ -182,7 +187,7 @@ a:hover {
 }
 
 .progress-block {
-	color: #212529;
+	color: #f5f5f5;
 }
 
 .caret,
@@ -225,10 +230,20 @@ table.table-cancheck tr.checkremove div.img-check {
 
 .modal-footer {
 	border-top: 1px solid #626262;
+	box-shadow: none; /* removes the white line of bootstrap.css */
 }
 
 .nav > li > a:hover {
 	background-color: #005580;
+}
+
+.dropdown-menu .divider {
+	background-color: #626262;
+	border-bottom: 0;
+}
+
+select[disabled] {
+	background-color: #3a3a3a;
 }
 
 .nav-list .divider {
@@ -268,16 +283,9 @@ select {
 .navbar .nav .active > a,
 .navbar .nav .active > a:hover {
 	outline: 0;
-	color: #000;
+	color: #fff;
 	text-shadow: none;
-	background: rgb(255,255,255); /* Old browsers */
-	background: -moz-linear-gradient(top,  rgb(255,255,255) 0%, rgb(238,238,238) 45%, rgb(231,231,231) 55%, rgb(255,255,255) 100%); /* FF3.6+ */
-	background: -webkit-gradient(linear, left top, left bottom, color-stop(0%,rgb(255,255,255)), color-stop(45%,rgb(238,238,238)), color-stop(55%,rgb(231,231,231)), color-stop(100%,rgb(255,255,255))); /* Chrome,Safari4+ */
-	background: -webkit-linear-gradient(top,  rgb(255,255,255) 0%,rgb(238,238,238) 45%,rgb(231,231,231) 55%,rgb(255,255,255) 100%); /* Chrome10+,Safari5.1+ */
-	background: -o-linear-gradient(top,  rgb(255,255,255) 0%,rgb(238,238,238) 45%,rgb(231,231,231) 55%,rgb(255,255,255) 100%); /* Opera 11.10+ */
-	background: -ms-linear-gradient(top,  rgb(255,255,255) 0%,rgb(238,238,238) 45%,rgb(231,231,231) 55%,rgb(255,255,255) 100%); /* IE10+ */
-	background: linear-gradient(to bottom,  rgb(255,255,255) 0%,rgb(238,238,238) 45%,rgb(231,231,231) 55%,rgb(255,255,255) 100%); /* W3C */
-	filter: progid:DXImageTransform.Microsoft.gradient( startColorstr='#f5f5f5', endColorstr='#f5f5f5',GradientType=0 ); /* IE6-9 */
+	background: #333; /* like the page below */
 }
 
 /* headers in navbar menu */
@@ -375,18 +383,27 @@ tr.checked:nth-child(odd) {
   background-color: #005580;
 }
 
-.checked .progress {
-	background-color: #f5f5f5;
-}
-
 .progress {
 	margin-bottom: 0px;
-	background: #f0f0f0;
+	background: #4a4a4a;
+}
+
+.checked .progress {
+	background-color: #003d5c;
+}
+
+/* darker than in bootstrap.css, so that the light text stays readable */
+.progress-success.progress-striped .bar {
+	background-color: #2f7a3f;
+}
+
+.progress-warning.progress-striped .bar {
+	background-color: #9a5f06;
 }
 
 /* style for queued downloads, based on ".progress-success.progress-striped .bar" from bootstrap.css */
 .progress-none.progress-striped .bar {
-	background-color: #c0c0c0;
+	background-color: #6a6a6a;
 	background-image: -webkit-gradient(linear, 0 100%, 100% 0, color-stop(0.25, rgba(255, 255, 255, 0.15)), color-stop(0.25, transparent), color-stop(0.5, transparent), color-stop(0.5, rgba(255, 255, 255, 0.15)), color-stop(0.75, rgba(255, 255, 255, 0.15)), color-stop(0.75, transparent), to(transparent));
 	background-image: -webkit-linear-gradient(-45deg, rgba(255, 255, 255, 0.15) 25%, transparent 25%, transparent 50%, rgba(255, 255, 255, 0.15) 50%, rgba(255, 255, 255, 0.15) 75%, transparent 75%, transparent);
 	background-image: -moz-linear-gradient(-45deg, rgba(255, 255, 255, 0.15) 25%, transparent 25%, transparent 50%, rgba(255, 255, 255, 0.15) 50%, rgba(255, 255, 255, 0.15) 75%, transparent 75%, transparent);
@@ -701,7 +718,7 @@ tr.drag-source > td {
 .table-striped tbody tr.drag-finish td,
 .table-striped tbody tr.drag-finish .progress,
 .table-striped tbody tr.drag-finish td a {
-	background-color: #E6FAE4 !important;
+	background-color: #1f4a2c !important;
 }
 
 @media (max-width: 768px) {
