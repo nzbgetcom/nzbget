@@ -392,6 +392,24 @@ public:
 	* Values above maxValue, including out-of-range ones, return maxValue + 1; negative and non-numeric values return 0.
 	*/
 	static int64_t ParseContentLength(std::string_view value, int64_t maxValue);
+
+	/*
+	 * Decides whether the body of a POST to an RPC endpoint (/jsonrpc, /xmlrpc) may be processed,
+	 * as a guard against cross-site request forgery (CSRF).
+	 *
+	 * A web page in a victim's browser can send a POST to NZBGet without a CORS preflight only as a
+	 * "simple request": with a form content type (application/x-www-form-urlencoded, multipart/form-data,
+	 * text/plain), or with no Content-Type at all (a fetch() or sendBeacon() with a Blob body that has no
+	 * type). Such a request may still carry the victim's credentials or come from an IP in AuthorizedIP.
+	 * Form content types are refused always: no RPC client sends its JSON or XML as a form.
+	 * A missing Content-Type is refused only when the request carries an Origin header: browsers add Origin
+	 * to every POST, while scripts and apps that leave the Content-Type out normally do not send one, so
+	 * they keep working.
+	 *
+	 * contentType: value of the Content-Type header, empty if the header is missing.
+	 * origin: value of the Origin header, empty if the header is missing.
+	 */
+	static bool IsRpcPostAllowed(std::string_view contentType, std::string_view origin);
 };
 
 class URL

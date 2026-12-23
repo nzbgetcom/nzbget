@@ -169,6 +169,30 @@ BOOST_AUTO_TEST_CASE(ParseContentLengthTest)
 	BOOST_CHECK_EQUAL(WebUtil::ParseContentLength("", MAX), 0);
 }
 
+// CSRF guard for RPC POSTs: a foreign web page can send a POST without a CORS preflight only with a form
+// content type or without any Content-Type.
+BOOST_AUTO_TEST_CASE(IsRpcPostAllowedTest)
+{
+	// What RPC clients and the WebUI send
+	BOOST_CHECK(WebUtil::IsRpcPostAllowed("application/json", ""));
+	BOOST_CHECK(WebUtil::IsRpcPostAllowed("application/json", "http://localhost:6789"));
+	BOOST_CHECK(WebUtil::IsRpcPostAllowed("application/json; charset=utf-8", "https://evil.example"));
+	BOOST_CHECK(WebUtil::IsRpcPostAllowed("text/xml", ""));
+	// Scripts and apps that leave out the Content-Type send no Origin either
+	BOOST_CHECK(WebUtil::IsRpcPostAllowed("", ""));
+
+	// Form content types are refused, whatever the case, parameters or leading blanks
+	BOOST_CHECK(!WebUtil::IsRpcPostAllowed("application/x-www-form-urlencoded", ""));
+	BOOST_CHECK(!WebUtil::IsRpcPostAllowed("multipart/form-data; boundary=x", "https://evil.example"));
+	BOOST_CHECK(!WebUtil::IsRpcPostAllowed("text/plain;charset=UTF-8", "https://evil.example"));
+	BOOST_CHECK(!WebUtil::IsRpcPostAllowed("TEXT/PLAIN", ""));
+	BOOST_CHECK(!WebUtil::IsRpcPostAllowed("  text/plain", ""));
+
+	// A browser POST without Content-Type (fetch or sendBeacon with an untyped Blob body) is refused
+	BOOST_CHECK(!WebUtil::IsRpcPostAllowed("", "https://evil.example"));
+	BOOST_CHECK(!WebUtil::IsRpcPostAllowed(" ", "null"));
+}
+
 BOOST_AUTO_TEST_CASE(StrToNumTest)
 {
 	BOOST_CHECK_LT(Util::StrToNum<float>("3.14").value() - 3.14f, std::numeric_limits<float>::epsilon());

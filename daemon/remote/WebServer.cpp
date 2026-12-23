@@ -105,6 +105,7 @@ void WebProcessor::Execute()
 	m_cookieHeader.clear();
 	m_forwardedProto.clear();
 	m_contentType.clear();
+	m_origin.clear();
 
 	ParseHeaders();
 	m_bodyPending = m_httpMethod == hmPost && m_contentLen > 0;
@@ -164,9 +165,8 @@ void WebProcessor::Execute()
 	// Only RPC requests use the body; other POSTs are rejected by Dispatch() and their body is drained by the caller.
 	if (m_httpMethod == hmPost && m_rpcRequest)
 	{
-		if (!strncasecmp(m_contentType.c_str(), "application/x-www-form-urlencoded", 33) ||
-			!strncasecmp(m_contentType.c_str(), "multipart/form-data", 19) ||
-			!strncasecmp(m_contentType.c_str(), "text/plain", 10))
+		// CSRF guard: refuses the POSTs a foreign web page can send without a CORS preflight (see IsRpcPostAllowed)
+		if (!WebUtil::IsRpcPostAllowed(m_contentType, m_origin))
 		{
 			SendErrorResponse(ERR_HTTP_BAD_REQUEST, true);
 			return;
@@ -272,6 +272,11 @@ void WebProcessor::ParseHeaders()
 		else if (!strncasecmp(p, "Content-Type: ", 14))
 		{
 			m_contentType = p + 14;
+		}
+		else if (!strncasecmp(p, "Origin: ", 8))
+		{
+			// Only used to tell browser requests from other clients (IsRpcPostAllowed); never echoed back.
+			m_origin = p + 8;
 		}
 		else if (*p == '\0')
 		{

@@ -60,6 +60,7 @@ private:
 	std::string m_request;
 	std::string m_cookieHeader;
 	std::string m_contentType;
+	std::string m_origin;
 	std::string m_forwardedProto;
 	CString m_url;
 	CString m_oldETag;

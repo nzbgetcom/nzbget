@@ -1872,6 +1872,30 @@ int64_t WebUtil::ParseContentLength(std::string_view value, int64_t maxValue)
 	return std::clamp(length, int64_t{0}, maxValue + 1);
 }
 
+bool WebUtil::IsRpcPostAllowed(std::string_view contentType, std::string_view origin)
+{
+	// Media types are case-insensitive and may carry parameters ("text/plain;charset=UTF-8"),
+	// so the start of the value is compared without case after leading blanks.
+	contentType = Util::TrimView(contentType);
+	auto startsWith = [contentType](std::string_view prefix)
+	{ return contentType.size() >= prefix.size() && Util::StrCaseCmp(contentType.substr(0, prefix.size()), prefix); };
+
+	// The content types a browser may send cross-site without asking the server first (CORS preflight).
+	if (startsWith("application/x-www-form-urlencoded") || startsWith("multipart/form-data") ||
+		startsWith("text/plain"))
+	{
+		return false;
+	}
+
+	// No Content-Type is a simple request too. Browsers always add Origin to a POST, other clients normally don't.
+	if (contentType.empty() && !Util::TrimView(origin).empty())
+	{
+		return false;
+	}
+
+	return true;
+}
+
 /*
  The date/time can be formatted according to RFC822 in different ways. Examples:
    Wed, 26 Jun 2013 01:02:54 -0600
