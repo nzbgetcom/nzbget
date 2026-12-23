@@ -180,6 +180,30 @@ target_sources(libnzbget PRIVATE
 	${CMAKE_SOURCE_DIR}/daemon/systemhealth/ConnectionValidator.cpp
 	${CMAKE_SOURCE_DIR}/daemon/systemhealth/PerformanceValidator.cpp
 	${CMAKE_SOURCE_DIR}/daemon/systemhealth/DisplayValidator.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/ArticleAttempt.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/ArticleClaimer.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/ArticleExpectation.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/ArticleFetcher.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/ArticleSettle.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/ConnectionSlot.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/Handshake.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/IdlePool.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/LeaseRegistry.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/NntpClient.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/NntpComponent.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/NntpDispatcher.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/PipelineWindow.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/RefusalPolicy.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/NntpComponentLeases.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/OutageReport.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/ServerTable.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/Reply.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/ServerChecker.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/ServerSelect.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/SessionOpener.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/SessionProbe.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/StatusLine.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/nntp/WrittenRanges.cpp
 )
 
 if(WIN32)
