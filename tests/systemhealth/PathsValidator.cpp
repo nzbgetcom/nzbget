@@ -227,6 +227,13 @@ BOOST_AUTO_TEST_CASE(TestScriptDirValidator)
 	BOOST_CHECK(validator.Validate(dir).IsOk());
 
 	BOOST_CHECK(validator.Validate(tempPath / "missing_scripts").IsError());
+
+	// An empty ScriptDir turns extension scripts off: nothing to report.
+	Options::CmdOptList cmdOpts;
+	cmdOpts.push_back("ScriptDir=");
+	Options withoutScripts(&cmdOpts, nullptr);
+	BOOST_REQUIRE(withoutScripts.GetScriptDirPaths().empty());
+	BOOST_CHECK(ScriptDirValidator(withoutScripts).Validate().IsOk());
 }
 
 BOOST_AUTO_TEST_CASE(TestPathsValidatorComposite)

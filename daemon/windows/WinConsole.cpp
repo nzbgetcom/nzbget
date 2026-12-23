@@ -333,6 +333,11 @@ void WinConsole::ShowMenu()
 	GetCursorPos(&curPoint);
 	SetForegroundWindow(m_trayWindow);
 
+	// Extension scripts are turned off with an empty ScriptDir: there is no folder to show then. The item is in a
+	// submenu; EnableMenuItem finds it there by its command. Set at every opening, as the option can change on reload.
+	EnableMenuItem(m_menu, ID_SHOW_SCRIPTDIR,
+		MF_BYCOMMAND | (Util::EmptyStr(g_Options->GetScriptDir()) ? MF_GRAYED : MF_ENABLED));
+
 	UINT itemId = TrackPopupMenu(m_menu, TPM_RETURNCMD | TPM_NONOTIFY, curPoint.x, curPoint.y, 0, m_trayWindow, nullptr);
 
 	switch(itemId)

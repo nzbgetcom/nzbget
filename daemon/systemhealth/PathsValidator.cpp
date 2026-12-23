@@ -185,10 +185,11 @@ Status TempDirValidator::Validate(const fs::path& path)
 Status ScriptDirValidator::Validate() const
 {
 	const auto& paths = m_options.GetScriptDirPaths();
+	// An empty ScriptDir is how the user turns extension scripts off. The default is not empty, so this is never an
+	// oversight, and there is nothing to warn about.
 	if (paths.empty())
 	{
-		return Status::Warning("'" + std::string(Options::SCRIPTDIR) +
-							 "' is empty. Extensions cannot be found or installed");
+		return Status::Ok();
 	}
 
 	for (const auto& dir : paths)
