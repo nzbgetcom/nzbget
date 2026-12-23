@@ -130,8 +130,8 @@ bool ApplyCipher(SSL_CTX* ctx, std::string_view cipher)
 
 }
 
-TlsContexts::TlsContexts(Config config, Strand strand)
-	: m_strand(std::move(strand)), m_certCheck(config.certCheck)
+TlsContexts::TlsContexts(Config config, Executor executor)
+	: m_executor(std::move(executor)), m_certCheck(config.certCheck)
 {
 	if (OPENSSL_init_ssl(0, nullptr) == 0)
 	{
@@ -157,7 +157,7 @@ Awaitable<Result<std::shared_ptr<ssl::context>>> TlsContexts::Get(CertVerificati
 	// The port reports exceptions as a Result: a cancelled caller gets Canceled, SSL_CTX_new or allocation failure LocalFailure.
 	try
 	{
-		co_return co_await asio::co_spawn(m_strand, GetOnStrand(verification, std::move(cipher)), asio::use_awaitable);
+		co_return co_await asio::co_spawn(m_executor, GetOnExecutor(verification, std::move(cipher)), asio::use_awaitable);
 	}
 	catch (const boost::system::system_error& e)
 	{
@@ -169,8 +169,8 @@ Awaitable<Result<std::shared_ptr<ssl::context>>> TlsContexts::Get(CertVerificati
 	}
 }
 
-// Runs on m_strand and never awaits, so no other call can interleave with it.
-Awaitable<Result<std::shared_ptr<ssl::context>>> TlsContexts::GetOnStrand(CertVerification verification, std::string cipher)
+// Runs on m_executor and never awaits, so no other call can interleave with it.
+Awaitable<Result<std::shared_ptr<ssl::context>>> TlsContexts::GetOnExecutor(CertVerification verification, std::string cipher)
 {
 	const bool verify = m_certCheck && verification != CertVerification::None;
 	if (verify && !m_certStore)

@@ -41,7 +41,7 @@ public:
 	NetworkComponent(Config config, async::Executor executor, http::Dialer dialer = {});
 
 	std::shared_ptr<http::HttpClient> GetHttpClient() const noexcept { return m_httpClient; }
-	/// Holders must drop these before the network pool is destroyed: each cache's strand dies with that pool's io_context.
+	/// Holders must drop these before the network pool is destroyed: each cache's executor dies with that pool's io_context.
 	std::shared_ptr<TlsContexts> GetTlsContexts() const noexcept { return m_tlsContexts; }
 	std::shared_ptr<DnsCache> GetDnsCache() const noexcept { return m_dnsCache; }
 	std::shared_ptr<EndpointSelector> GetEndpointSelector() const noexcept { return m_endpointSelector; }
@@ -50,7 +50,7 @@ public:
 	std::shared_ptr<X509_STORE> GetCertStore() const noexcept { return m_tlsContexts->GetCertStore(); }
 
 	/// Closes the TLS, DNS and endpoint caches, cancels in-flight HTTP requests and waits for them to finish; there is no deadline, the second stop signal is the escape.
-	/// Must run before the network pool stops: callers that passed the closed check still need its strands.
+	/// Must run before the network pool stops: callers that passed the closed check still need its executors.
 	void Stop() noexcept override;
 
 private:

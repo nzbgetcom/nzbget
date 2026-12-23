@@ -42,10 +42,10 @@ namespace network
  * dials go straight to that winner until its TTL ends or a dial to it fails. Dials that arrive during the probe wait
  * for it and share its failure. Close() wakes the waiters and sends later dials down the staggered race.
  *
- * State changes run on the strand: decisions, waits and forgets are awaited on it, while probe outcomes and Close
+ * State changes run on the executor: decisions, waits and forgets are awaited on it, while probe outcomes and Close
  * are posted. The dial itself runs on the caller's executor, which owns the connection. Posting keeps the order:
- * the strand runs posted work before a later decision, so that decision sees it.
- * Ownership: hold it in a std::shared_ptr. Dials in progress and work posted to the strand keep it alive, so the
+ * the executor runs posted work before a later decision, so that decision sees it.
+ * Ownership: hold it in a std::shared_ptr. Dials in progress and work posted to the executor keep it alive, so the
  * owner may drop it at any time.
  */
 class EndpointSelector final : public std::enable_shared_from_this<EndpointSelector>
@@ -55,8 +55,8 @@ public:
 	using Dialer = std::function<Awaitable<Result<DialedTransport>>(Executor, Endpoints, Options,
 		std::shared_ptr<ssl::context>, std::chrono::milliseconds attemptDelay)>;
 
-	explicit EndpointSelector(Strand strand);
-	EndpointSelector(Strand strand, Dialer dialer);
+	explicit EndpointSelector(Executor executor);
+	EndpointSelector(Executor executor, Dialer dialer);
 
 	/** Dials host:port (options.host, @p port, options.ipVersion) over @p endpoints, the resolved addresses. */
 	Awaitable<Result<DialedTransport>> Connect(Executor executor, uint16_t port, Endpoints endpoints,
@@ -72,15 +72,15 @@ private:
 	struct Decision;
 	struct Waiter;
 
-	Awaitable<Decision> DecideOnStrand(Key key, std::chrono::milliseconds connectTimeout);
-	Awaitable<std::optional<Error>> WaitOnStrand(Key key, std::shared_ptr<Waiter> waiter);
+	Awaitable<Decision> DecideOnExecutor(Key key, std::chrono::milliseconds connectTimeout);
+	Awaitable<std::optional<Error>> WaitOnExecutor(Key key, std::shared_ptr<Waiter> waiter);
 	void EndProbeNow(const Key& key, uint64_t token, std::optional<Error> probeError);
 	void RecordNow(const Key& key, tcp::endpoint winner, uint64_t token);
-	Awaitable<void> ForgetOnStrand(Key key, uint64_t generation);
+	Awaitable<void> ForgetOnExecutor(Key key, uint64_t generation);
 	void WakeWaiters(const Key& key, std::optional<Error> probeError);
 	void WakeAllNow();
 
-	Strand m_strand;
+	Executor m_executor;
 	Dialer m_dialer;
 	std::atomic<bool> m_closed{false};
 	WinnerBook m_winners;

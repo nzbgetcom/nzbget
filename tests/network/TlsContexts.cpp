@@ -46,7 +46,7 @@ BOOST_AUTO_TEST_SUITE(NetworkTest)
 BOOST_AUTO_TEST_CASE(TlsContexts_SameKeyReturnsSameContext)
 {
 	asio::io_context ctx;
-	TlsContexts contexts{{.certCheck = false}, asio::make_strand(ctx.get_executor())};
+	TlsContexts contexts{{.certCheck = false}, ctx.get_executor()};
 	auto first = RunBlocking(ctx, contexts.Get(CertVerification::Strict));
 	auto second = RunBlocking(ctx, contexts.Get(CertVerification::Strict));
 	BOOST_REQUIRE(first.has_value());
@@ -57,7 +57,7 @@ BOOST_AUTO_TEST_CASE(TlsContexts_SameKeyReturnsSameContext)
 BOOST_AUTO_TEST_CASE(TlsContexts_DifferentCipherReturnsDifferentContext)
 {
 	asio::io_context ctx;
-	TlsContexts contexts{{.certCheck = false}, asio::make_strand(ctx.get_executor())};
+	TlsContexts contexts{{.certCheck = false}, ctx.get_executor()};
 	auto a = RunBlocking(ctx, contexts.Get(CertVerification::None, CIPHER_A));
 	auto b = RunBlocking(ctx, contexts.Get(CertVerification::None, CIPHER_B));
 	BOOST_REQUIRE(a.has_value());
@@ -69,7 +69,7 @@ BOOST_AUTO_TEST_CASE(TlsContexts_DifferentCipherReturnsDifferentContext)
 BOOST_AUTO_TEST_CASE(TlsContexts_LegacyCipherDisablesTls13)
 {
 	asio::io_context ctx;
-	TlsContexts contexts{{.certCheck = false}, asio::make_strand(ctx.get_executor())};
+	TlsContexts contexts{{.certCheck = false}, ctx.get_executor()};
 	auto result = RunBlocking(ctx, contexts.Get(CertVerification::None, CIPHER_A));
 	BOOST_REQUIRE(result.has_value());
 	BOOST_CHECK(SSL_CTX_get_options(result.value()->native_handle()) & SSL_OP_NO_TLSv1_3);
@@ -79,7 +79,7 @@ BOOST_AUTO_TEST_CASE(TlsContexts_LegacyCipherDisablesTls13)
 BOOST_AUTO_TEST_CASE(TlsContexts_ReadAheadIsEnabled)
 {
 	asio::io_context ctx;
-	TlsContexts contexts{{.certCheck = false}, asio::make_strand(ctx.get_executor())};
+	TlsContexts contexts{{.certCheck = false}, ctx.get_executor()};
 	auto result = RunBlocking(ctx, contexts.Get(CertVerification::None));
 	BOOST_REQUIRE(result.has_value());
 	BOOST_CHECK_EQUAL(SSL_CTX_get_read_ahead(result.value()->native_handle()), 1);
@@ -89,7 +89,7 @@ BOOST_AUTO_TEST_CASE(TlsContexts_ReadAheadIsEnabled)
 BOOST_AUTO_TEST_CASE(TlsContexts_Tls13CipherKeepsTls13AndDisablesTls12)
 {
 	asio::io_context ctx;
-	TlsContexts contexts{{.certCheck = false}, asio::make_strand(ctx.get_executor())};
+	TlsContexts contexts{{.certCheck = false}, ctx.get_executor()};
 	auto result = RunBlocking(ctx, contexts.Get(CertVerification::None, "TLS_AES_128_GCM_SHA256"));
 	BOOST_REQUIRE(result.has_value());
 	const auto options = SSL_CTX_get_options(result.value()->native_handle());
@@ -100,14 +100,14 @@ BOOST_AUTO_TEST_CASE(TlsContexts_Tls13CipherKeepsTls13AndDisablesTls12)
 BOOST_AUTO_TEST_CASE(TlsContexts_NoneVerificationIgnoresMissingStore)
 {
 	asio::io_context ctx;
-	TlsContexts contexts{{.certStore = "/nonexistent/path/does-not-exist", .certCheck = true}, asio::make_strand(ctx.get_executor())};
+	TlsContexts contexts{{.certStore = "/nonexistent/path/does-not-exist", .certCheck = true}, ctx.get_executor()};
 	BOOST_CHECK(RunBlocking(ctx, contexts.Get(CertVerification::None)).has_value());
 }
 
 BOOST_AUTO_TEST_CASE(TlsContexts_StrictWithoutStoreFails)
 {
 	asio::io_context ctx;
-	TlsContexts contexts{{.certStore = "/nonexistent/path/does-not-exist", .certCheck = true}, asio::make_strand(ctx.get_executor())};
+	TlsContexts contexts{{.certStore = "/nonexistent/path/does-not-exist", .certCheck = true}, ctx.get_executor()};
 	auto result = RunBlocking(ctx, contexts.Get(CertVerification::Strict));
 	BOOST_REQUIRE(!result.has_value());
 	BOOST_CHECK(result.error() == Error::TlsVerifyFailed);
@@ -117,7 +117,7 @@ BOOST_AUTO_TEST_CASE(TlsContexts_StrictWithoutStoreFails)
 BOOST_AUTO_TEST_CASE(TlsContexts_InvalidCipherFailsAndIsNotCached)
 {
 	asio::io_context ctx;
-	TlsContexts contexts{{.certCheck = false}, asio::make_strand(ctx.get_executor())};
+	TlsContexts contexts{{.certCheck = false}, ctx.get_executor()};
 	for (int call = 0; call < 2; ++call)
 	{
 		auto result = RunBlocking(ctx, contexts.Get(CertVerification::None, "NOT-A-REAL-CIPHER"));
@@ -129,7 +129,7 @@ BOOST_AUTO_TEST_CASE(TlsContexts_InvalidCipherFailsAndIsNotCached)
 BOOST_AUTO_TEST_CASE(TlsContexts_CertCheckRequiresStore)
 {
 	asio::io_context ctx;
-	TlsContexts contexts{{.certStore = "", .certCheck = true}, asio::make_strand(ctx.get_executor())};
+	TlsContexts contexts{{.certStore = "", .certCheck = true}, ctx.get_executor()};
 	BOOST_CHECK(!contexts.GetCertStore());
 	auto result = RunBlocking(ctx, contexts.Get(CertVerification::Strict));
 	BOOST_REQUIRE(!result.has_value());
@@ -140,14 +140,14 @@ BOOST_AUTO_TEST_CASE(TlsContexts_CertStoreDirectoryIsLoaded)
 {
 	TempDir dir{"nzbget_tls_store_test_"};
 	asio::io_context ctx;
-	TlsContexts contexts{{.certStore = dir.Path(), .certCheck = true}, asio::make_strand(ctx.get_executor())};
+	TlsContexts contexts{{.certStore = dir.Path(), .certCheck = true}, ctx.get_executor()};
 	BOOST_CHECK(contexts.GetCertStore());
 }
 
 BOOST_AUTO_TEST_CASE(TlsContexts_NoCertCheckHasNoStore)
 {
 	asio::io_context ctx;
-	TlsContexts contexts{{.certCheck = false}, asio::make_strand(ctx.get_executor())};
+	TlsContexts contexts{{.certCheck = false}, ctx.get_executor()};
 	BOOST_CHECK(!contexts.GetCertStore());
 }
 
@@ -155,7 +155,7 @@ BOOST_AUTO_TEST_CASE(TlsContexts_MinimalAndStrictShareContextWhenCertCheckEnable
 {
 	TempDir dir{"nzbget_tls_store_test_"};
 	asio::io_context ctx;
-	TlsContexts contexts{{.certStore = dir.Path(), .certCheck = true}, asio::make_strand(ctx.get_executor())};
+	TlsContexts contexts{{.certStore = dir.Path(), .certCheck = true}, ctx.get_executor()};
 	auto minimal = RunBlocking(ctx, contexts.Get(CertVerification::Minimal));
 	auto strict = RunBlocking(ctx, contexts.Get(CertVerification::Strict));
 	BOOST_REQUIRE(minimal.has_value());
@@ -167,7 +167,7 @@ BOOST_AUTO_TEST_CASE(TlsContexts_MinimalAndStrictShareContextWhenCertCheckEnable
 BOOST_AUTO_TEST_CASE(TlsContexts_ConcurrentCallersFromSeveralExecutors)
 {
 	async::ExecutorPool pool{4};
-	TlsContexts contexts{{.certCheck = false}, asio::make_strand(pool.Next())};
+	TlsContexts contexts{{.certCheck = false}, pool.Next()};
 	std::atomic<int> finished{0};
 	std::atomic<int> wrong{0};
 	Latch done{4};
@@ -198,15 +198,15 @@ BOOST_AUTO_TEST_CASE(TlsContexts_ConcurrentCallersFromSeveralExecutors)
 	BOOST_CHECK_EQUAL(wrong.load(), 0);
 }
 
-// A call that reached a stopped strand would wait forever; after Close() it must return without touching the strand.
-BOOST_AUTO_TEST_CASE(TlsContexts_GetAfterCloseReturnsCanceledWithoutWaitingOnStrand)
+// A call that reached a stopped executor would wait forever; after Close() it must return without touching the executor.
+BOOST_AUTO_TEST_CASE(TlsContexts_GetAfterCloseReturnsCanceledWithoutWaitingOnExecutor)
 {
-	asio::io_context stranded(1);
+	asio::io_context stopped(1);
 	asio::io_context caller(1);
 	auto guard = asio::make_work_guard(caller);
 	std::thread runner{[&caller] { caller.run(); }};
 
-	TlsContexts contexts{{.certCheck = false}, asio::make_strand(stranded.get_executor())};
+	TlsContexts contexts{{.certCheck = false}, stopped.get_executor()};
 	contexts.Close();
 	auto result = asio::co_spawn(caller, contexts.Get(CertVerification::None), asio::use_future);
 	const bool ready = result.wait_for(std::chrono::seconds{30}) == std::future_status::ready;

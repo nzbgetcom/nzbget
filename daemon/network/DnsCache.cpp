@@ -27,7 +27,7 @@
 namespace network
 {
 
-DnsCache::DnsCache(Strand strand) : m_strand(std::move(strand))
+DnsCache::DnsCache(Executor executor) : m_executor(std::move(executor))
 {
 }
 
@@ -39,7 +39,7 @@ Awaitable<std::optional<Endpoints>> DnsCache::Find(std::string host, uint16_t po
 	}
 	try
 	{
-		co_return co_await asio::co_spawn(m_strand, FindOnStrand(std::move(host), port, version, now), asio::use_awaitable);
+		co_return co_await asio::co_spawn(m_executor, FindOnExecutor(std::move(host), port, version, now), asio::use_awaitable);
 	}
 	catch (...)
 	{
@@ -55,7 +55,7 @@ Awaitable<void> DnsCache::Store(std::string host, uint16_t port, IPVersion versi
 	}
 	try
 	{
-		co_await asio::co_spawn(m_strand, StoreOnStrand(std::move(host), port, version, std::move(endpoints), now), asio::use_awaitable);
+		co_await asio::co_spawn(m_executor, StoreOnExecutor(std::move(host), port, version, std::move(endpoints), now), asio::use_awaitable);
 	}
 	catch (...)
 	{
@@ -71,7 +71,7 @@ Awaitable<void> DnsCache::Invalidate(std::string host, uint16_t port, IPVersion 
 	}
 	try
 	{
-		co_await asio::co_spawn(m_strand, InvalidateOnStrand(std::move(host), port, version), asio::use_awaitable);
+		co_await asio::co_spawn(m_executor, InvalidateOnExecutor(std::move(host), port, version), asio::use_awaitable);
 	}
 	catch (...)
 	{
@@ -79,8 +79,8 @@ Awaitable<void> DnsCache::Invalidate(std::string host, uint16_t port, IPVersion 
 	}
 }
 
-// Bodies below run on m_strand and never await, so no other call can interleave with them.
-Awaitable<std::optional<Endpoints>> DnsCache::FindOnStrand(std::string host, uint16_t port, IPVersion version, Clock::time_point now)
+// Bodies below run on m_executor and never await, so no other call can interleave with them.
+Awaitable<std::optional<Endpoints>> DnsCache::FindOnExecutor(std::string host, uint16_t port, IPVersion version, Clock::time_point now)
 {
 	auto it = m_entries.find(Key{std::move(host), port, version});
 	if (it == m_entries.end())
@@ -95,7 +95,7 @@ Awaitable<std::optional<Endpoints>> DnsCache::FindOnStrand(std::string host, uin
 	co_return it->second.endpoints;
 }
 
-Awaitable<void> DnsCache::StoreOnStrand(std::string host, uint16_t port, IPVersion version, Endpoints endpoints, Clock::time_point now)
+Awaitable<void> DnsCache::StoreOnExecutor(std::string host, uint16_t port, IPVersion version, Endpoints endpoints, Clock::time_point now)
 {
 	Key key{std::move(host), port, version};
 	if (!m_entries.contains(key) && m_entries.size() >= MAX_ENTRIES)
@@ -107,7 +107,7 @@ Awaitable<void> DnsCache::StoreOnStrand(std::string host, uint16_t port, IPVersi
 	co_return;
 }
 
-Awaitable<void> DnsCache::InvalidateOnStrand(std::string host, uint16_t port, IPVersion version)
+Awaitable<void> DnsCache::InvalidateOnExecutor(std::string host, uint16_t port, IPVersion version)
 {
 	m_entries.erase(Key{std::move(host), port, version});
 	co_return;

@@ -49,8 +49,8 @@ public:
 	static constexpr auto POSITIVE_TTL = std::chrono::seconds{60};
 	static constexpr auto NEGATIVE_TTL = std::chrono::seconds{5};
 
-	/** The executor pool that owns @p strand must outlive this cache: the strand's implementation lives in its io_context. */
-	explicit DnsCache(Strand strand);
+	/** The executor pool that owns @p executor must outlive this cache: the executor's implementation lives in its io_context. */
+	explicit DnsCache(Executor executor);
 
 	/** Returns std::nullopt on a miss or an expired entry; a cached failure returns an empty Endpoints. */
 	Awaitable<std::optional<Endpoints>> Find(std::string host, uint16_t port, IPVersion version,
@@ -61,7 +61,7 @@ public:
 
 	/**
 	 * After Close(), new calls return at once: a miss, or no effect. A call that already passed the check
-	 * is not cancelled: its owner must finish it before the strand's executor stops.
+	 * is not cancelled: its owner must finish it before the executor stops.
 	 */
 	void Close() noexcept { m_closed.store(true, std::memory_order_release); }
 
@@ -75,14 +75,14 @@ private:
 		uint64_t sequence;
 	};
 
-	Awaitable<std::optional<Endpoints>> FindOnStrand(std::string host, uint16_t port, IPVersion version,
-													 Clock::time_point now);
-	Awaitable<void> StoreOnStrand(std::string host, uint16_t port, IPVersion version, Endpoints endpoints,
-								  Clock::time_point now);
-	Awaitable<void> InvalidateOnStrand(std::string host, uint16_t port, IPVersion version);
+	Awaitable<std::optional<Endpoints>> FindOnExecutor(std::string host, uint16_t port, IPVersion version,
+													   Clock::time_point now);
+	Awaitable<void> StoreOnExecutor(std::string host, uint16_t port, IPVersion version, Endpoints endpoints,
+									Clock::time_point now);
+	Awaitable<void> InvalidateOnExecutor(std::string host, uint16_t port, IPVersion version);
 	void Evict(Clock::time_point now);
 
-	Strand m_strand;
+	Executor m_executor;
 	std::atomic<bool> m_closed{false};
 	std::map<Key, Entry> m_entries;
 	uint64_t m_sequence{0};

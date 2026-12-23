@@ -12,10 +12,40 @@ list(APPEND TESTS_SRC
 	${CMAKE_CURRENT_SOURCE_DIR}/network/http/Parser.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/network/http/HttpClient.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/network/NetworkComponent.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/ArticleAttempt.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/ArticleClaimer.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/ArticleDecoder.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/ArticleExpectation.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/ArticleFetcher.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/ArticleSettle.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/CompletionQueue.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/CancelLedger.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/ServerTable.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/DecoderOverlap.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/Handshake.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/IdlePool.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/LeaseRegistry.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/LeaseState.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/LineReader.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/NntpClient.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/NntpComponent.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/NntpDispatcher.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/ParserFuzz.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/PipelineWindow.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/RefusalPolicy.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/RateLimiter.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/RawDecoder.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/ReadBuffer.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/Reply.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/ServerChecker.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/ServerGate.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/ServerOutageLog.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/ServerPipelineDepth.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/ServerSelect.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/SessionOpener.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/SessionStartSpacing.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/StatusLine.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/UuDecoder.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/WrittenRanges.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/YencDecoder.cpp
 )

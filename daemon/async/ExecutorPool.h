@@ -31,6 +31,7 @@ namespace async
 {
 
 /// Fixed set of single-threaded io_contexts; handlers on one executor never run concurrently.
+/// Each context is run by exactly one thread, started here, so the contexts stay private: nothing else may run them.
 /// Only the owner can Stop() it; users get Executor values.
 class ExecutorPool final
 {

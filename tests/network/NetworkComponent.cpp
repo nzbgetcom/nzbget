@@ -93,7 +93,7 @@ std::future<Result<http::HttpResponse>> SpawnGet(Executor executor, std::shared_
 		asio::use_future);
 }
 
-// Awaits `awaitable` on a local context; a call stuck on a stopped strand fails after the watchdog instead of hanging.
+// Awaits `awaitable` on a local context; a call stuck on a stopped executor fails after the watchdog instead of hanging.
 template <typename A>
 auto Await(A awaitable)
 {
@@ -158,7 +158,7 @@ BOOST_FIXTURE_TEST_CASE(NetworkComponent_StopClosesCachesForLaterCallers, Compon
 	BOOST_CHECK(!Await(dns->Find("news.example", 119, IPVersion::Auto, now)));
 }
 
-// The closed gate must hold even when the network pool is already gone: a call must not post to its strand.
+// The closed gate must hold even when the network pool is already gone: a call must not post to its executor.
 BOOST_AUTO_TEST_CASE(NetworkComponent_CachesCloseBeforePoolStops)
 {
 	async::ExecutorPool pool{1};

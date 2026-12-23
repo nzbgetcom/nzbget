@@ -130,7 +130,7 @@ struct Harness
 	asio::io_context ctx;
 	Fakes fakes;
 	std::shared_ptr<EndpointSelector> selector{
-		std::make_shared<EndpointSelector>(asio::make_strand(Executor{ctx.get_executor()}), MakeDialer(fakes))};
+		std::make_shared<EndpointSelector>(Executor{ctx.get_executor()}, MakeDialer(fakes))};
 };
 
 struct Outcome
