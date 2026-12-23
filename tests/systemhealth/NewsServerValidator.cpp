@@ -19,26 +19,26 @@
 
 #include "nzbget.h"
 
-#include <boost/test/unit_test.hpp>
 #include "Connection.h"
-#include "Options.h"
 #include "NewsServerValidator.h"
 #include "NewsServersValidator.h"
+#include "Options.h"
+#include <boost/test/unit_test.hpp>
 
 BOOST_AUTO_TEST_SUITE(SystemHealthTest)
 
 struct ServerFixture
 {
-	std::unique_ptr<NewsServer> CreateServer(
-		bool active = true, const char* name = "ValidServer", const char* host = "news.example.com",
-		int port = 563, bool tls = true, const char* user = "user", const char* pass = "pass",
-		int maxConn = 50, int level = 0, int retention = 0, const char* cipher = "",
-		int ipVersion = Connection::ipAuto, bool optional = false, int group = 0, int joinGroup = 0,
-		unsigned int certLevel = Options::cvStrict, int quota = 0)
+	std::unique_ptr<NewsServer> CreateServer(bool active = true, const char* name = "ValidServer",
+											 const char* host = "news.example.com", int port = 563, bool tls = true,
+											 const char* user = "user", const char* pass = "pass", int maxConn = 50,
+											 int level = 0, int retention = 0, const char* cipher = "",
+											 int ipVersion = Connection::ipAuto, bool optional = false,
+											 int group = 0, int joinGroup = 0,
+											 unsigned int certLevel = Options::cvStrict, int quota = 0)
 	{
-		return std::make_unique<NewsServer>(1, active, name, host, port, ipVersion, user, pass,
-											(bool)joinGroup, tls, cipher, maxConn, retention, level,
-											group, optional, certLevel, quota);
+		return std::make_unique<NewsServer>(1, active, name, host, port, ipVersion, 0, user, pass, (bool)joinGroup, tls,
+											cipher, maxConn, retention, level, group, optional, certLevel, quota);
 	}
 };
 
@@ -258,42 +258,39 @@ BOOST_AUTO_TEST_CASE(TestQuota)
 
 BOOST_AUTO_TEST_CASE(TestOptional)
 {
-	BOOST_CHECK(
-		SystemHealth::NewsServer::ServerOptionalValidator(
-			*CreateServer(true, "", "", 0, true, "", "", 50, 0, 0, "", Connection::ipAuto, false))
-			.Validate()
-			.IsOk());
+	BOOST_CHECK(SystemHealth::NewsServer::ServerOptionalValidator(
+					*CreateServer(true, "", "", 0, true, "", "", 50, 0, 0, "", Connection::ipAuto, false))
+					.Validate()
+					.IsOk());
 
-	BOOST_CHECK(
-		SystemHealth::NewsServer::ServerOptionalValidator(
-			*CreateServer(true, "", "", 0, true, "", "", 50, 1, 0, "", Connection::ipAuto, true))
-			.Validate()
-			.IsOk());
+	BOOST_CHECK(SystemHealth::NewsServer::ServerOptionalValidator(
+					*CreateServer(true, "", "", 0, true, "", "", 50, 1, 0, "", Connection::ipAuto, true))
+					.Validate()
+					.IsOk());
 
-	BOOST_CHECK(
-		SystemHealth::NewsServer::ServerOptionalValidator(
-			*CreateServer(true, "", "", 0, true, "", "", 50, 0, 0, "", Connection::ipAuto, true))
-			.Validate()
-			.IsInfo());
+	BOOST_CHECK(SystemHealth::NewsServer::ServerOptionalValidator(
+					*CreateServer(true, "", "", 0, true, "", "", 50, 0, 0, "", Connection::ipAuto, true))
+					.Validate()
+					.IsInfo());
 }
 
 BOOST_AUTO_TEST_CASE(TestCertVerification)
 {
 	BOOST_CHECK(SystemHealth::NewsServer::ServerCertVerificationValidator(
-					*CreateServer(true, "", "", 563, true, "", "", 50, 0, 0, "", Connection::ipAuto,
-								  false, 0, 0, Options::cvStrict))
+					*CreateServer(true, "", "", 563, true, "", "", 50, 0, 0, "", Connection::ipAuto, false, 0, 0,
+								  Options::cvStrict))
 					.Validate()
 					.IsOk());
 
 	BOOST_CHECK(SystemHealth::NewsServer::ServerCertVerificationValidator(
-					*CreateServer(true, "", "", 563, true, "", "", 50, 0, 0, "", Connection::ipAuto,
-								  false, 0, 0, Options::cvNone))
+					*CreateServer(true, "", "", 563, true, "", "", 50, 0, 0, "", Connection::ipAuto, false, 0, 0,
+								  Options::cvNone))
 					.Validate()
 					.IsWarning());
 
 	BOOST_CHECK(SystemHealth::NewsServer::ServerCertVerificationValidator(
-					*CreateServer(true, "", "", 119, false, "", "", 50, 0, 0, "",
-								  Connection::ipAuto, false, 0, 0, Options::cvNone))
+					*CreateServer(true, "", "", 119, false, "", "", 50, 0, 0, "", Connection::ipAuto, false, 0, 0,
+								  Options::cvNone))
 					.Validate()
 					.IsOk());
 }

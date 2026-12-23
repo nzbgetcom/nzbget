@@ -22,6 +22,8 @@
 #ifndef REPAIR_H
 #define REPAIR_H
 
+#include <functional>
+
 #include "DownloadInfo.h"
 #include "Thread.h"
 #include "ScriptController.h"
@@ -41,8 +43,11 @@ public:
 	static constexpr uint64 PAR2_RECOVERY_SLICE_OVERHEAD = 68;
 	static int EstimateParBlocks(int64 fileSize, uint64 blockSize);
 
+	// Called with the queue lock held after par files are unpaused, so the queue order can be re-applied.
+	using OrderListener = std::function<void(DownloadQueue*)>;
+
 	virtual void Run();
-	static void StartJob(PostInfo* postInfo);
+	static void StartJob(PostInfo* postInfo, OrderListener onOrderChanged = {});
 	bool AddPar(FileInfo* fileInfo, bool deleted);
 
 protected:
@@ -112,6 +117,7 @@ private:
 	};
 
 	PostInfo* m_postInfo = nullptr;
+	OrderListener m_onOrderChanged;
 	PostParChecker m_parChecker;
 #endif
 };

@@ -3,7 +3,7 @@
  *
  *  Copyright (C) 2004 Sven Henkel <sidddy@users.sourceforge.net>
  *  Copyright (C) 2007-2015 Andrey Prygunkov <hugbug@users.sourceforge.net>
- *  Copyright (C) 2025 Denis <denis@nzbget.com>
+ *  Copyright (C) 2025-2026 Denis <denis@nzbget.com>
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License as published by
@@ -34,11 +34,9 @@
 class NewsServer
 {
 public:
-	NewsServer(int id, bool active, const char* name, const char* host, int port, int ipVersion,
-		const char* user, const char* pass, bool joinGroup,
-		bool tls, const char* cipher, int maxConnections, int retention,
-		int level, int group, bool optional, unsigned int certVerificationfLevel,
-		int quota = 0);
+	NewsServer(int id, bool active, const char* name, const char* host, int port, int ipVersion, int pipelineMode,
+			   const char* user, const char* pass, bool joinGroup, bool tls, const char* cipher, int maxConnections,
+			   int retention, int level, int group, bool optional, unsigned int certVerificationfLevel, int quota = 0);
 	int GetId() const { return m_id; }
 	int GetStateId() const { return m_stateId; }
 	void SetStateId(int stateId) { m_stateId = stateId; }
@@ -51,6 +49,7 @@ public:
 	const char* GetHost() const { return m_host; }
 	int GetPort() const { return m_port; }
 	int GetIpVersion() const { return m_ipVersion; }
+	int GetPipelineMode() const { return m_pipelineMode; }
 	const char* GetUser() const { return m_user; }
 	const char* GetPassword() const { return m_password; }
 	int GetMaxConnections() const { return m_maxConnections; }
@@ -64,8 +63,6 @@ public:
 	int GetQuota() const { return m_quota; }
 	void SetQuota(int quota) { m_quota = quota; }
 	bool GetOptional() const { return m_optional; }
-	time_t GetBlockTime() const { return m_blockTime; }
-	void SetBlockTime(time_t blockTime) { m_blockTime = blockTime; }
 	unsigned int GetCertVerificationLevel() const { return m_certVerificationfLevel; }
 
 private:
@@ -77,6 +74,7 @@ private:
 	CString m_host;
 	int m_port;
 	int m_ipVersion;
+	int m_pipelineMode;
 	CString m_user;
 	CString m_password;
 	bool m_joinGroup;
@@ -89,10 +87,12 @@ private:
 	int m_normLevel;
 	int m_group;
 	bool m_optional = false;
-	time_t m_blockTime = 0;
 	unsigned int m_certVerificationfLevel;
 };
 
 typedef std::vector<std::unique_ptr<NewsServer>> Servers;
+
+// Upper bound for sizing, not the number of live connections; inactive servers add none.
+size_t CountActiveConnections(const Servers& servers);
 
 #endif

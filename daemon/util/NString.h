@@ -77,9 +77,12 @@ public:
 	CString& operator=(const CString& other) = delete;
 	CString& operator=(CString&& other) noexcept
 	{
-		free(m_data);
-		m_data = other.m_data;
-		other.m_data = nullptr;
+		if (this != &other)
+		{
+			free(m_data);
+			m_data = other.m_data;
+			other.m_data = nullptr;
+		}
 		return *this;
 	}
 	CString& operator=(const char* str) { Set(str); return *this; }

@@ -48,6 +48,7 @@ private:
 	std::mutex m_waitMutex;
 	std::condition_variable m_waitCond;
 
+	void ReportNzbDownloaded(DownloadQueue* downloadQueue, NzbInfo* nzbInfo);
 	void CheckPostQueue();
 	void CheckRequestPar(DownloadQueue* downloadQueue);
 	void CleanupJobs(DownloadQueue* downloadQueue);

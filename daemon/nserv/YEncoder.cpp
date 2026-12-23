@@ -124,6 +124,8 @@ void YEncoder::WriteSegment()
 	}
 	m_diskfile.Close();
 
-	outbuf.Append(CString::FormatStr("=yend size=%i part=0 pcrc32=%08x\r\n", m_size, (unsigned int)crc.Finish()));
+	// The trailer repeats the part number of =ybegin; a strict decoder rejects a mismatch.
+	outbuf.Append(
+		CString::FormatStr("=yend size=%i part=%i pcrc32=%08x\r\n", m_size, m_part, (unsigned int)crc.Finish()));
 	m_writeFunc(outbuf, outbuf.Length());
 }

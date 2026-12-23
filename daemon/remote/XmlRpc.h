@@ -22,8 +22,8 @@
 #ifndef XMLRPC_H
 #define XMLRPC_H
 
-#include "NString.h"
 #include "Connection.h"
+#include "NString.h"
 #include "Util.h"
 
 class XmlCommand;

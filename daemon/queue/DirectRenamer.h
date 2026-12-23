@@ -22,12 +22,23 @@
 #ifndef DIRECTRENAMER_H
 #define DIRECTRENAMER_H
 
+#include "DownloadInfo.h"
+#include "OpenFiles.h"
 #include <string>
-#include "ArticleDownloader.h"
+
+class ArticleContentAnalyzer
+{
+public:
+	virtual ~ArticleContentAnalyzer() {};
+	virtual void Reset() = 0;
+	virtual void Append(const void* buffer, int len) = 0;
+};
 
 class DirectRenamer
 {
 public:
+	explicit DirectRenamer(disk::OpenFiles& openFiles) : m_openFiles(openFiles) {}
+
 	class FileHash
 	{
 	public:
@@ -69,10 +80,12 @@ public:
 
 protected:
 	virtual void RenameCompleted(DownloadQueue* downloadQueue, NzbInfo* nzbInfo) = 0;
+	// Called after a file's pause was lifted, so the network admission is published again.
+	virtual void PauseChanged(DownloadQueue* downloadQueue) = 0;
 
 private:
 	void CheckState(DownloadQueue* downloadQueue, NzbInfo* nzbInfo);
-	void UnpausePars(NzbInfo* nzbInfo);
+	void UnpausePars(DownloadQueue* downloadQueue, NzbInfo* nzbInfo);
 	void RenameFiles(DownloadQueue* downloadQueue, NzbInfo* nzbInfo, FileHashList* parHashes);
 	bool RenameFile(NzbInfo* nzbInfo, const std::string& oldFullFilename, const std::string& newFullFilename);
 	bool NeedRenamePars(NzbInfo* nzbInfo);
@@ -82,7 +95,10 @@ private:
 	int RenameCompletedFiles(NzbInfo* nzbInfo, FileHashList* parHashes, bool needRenamePars, int& vol);
 	int RenameFilesInProgress(NzbInfo* nzbInfo, FileHashList* parHashes, bool needRenamePars, int& vol);
 
+	disk::OpenFiles& m_openFiles;
+
 	friend class DirectParLoader;
+	friend class DirectRenamerTest;
 };
 
 #endif

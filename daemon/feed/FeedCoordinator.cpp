@@ -116,7 +116,6 @@ FeedCoordinator::FeedCoordinator()
 	debug("Creating FeedCoordinator");
 
 	m_downloadQueueObserver.m_owner = this;
-	DownloadQueue::Guard()->Attach(&m_downloadQueueObserver);
 
 	m_workStateObserver.m_owner = this;
 	g_WorkState->Attach(&m_workStateObserver);
@@ -136,6 +135,8 @@ FeedCoordinator::~FeedCoordinator()
 void FeedCoordinator::Run()
 {
 	debug("Entering FeedCoordinator-loop");
+	// Subscribed here, not in the constructor: the download queue exists only after the queue component is created.
+	DownloadQueue::Guard()->Attach(&m_downloadQueueObserver);
 
 	while (!DownloadQueue::IsLoaded())
 	{

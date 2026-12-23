@@ -22,44 +22,48 @@
 
 #include "nzbget.h"
 
+#include "ArticleWriteSink.h"
+#include "ArticleWriter.h"
 #include "Async.h"
-#include "ServerPool.h"
+#include "AsyncRuntime.h"
+#include "ColoredFrontend.h"
+#include "CommandLineParser.h"
+#include "CommandScript.h"
+#include "DiskComponent.h"
+#include "DiskService.h"
+#include "DiskState.h"
+#include "DupeCoordinator.h"
+#include "ExtensionManager.h"
+#include "FeedCoordinator.h"
+#include "FileSystem.h"
+#include "HistoryCoordinator.h"
 #include "Log.h"
+#include "Maintenance.h"
+#include "MessageBase.h"
+#include "NCursesFrontend.h"
+#include "NetworkComponent.h"
+#include "NntpComponent.h"
 #include "NzbFile.h"
 #include "Options.h"
-#include "WorkState.h"
-#include "CommandLineParser.h"
-#include "ScriptConfig.h"
-#include "Thread.h"
-#include "ColoredFrontend.h"
-#include "NCursesFrontend.h"
-#include "QueueCoordinator.h"
-#include "UrlCoordinator.h"
-#include "RemoteServer.h"
-#include "WebServer.h"
-#include "RemoteClient.h"
-#include "MessageBase.h"
-#include "DiskState.h"
 #include "PrePostProcessor.h"
-#include "HistoryCoordinator.h"
-#include "DupeCoordinator.h"
-#include "Scheduler.h"
-#include "Scanner.h"
-#include "FeedCoordinator.h"
-#include "Service.h"
-#include "DiskService.h"
-#include "Maintenance.h"
-#include "ArticleWriter.h"
-#include "StatMeter.h"
+#include "QueueCoordinator.h"
 #include "QueueScript.h"
-#include "Util.h"
-#include "FileSystem.h"
+#include "RemoteClient.h"
+#include "RemoteServer.h"
+#include "Scanner.h"
+#include "Scheduler.h"
+#include "ScriptConfig.h"
+#include "ServerPool.h"
+#include "Service.h"
 #include "StackTrace.h"
-#include "CommandScript.h"
-#include "ExtensionManager.h"
-#include "SystemInfo.h"
+#include "StatMeter.h"
 #include "SystemHealth.h"
-#include "NetworkComponent.h"
+#include "SystemInfo.h"
+#include "Thread.h"
+#include "UrlCoordinator.h"
+#include "Util.h"
+#include "WebServer.h"
+#include "WorkState.h"
 
 #ifdef WIN32
 #include "WinService.h"
@@ -180,18 +184,15 @@ int main(int argc, char *argv[], char *argp[])
 class NZBGet final : public Options::Extender
 {
 public:
-	using AsyncRuntime = async::Runtime<NZBGet>;
-
 	~NZBGet() override;
 	void Init(bool reload, AsyncRuntime& runtime);
 	void Run();
 
 	// Options::Extender
-	void AddNewsServer(int id, bool active, const char* name, const char* host,
-		int port, int ipVersion, const char* user, const char* pass, bool joinGroup,
-		bool tls, const char* cipher, int maxConnections, int retention,
-		int level, int group, bool optional, unsigned int certVerificationfLevel,
-		int quota = 0) override;
+	void AddNewsServer(int id, bool active, const char* name, const char* host, int port, int ipVersion,
+					   int pipelineMode, const char* user, const char* pass, bool joinGroup, bool tls,
+					   const char* cipher, int maxConnections, int retention, int level, int group, bool optional,
+					   unsigned int certVerificationfLevel, int quota = 0) override;
 	void AddFeed(int id, const char* name, const char* url, int interval,
 		const char* filter, bool backlog, bool pauseNzb, const char* category,
 		FeedInfo::CategorySource categorySource, int priority, const char* feedScript,
@@ -210,7 +211,6 @@ private:
 	std::unique_ptr<Options> m_options;
 	std::unique_ptr<WorkState> m_workState;
 	std::unique_ptr<ServerPool> m_serverPool;
-	std::unique_ptr<QueueCoordinator> m_queueCoordinator;
 	std::unique_ptr<UrlCoordinator> m_urlCoordinator;
 	std::unique_ptr<StatMeter> m_statMeter;
 	std::unique_ptr<PrePostProcessor> m_prePostProcessor;
@@ -226,9 +226,12 @@ private:
 	std::unique_ptr<ScriptConfig> m_scriptConfig;
 	std::unique_ptr<CommandScriptLog> m_commandScriptLog;
 	std::unique_ptr<ExtensionManager::Manager> m_extensionManager;
-	// Declared before the objects holding strands on its io_context, so they are destroyed while it is still alive.
+	// Declared before the members holding executors of its io_context, so they are destroyed while it is still alive.
 	std::unique_ptr<async::ExecutorPool> m_networkPool;
-	std::shared_ptr<network::http::HttpClient> m_httpClient;
+	// Pools are owned here: components borrow them and are stopped before the pools are destroyed.
+	std::unique_ptr<async::ExecutorPool> m_diskPool;
+	std::unique_ptr<async::ExecutorPool> m_controlPool;
+	std::weak_ptr<network::http::HttpClient> m_httpClient; // the component owns the client; empty after its Stop()
 	std::unique_ptr<System::SystemInfo> m_systemInfo;
 	std::unique_ptr<SystemHealth::Service> m_systemHealth;
 
@@ -268,12 +271,44 @@ private:
 #endif
 };
 
-std::atomic<NZBGet::AsyncRuntime*> g_App{nullptr};
+std::atomic<AsyncRuntime*> g_App{nullptr};
 
 NZBGet::~NZBGet()
 {
 	Cleanup();
 }
+
+namespace
+{
+
+network::nntp::NntpComponentConfig MakeNntpConfig(const Options& options, ServerPool& serverPool,
+												  disk::DiskComponent& disk)
+{
+	network::nntp::NntpComponentConfig config;
+	config.servers = serverPool.NntpServers(std::chrono::seconds(options.GetArticleTimeout()));
+	// Fixed at startup, so inactive servers count too: one switched on at runtime must find room in the queue.
+	config.submitCapacity = network::nntp::MAX_PIPELINE_DEPTH * serverPool.ConfiguredConnections();
+	config.sinkFactory = [&disk](const network::nntp::ArticleJob& job) { return MakeArticleWriteSink(disk, job); };
+	config.articleRetries = options.GetArticleRetries();
+	config.retryInterval = options.GetArticleInterval();
+	// Below the 3 minutes RFC 3977 §3.1 asks servers to allow, so a compliant server does not close the session first.
+	config.idleHold = std::chrono::seconds(120);
+	config.crcCheck = options.GetCrcCheck();
+	config.rawArticle = options.GetRawArticle();
+	// Non-capturing: the component calls it on the network executor, where g_StatMeter is set.
+	config.onBodyBytes = [](size_t bytes) { g_StatMeter->AddSpeedReading(static_cast<int>(bytes)); };
+	// Volumes and quotas count every byte a server sent.
+	config.onServerBytes = [](int serverId, size_t bytes)
+	{
+		ServerVolume::Stats stats;
+		stats.bytes = static_cast<uint32>(bytes);
+		stats.articles = {};
+		g_StatMeter->AddServerStats(stats, serverId);
+	};
+	return config;
+}
+
+} // namespace
 
 void NZBGet::Init(bool reload, AsyncRuntime& runtime)
 {
@@ -354,11 +389,24 @@ void NZBGet::Init(bool reload, AsyncRuntime& runtime)
 		info("nzbget %s remote-mode", Util::VersionRevision());
 	}
 
-	m_networkPool = std::make_unique<async::ExecutorPool>(1);
+	const size_t cores = static_cast<size_t>(Util::NumberOfCpuCores());
+	const size_t connections = m_serverPool->ActiveConnections();
+	const async::ThreadPlan threads = async::MakeThreadPlan(cores, connections,
+															static_cast<size_t>(m_options->GetNetworkThreads()),
+															static_cast<size_t>(m_options->GetDiskThreads()));
+	if (m_options->GetNetworkThreads() > 2 * static_cast<int>(cores) ||
+		m_options->GetDiskThreads() > 2 * static_cast<int>(cores))
+	{
+		warn("NetworkThreads or DiskThreads exceeds twice the CPU core count (%zu); extra threads may slow downloads "
+			 "through context switching",
+			 cores);
+	}
+	detail("Thread pools: %zu network, %zu disk (CPU cores: %zu, connections: %zu)", threads.network, threads.disk,
+		   cores, connections);
+	m_networkPool = std::make_unique<async::ExecutorPool>(threads.network);
 	network::NetworkComponent& networkComponent = runtime.AddComponent<network::NetworkComponent>(
-		network::NetworkComponent::Config{
-			.certStore = m_options->GetCertStorePath(),
-			.certCheck = m_options->GetCertCheck()},
+		network::NetworkComponent::Config{.certStore = m_options->GetCertStorePath(),
+										  .certCheck = m_options->GetCertCheck()},
 		m_networkPool->Next());
 	auto certStore = networkComponent.GetCertStore();
 	if (!certStore && m_options->GetCertCheck())
@@ -368,6 +416,22 @@ void NZBGet::Init(bool reload, AsyncRuntime& runtime)
 	}
 	TlsSocket::SetCertStore(certStore);
 	m_httpClient = networkComponent.GetHttpClient();
+	m_diskPool = std::make_unique<async::ExecutorPool>(threads.disk);
+	disk::DiskComponent& diskComponent = runtime.AddComponent<disk::DiskComponent>(*m_diskPool, connections);
+	m_articleCache = std::make_unique<ArticleCache>(diskComponent.Files());
+	g_ArticleCache = m_articleCache.get();
+	m_serverPool->NormalizeLevels();
+	m_controlPool = std::make_unique<async::ExecutorPool>(1);
+	network::nntp::NntpComponent& nntpComponent = runtime.AddComponent<network::nntp::NntpComponent>(
+		*m_networkPool, std::make_unique<network::nntp::DialConnectorFactory>(networkComponent.GetTlsContexts(), networkComponent.GetDnsCache(),
+			networkComponent.GetEndpointSelector()),
+		m_controlPool->At(0), MakeNntpConfig(*m_options, *m_serverPool, diskComponent));
+	// Registered after NntpComponent: the runtime stops components in reverse order, so the queue stops first.
+	g_QueueCoordinator = &runtime.AddComponent<QueueCoordinator>(m_controlPool->At(0), nntpComponent,
+																diskComponent, diskComponent.Files());
+	// Attaches to the download queue, so it is created after the queue component.
+	m_prePostProcessor = std::make_unique<PrePostProcessor>();
+	g_PrePostProcessor = m_prePostProcessor.get();
 
 	info("using %s", m_options->GetConfigFilename());
 	info("nzbget runs on %s:%i", m_options->GetControlIp(), m_options->GetControlPort());
@@ -384,7 +448,6 @@ void NZBGet::Init(bool reload, AsyncRuntime& runtime)
 
 	if (!m_commandLineParser->GetRemoteClientMode())
 	{
-		m_serverPool->InitConnections();
 		m_statMeter->Init();
 	}
 
@@ -393,6 +456,7 @@ void NZBGet::Init(bool reload, AsyncRuntime& runtime)
 
 void NZBGet::Final()
 {
+	// Runs after StopRemoteServer() and before the runtime stops components: RPC and ServerPool reach them via g_App.
 	if (m_runtime->GetShutdownRequest() != async::ShutdownRequest::Reload)
 	{
 		Connection::Final();
@@ -415,17 +479,12 @@ void NZBGet::CreateGlobals()
 	m_serverPool = std::make_unique<ServerPool>();
 	g_ServerPool = m_serverPool.get();
 
-	m_queueCoordinator = std::make_unique<QueueCoordinator>();
-	g_QueueCoordinator = m_queueCoordinator.get();
-
 	m_statMeter = std::make_unique<StatMeter>();
 	g_StatMeter = m_statMeter.get();
 
 	m_scanner = std::make_unique<Scanner>();
 	g_Scanner = m_scanner.get();
 
-	m_prePostProcessor = std::make_unique<PrePostProcessor>();
-	g_PrePostProcessor = m_prePostProcessor.get();
 
 	m_historyCoordinator = std::make_unique<HistoryCoordinator>();
 	g_HistoryCoordinator = m_historyCoordinator.get();
@@ -438,9 +497,6 @@ void NZBGet::CreateGlobals()
 
 	m_feedCoordinator = std::make_unique<FeedCoordinator>();
 	g_FeedCoordinator = m_feedCoordinator.get();
-
-	m_articleCache = std::make_unique<ArticleCache>();
-	g_ArticleCache = m_articleCache.get();
 
 	m_maintenance = std::make_unique<Maintenance>();
 	g_Maintenance = m_maintenance.get();
@@ -460,10 +516,15 @@ void NZBGet::CreateGlobals()
 	m_extensionManager = std::make_unique<ExtensionManager::Manager>();
 	g_ExtensionManager = m_extensionManager.get();
 
-	m_systemInfo = std::make_unique<System::SystemInfo>([this]
-	{
-		return m_httpClient ? System::FetchNetworkInfo(*m_httpClient) : System::Network{};
-	});
+	m_systemInfo = std::make_unique<System::SystemInfo>(
+		[this]
+		{
+			if (auto client = m_httpClient.lock())
+			{
+				return System::FetchNetworkInfo(*client);
+			}
+			return System::Network{};
+		});
 	g_SystemInfo = m_systemInfo.get();
 
 	m_scheduler = std::make_unique<Scheduler>();
@@ -510,8 +571,6 @@ void NZBGet::BootConfig()
 		m_workState->SetPauseScan(true);
 	}
 
-	m_serverPool->SetTimeout(m_options->GetArticleTimeout());
-	m_serverPool->SetRetryInterval(m_options->GetArticleInterval());
 
 	m_scriptConfig->InitOptions();
 
@@ -726,17 +785,17 @@ void NZBGet::ProcessStandalone()
 	}
 
 	m_scanner->InitPPParameters(category, nzbInfo->GetParameters(), false);
-	m_queueCoordinator->AddNzbFileToQueue(std::move(nzbInfo), nullptr, false);
+	g_QueueCoordinator->AddNzbFileToQueue(std::move(nzbInfo), nullptr, false);
 }
 
 void NZBGet::DoMainLoop()
 {
 	debug("Entering main program loop");
+	g_QueueCoordinator->Start();
 
 #ifdef WIN32
 	m_winConsole->Start();
 #endif
-	m_queueCoordinator->Start();
 	m_urlCoordinator->Start();
 	m_prePostProcessor->Start();
 	m_feedCoordinator->Start();
@@ -748,15 +807,12 @@ void NZBGet::DoMainLoop()
 
 	// enter main program-loop
 	bool servicesStopping = false;
-	while (m_queueCoordinator->IsRunning() ||
-		m_urlCoordinator->IsRunning() ||
-		m_prePostProcessor->IsRunning() ||
-		m_feedCoordinator->IsRunning() ||
-		m_serviceCoordinator->IsRunning() ||
+	while (m_urlCoordinator->IsRunning() || m_prePostProcessor->IsRunning() || m_feedCoordinator->IsRunning() ||
+		   m_serviceCoordinator->IsRunning() ||
 #ifdef WIN32
-		m_winConsole->IsRunning() ||
+		   m_winConsole->IsRunning() ||
 #endif
-		m_articleCache->IsRunning())
+		   m_articleCache->IsRunning())
 	{
 		if (!servicesStopping && m_runtime->HasShutdownRequest())
 		{
@@ -765,15 +821,13 @@ void NZBGet::DoMainLoop()
 			servicesStopping = true;
 		}
 
-		if (!m_options->GetServerMode() &&
-			!m_queueCoordinator->HasMoreJobs() &&
-			!m_urlCoordinator->HasMoreJobs() &&
+		if (!m_options->GetServerMode() && !g_QueueCoordinator->HasMoreJobs() && !m_urlCoordinator->HasMoreJobs() &&
 			!m_prePostProcessor->HasMoreJobs())
 		{
 			// Standalone-mode: download completed
-			if (!m_queueCoordinator->IsStopped())
+			if (!g_QueueCoordinator->IsStopped())
 			{
-				m_queueCoordinator->Stop();
+				g_QueueCoordinator->Stop();
 			}
 			if (!m_urlCoordinator->IsStopped())
 			{
@@ -979,7 +1033,7 @@ void NZBGet::StopServices()
 {
 	debug("Stopping QueueCoordinator");
 	m_serviceCoordinator->Stop();
-	m_queueCoordinator->Stop();
+	g_QueueCoordinator->Stop();
 	m_urlCoordinator->Stop();
 	m_prePostProcessor->Stop();
 	m_feedCoordinator->Stop();
@@ -1102,13 +1156,14 @@ void NZBGet::Daemonize()
 }
 #endif
 
-void NZBGet::AddNewsServer(int id, bool active, const char* name, const char* host,
-	int port, int ipVersion, const char* user, const char* pass, bool joinGroup, bool tls,
-	const char* cipher, int maxConnections, int retention, int level, int group, bool optional,
-	unsigned int certVerificationfLevel, int quota)
+void NZBGet::AddNewsServer(int id, bool active, const char* name, const char* host, int port, int ipVersion,
+						   int pipelineMode, const char* user, const char* pass, bool joinGroup, bool tls,
+						   const char* cipher, int maxConnections, int retention, int level, int group, bool optional,
+						   unsigned int certVerificationfLevel, int quota)
 {
-	m_serverPool->AddServer(std::make_unique<NewsServer>(id, active, name, host, port, ipVersion, user, pass, joinGroup,
-		tls, cipher, maxConnections, retention, level, group, optional, certVerificationfLevel, quota));
+	m_serverPool->AddServer(std::make_unique<NewsServer>(id, active, name, host, port, ipVersion, pipelineMode, user,
+														 pass, joinGroup, tls, cipher, maxConnections, retention, level,
+														 group, optional, certVerificationfLevel, quota));
 }
 
 void NZBGet::AddFeed(int id, const char* name, const char* url, int interval, const char* filter,
@@ -1137,7 +1192,7 @@ void RunMain()
 {
 	bool failed = false;
 	{
-		NZBGet::AsyncRuntime runtime;
+		AsyncRuntime runtime;
 		g_App = &runtime;
 		try
 		{
@@ -1163,7 +1218,7 @@ void RunMain()
 
 void Reload()
 {
-	NZBGet::AsyncRuntime* runtime = g_App.load();
+	AsyncRuntime* runtime = g_App.load();
 	if (runtime)
 	{
 		runtime->Stop(async::ShutdownRequest::Reload);
@@ -1172,7 +1227,7 @@ void Reload()
 
 void ExitProc()
 {
-	NZBGet::AsyncRuntime* runtime = g_App.load();
+	AsyncRuntime* runtime = g_App.load();
 	if (runtime)
 	{
 		runtime->Stop(async::ShutdownRequest::Stop);

@@ -28,6 +28,7 @@
 #include "LoggingValidator.h"
 #include "ExtensionScriptsValidator.h"
 #include "ConnectionValidator.h"
+#include "PerformanceValidator.h"
 #include "DownloadQueueValidator.h"
 #include "SecurityValidator.h"
 #include "CheckAndRepairValidator.h"
@@ -53,7 +54,7 @@ Service::Service(const Options& options, const Servers& servers, const ::Feeds& 
 				 const ::Scheduler::TaskList& tasks, const ::Log& log)
 	: m_options(options), m_servers(servers), m_feeds(feeds), m_tasks(tasks), m_log(log)
 {
-	m_validators.reserve(12);
+	m_validators.reserve(13);
 	m_validators.push_back(std::make_unique<Paths::PathsValidator>(m_options, m_log));
 	m_validators.push_back(std::make_unique<NewsServers::NewsServersValidator>(m_servers));
 	m_validators.push_back(std::make_unique<Display::DisplayValidator>(m_options));
@@ -61,6 +62,7 @@ Service::Service(const Options& options, const Servers& servers, const ::Feeds& 
 	m_validators.push_back(std::make_unique<ExtensionScripts::ExtensionScriptsValidator>(
 		m_options, *g_ExtensionManager));
 	m_validators.push_back(std::make_unique<Connection::ConnectionValidator>(m_options));
+	m_validators.push_back(std::make_unique<Performance::PerformanceValidator>(m_options, m_servers));
 	m_validators.push_back(std::make_unique<DownloadQueue::DownloadQueueValidator>(m_options));
 	m_validators.push_back(std::make_unique<Security::SecurityValidator>(m_options));
 	m_validators.push_back(std::make_unique<IncomingNzb::IncomingNzbValidator>(m_options));

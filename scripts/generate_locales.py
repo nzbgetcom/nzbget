@@ -249,22 +249,25 @@ def handle_extension(manifest_path, locales_path, fresh_mode):
 
 def handle_config(conf_file, merge_file, fresh_mode):
     # Load merge file if provided and not in fresh mode
+    original_data = {}
     locales = {}
     existing_keys = set()
     if merge_file and os.path.exists(merge_file) and not fresh_mode:
         try:
             with open(merge_file, "r", encoding="utf-8") as f:
-                locales = json.load(f)
+                original_data = json.load(f)
         except json.JSONDecodeError as e:
             print(f"Error: {merge_file} is not a valid JSON file: {e}", file=sys.stderr)
             sys.exit(1)
-        existing_keys = {k for k in locales if k.startswith("config_desc_")}
+        locales = dict(original_data)
+        existing_keys = {k for k in original_data if k.startswith("config_desc_")}
 
     # Parse nzbget.conf
     with open(conf_file, "r", encoding="utf-8") as f:
         lines = f.readlines()
 
     keys_to_delete = set()
+    config_order = []
     current_comments = []
 
     cat_re = re.compile(r"^###\s+(.+?)\s+###$")
@@ -359,6 +362,8 @@ def handle_config(conf_file, merge_file, fresh_mode):
                 key = f"config_desc_{opt_key}"
                 locales[key] = {"message": desc_message, "description": desc_hint}
                 keys_to_delete.add(key)
+                if key not in config_order:
+                    config_order.append(key)
 
             current_comments = []
             continue
@@ -392,77 +397,29 @@ def handle_config(conf_file, merge_file, fresh_mode):
     removed_keys = set(obsolete_keys)
     changed_keys = []
     for k in keys_to_delete:
-        if k in existing_keys:
-            old_entry = None
-            if merge_file:
-                try:
-                    with open(merge_file, "r", encoding="utf-8") as f:
-                        old_data = json.load(f)
-                    if k in old_data:
-                        old_entry = old_data[k]
-                except Exception:
-                    pass
-            if old_entry and old_entry != locales[k]:
-                changed_keys.append(k)
+        if k in existing_keys and original_data.get(k) != locales[k]:
+            changed_keys.append(k)
 
     if merge_file and os.path.exists(merge_file):
-        # Merge mode: surgically replace only the config_desc section
-        with open(merge_file, "r", encoding="utf-8") as f:
-            original_lines = f.readlines()
-
-        first_desc_line = None
-        last_desc_line = None
-        for i, line in enumerate(original_lines):
-            if '"config_desc_' in line:
-                if first_desc_line is None:
-                    first_desc_line = i
-                last_desc_line = i
-
-        if first_desc_line is not None and last_desc_line is not None:
-            section_end = last_desc_line
-            brace_depth = 0
-            for i in range(last_desc_line, len(original_lines)):
-                brace_depth += original_lines[i].count("{") - original_lines[i].count(
-                    "}"
-                )
-                if brace_depth <= 0 and "}" in original_lines[i]:
-                    section_end = i
-                    break
-        else:
-            section_end = None
-
-        new_entries = {k: locales[k] for k in locales if k.startswith("config_desc_")}
-        if new_entries:
-            new_json = json.dumps(new_entries, indent=2, ensure_ascii=False)
-            inner_lines = new_json.split("\n")[1:-1]
-            if inner_lines:
-                inner_lines[-1] = inner_lines[-1].rstrip() + ","
-        else:
-            inner_lines = []
-
-        if section_end is not None:
-            before_lines = original_lines[:first_desc_line]
-            after_lines = original_lines[section_end + 1 :]
-        else:
-            insert_pos = len(original_lines) - 1
-            for i in range(len(original_lines) - 1, -1, -1):
-                if original_lines[i].strip() == "}":
-                    insert_pos = i
-                    break
-            before_lines = original_lines[:insert_pos]
-            after_lines = original_lines[insert_pos:]
-
-        if before_lines:
-            last_before = before_lines[-1].rstrip()
-            if not last_before.endswith(","):
-                before_lines[-1] = last_before + ",\n"
-
-        output_lines = (
-            before_lines + [line + "\n" for line in inner_lines] + after_lines
-        )
+        # Rebuild in original order, replacing the config_desc entries as one block. Non-config entries (for
+        # example stat_quota) may sit between config_desc keys and must be preserved.
+        merged = {}
+        inserted = False
+        for k, v in original_data.items():
+            if k.startswith("config_desc_"):
+                if not inserted:
+                    for config_key in config_order:
+                        merged[config_key] = locales[config_key]
+                    inserted = True
+                continue
+            merged[k] = v
+        if not inserted:
+            for config_key in config_order:
+                merged[config_key] = locales[config_key]
 
         with open(merge_file, "w", encoding="utf-8") as f:
-            f.writelines(output_lines)
+            json.dump(merged, f, indent=2, ensure_ascii=False)
+            f.write("\n")
 
         if removed_keys:
             print(f"Removed: {', '.join(sorted(removed_keys))}")

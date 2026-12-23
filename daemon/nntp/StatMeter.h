@@ -24,6 +24,7 @@
 
 #include <atomic>
 #include <array>
+#include <chrono>
 #include "Log.h"
 #include "Thread.h"
 #include "Util.h"
@@ -110,10 +111,14 @@ using GuardedServerVolumes = GuardedPtr<ServerVolumes>;
 class StatMeter : public Debuggable
 {
 public:
+	// Counters are cumulative, so a crash loses at most this much of them; the save is an fsync-bound write.
+	static constexpr std::chrono::seconds SAVE_INTERVAL{30};
+	static bool IsSaveDue(bool changed, std::chrono::steady_clock::time_point lastSave,
+		std::chrono::steady_clock::time_point now);
+
 	StatMeter();
 	void Init();
 	int64 CalcCurrentDownloadSpeed();
-	int64 CalcMomentaryDownloadSpeed();
 	void AddSpeedReading(int bytes);
 	void AddServerStats(ServerVolume::Stats stats, int serverId);
 	void CalcTotalStat(int* upTimeSec, int* dnTimeSec, int64* allBytes, bool* standBy);
@@ -135,10 +140,8 @@ private:
 	std::array<std::atomic<int>, SPEEDMETER_SLOTS> m_speedBytes;
 	std::array<std::atomic<int>, SPEEDMETER_SLOTS> m_speedTime;
 	std::atomic<time_t> m_speedCorrection{0};
-	std::atomic<time_t> m_curSecTime{0};
 	std::atomic<int64> m_speedTotalBytes{0};
 	std::atomic<int> m_speedBytesIndex{0};
-	std::atomic<int> m_curSecBytes{0};
 	std::atomic<int> m_speedStartTime{0};
 	std::mutex m_speedTotalBytesMtx;
 
@@ -155,6 +158,8 @@ private:
 	std::atomic<bool> m_statChanged{false};
 	ServerVolumes m_serverVolumes;
 	Mutex m_volumeMutex;
+	// Saves run on the coordinator thread only, so this needs no lock.
+	std::chrono::steady_clock::time_point m_lastSave{};
 
 	void ResetSpeedStat();
 	void AdjustTimeOffset();
