@@ -865,7 +865,7 @@ void WebProcessor::SendSingleFileResponse()
 	bool ignorable = !strcmp(relPath, "package-info.json") || !strcmp(relPath, "favicon.ico") ||
 					 !strncmp(relPath, "apple-touch-icon", 16);
 
-	SendErrorResponse(ERR_HTTP_NOT_FOUND, ignorable);
+	SendErrorResponse(ERR_HTTP_NOT_FOUND, !ignorable);
 }
 
 void WebProcessor::SendEmbeddedFileResponse(const EmbeddedWebUi::Asset& asset)
