@@ -217,6 +217,16 @@ table.table-cancheck tr.checkremove div.img-check {
 	background-position: -466px -114px;
 }
 
+/* phone view: the check mark is black in the image, and the lines between the rows are light grey in style.css */
+.phone table.table-cancheck tr.checked div.img-check {
+	filter: invert(1);
+}
+
+.phone table.datatable > tbody > tr > td:first-child,
+.phone table.datatable > tbody > tr > td:last-child {
+	border-color: #626262;
+}
+
 .modal,
 .modal-body,
 .modal-footer {
