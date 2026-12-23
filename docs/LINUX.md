@@ -64,6 +64,18 @@ The async runtime uses `epoll` on Linux by default. Optionally, `-DENABLE_IO_URI
 
 > **Note on io_uring**: the option is Linux-only and is `OFF` by default. `liburing` is always taken from the system, even with `BUILD_DEPS_FROM_SOURCE=ON`; it is not downloaded by FetchContent. When enabled, `epoll` support is compiled out, so the resulting binary requires a kernel where the `io_uring` syscalls are available and not blocked (for example by a container's seccomp profile). Leave it `OFF` if you ship one binary for a range of kernels or run inside restricted containers.
 
+### Built-in web-interface
+
+With `EMBED_WEBUI=ON` (the default) the files of the `webui` folder are compiled into the program, so `nzbget` serves its web-interface without any files on disk:
+
+- **`WebDir` empty**: the built-in web-interface is served.
+- **`WebDir` set**: a file found in that directory is served from there, every other file from the built-in copy. A missing or incomplete directory therefore still gives a working web-interface (System Health shows a note instead of an error), and files placed there replace the built-in ones, e.g. to try changes without rebuilding.
+- **Settings page**: when the file from `ConfigTemplate` cannot be read, the built-in configuration template (`nzbget.conf`) is used. It is never served over HTTP.
+
+The files are stored gzip-compressed (about 1.6 MB of the program size instead of 5.7 MB) and sent unchanged to clients that accept gzip, which all browsers do; other clients get them unpacked. Builds with `DISABLE_GZIP=ON` store them uncompressed. The build step (`cmake/GenerateEmbeddedWebUi.cmake`) uses plain CMake, so it works the same for native and cross builds, re-runs when a file of the web-interface changes, and gives the same output for the same files (reproducible builds).
+
+> **Note**: before this option, an empty `WebDir` disabled the web-interface. Builds with the web-interface built in always serve it; build with `-DEMBED_WEBUI=OFF` to get a program without web-interface (the web-server still serves JSON-/XML-RPC). `package-info.json`, which the update check reads from `WebDir`, is not built in; installers keep shipping the `webui` folder.
+
 ## 3. Dependency Management: Source vs System
 
 The CMake cache variable `BUILD_DEPS_FROM_SOURCE` selects between two dependency resolution models:
@@ -178,6 +190,7 @@ cmake --build build --target uninstall
 | `ENABLE_CLANG_TIDY` | `OFF` | Enable the Clang-Tidy static code analyzer during compilation |
 | `DISABLE_CURSES` | `OFF` | Disable the curses terminal UI (headless servers / containers) |
 | `DISABLE_GZIP` | `OFF` | Disable gzip compression (zlib) |
+| `EMBED_WEBUI` | `ON` | Build the web-interface into the program; see [Built-in web-interface](#built-in-web-interface) |
 | `DISABLE_PARCHECK` | `OFF` | Disable built-in par2 verification and repair |
 
 ## 5. Cross-Compilation with Musl Toolchains
