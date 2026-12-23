@@ -167,9 +167,8 @@ private:
 
 	bool GetNextArticle(DownloadQueue* downloadQueue, FileInfo*& fileInfo, ArticleInfo*& articleInfo,
 						int& articleIndex);
-	// busyFile: a file with downloads in flight, from the highest-ranked eligible NZB that has one.
 	static FileInfo* PickNextFile(DownloadQueue* downloadQueue, uint64_t pass, time_t curDate,
-		FileInfo*& propagationWaitFile, FileInfo*& busyFile);
+		FileInfo*& propagationWaitFile);
 	bool GetNextFirstArticle(NzbInfo* nzbInfo, FileInfo* &fileInfo, ArticleInfo* &articleInfo);
 	bool StartArticleDownload(FileInfo* fileInfo, ArticleInfo* articleInfo, int articleIndex);
 	void ProcessCompletions();

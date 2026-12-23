@@ -640,20 +640,39 @@ BOOST_AUTO_TEST_CASE(GetNextArticlePicksForcePriorityNzbWhilePaused)
 	BOOST_CHECK(picked == forcedFile);
 }
 
-// A forced NZB whose only article is in flight leads: the waiting file of a lower NZB starts nothing.
-BOOST_AUTO_TEST_CASE(LowerFileStartsNothingWhileForcedBatchInFlight)
+// A higher NZB whose only article is in flight leaves the other connections to a lower NZB. This holds for every
+// priority, a forced one included.
+BOOST_AUTO_TEST_CASE(LowerFileStartsWhileHigherNzbHasOnlyArticlesInFlight)
+{
+	for (const int priority : {50, static_cast<int>(NzbInfo::FORCE_PRIORITY)})
+	{
+		QueueFixture fixture;
+		fixture.queue.Stop();
+		TestDownloadQueue downloadQueue;
+		FileInfo* lowFile = AddFile(AddNzb(downloadQueue, 0), 1);
+		FileInfo* highFile = AddFile(AddNzb(downloadQueue, priority), 1);
+		highFile->GetArticles()->front()->SetStatus(ArticleInfo::aiRunning);
+		highFile->SetActiveDownloads(1);
+
+		int index = -1;
+		BOOST_CHECK(NextFile(fixture, downloadQueue, index) == lowFile);
+	}
+}
+
+// As long as the higher NZB has a waiting article, that one is served first: priorities still decide the order.
+BOOST_AUTO_TEST_CASE(HigherNzbIsServedFirstWhileItHasWaitingArticles)
 {
 	QueueFixture fixture;
 	fixture.queue.Stop();
 	TestDownloadQueue downloadQueue;
 	AddFile(AddNzb(downloadQueue, 0), 1);
-	NzbInfo* forcedNzb = AddNzb(downloadQueue, NzbInfo::FORCE_PRIORITY);
-	FileInfo* forcedFile = AddFile(forcedNzb, 1);
-	forcedFile->GetArticles()->front()->SetStatus(ArticleInfo::aiRunning);
-	forcedFile->SetActiveDownloads(1);
+	FileInfo* highFile = AddFile(AddNzb(downloadQueue, 50), 2);
+	highFile->GetArticles()->front()->SetStatus(ArticleInfo::aiRunning);
+	highFile->SetActiveDownloads(1);
 
 	int index = -1;
-	BOOST_CHECK(NextFile(fixture, downloadQueue, index) == nullptr);
+	BOOST_CHECK(NextFile(fixture, downloadQueue, index) == highFile);
+	BOOST_CHECK_EQUAL(index, 1);
 }
 
 // Equal priority keeps the tail fill: a file whose articles are all in flight does not hold back the next file.
@@ -672,7 +691,7 @@ BOOST_AUTO_TEST_CASE(EqualPriorityTailFillStartsSecondFile)
 	BOOST_CHECK(NextFile(fixture, downloadQueue, index) == waiting);
 }
 
-// A busy NZB holds back a waiting file of a lower NZB, not the other way round: equal NZB priority is not a lower NZB.
+// The same for two NZBs of equal priority.
 BOOST_AUTO_TEST_CASE(EqualPriorityNzbStartsWhileOtherNzbBusy)
 {
 	QueueFixture fixture;
@@ -685,25 +704,6 @@ BOOST_AUTO_TEST_CASE(EqualPriorityNzbStartsWhileOtherNzbBusy)
 
 	int index = -1;
 	BOOST_CHECK(NextFile(fixture, downloadQueue, index) == waiting);
-}
-
-// A forced batch that has failed for good releases the lower file: the article is no longer in flight.
-BOOST_AUTO_TEST_CASE(StalledLeaderReleasesLowerFile)
-{
-	QueueFixture fixture;
-	fixture.queue.Stop();
-	TestDownloadQueue downloadQueue;
-	AddFile(AddNzb(downloadQueue, 0), 1);
-	NzbInfo* forcedNzb = AddNzb(downloadQueue, NzbInfo::FORCE_PRIORITY);
-	FileInfo* forcedFile = AddFile(forcedNzb, 1);
-	forcedFile->GetArticles()->front()->SetStatus(ArticleInfo::aiRunning);
-	forcedFile->SetActiveDownloads(1);
-	int index = -1;
-	BOOST_REQUIRE(NextFile(fixture, downloadQueue, index) == nullptr);
-
-	forcedFile->GetArticles()->front()->SetStatus(ArticleInfo::aiFailed);
-	forcedFile->SetActiveDownloads(0);
-	BOOST_CHECK(NextFile(fixture, downloadQueue, index) != nullptr);
 }
 
 // An ExtraPriority file of a lower NZB is not held back: the NZB-level rule of the scan decides, as before.
