@@ -21,8 +21,11 @@
 
 #include <boost/test/unit_test.hpp>
 
+#include <atomic>
 #include <future>
 #include <stdexcept>
+#include <thread>
+#include <vector>
 
 #include "Async.h"
 
@@ -79,6 +82,62 @@ BOOST_AUTO_TEST_CASE(ExecutorPool_ThrowingHandlerKeepsShardRunning)
 	asio::post(pool.Next(), [&done] { done.set_value(); });
 
 	BOOST_REQUIRE(marker.wait_for(std::chrono::seconds{2}) == std::future_status::ready);
+}
+
+// Serialization without executors rests on this: each executor runs on one thread, and no two executors share one.
+BOOST_AUTO_TEST_CASE(ExecutorPool_EachExecutorRunsOnOneThread)
+{
+	constexpr size_t EXECUTORS = 3;
+	constexpr int TASKS_PER_EXECUTOR = 200;
+	ExecutorPool pool{EXECUTORS};
+
+	// Each slot is written only by its own executor, so it needs no lock; a second thread would show as a mismatch.
+	std::vector<std::thread::id> owner(EXECUTORS);
+	std::vector<std::atomic<int>> active(EXECUTORS);
+	std::atomic<bool> mismatch{false};
+	std::atomic<bool> overlapped{false};
+	std::atomic<int> remaining{static_cast<int>(EXECUTORS) * TASKS_PER_EXECUTOR};
+	std::promise<void> finished;
+	std::future<void> done = finished.get_future();
+
+	for (size_t index = 0; index < EXECUTORS; ++index)
+	{
+		for (int n = 0; n < TASKS_PER_EXECUTOR; ++n)
+		{
+			asio::post(pool.At(index), [&, index]
+			{
+				if (active[index].fetch_add(1) != 0)
+				{
+					overlapped = true;
+				}
+				const std::thread::id self = std::this_thread::get_id();
+				if (owner[index] == std::thread::id{})
+				{
+					owner[index] = self;
+				}
+				else if (owner[index] != self)
+				{
+					mismatch = true;
+				}
+				active[index].fetch_sub(1);
+				if (remaining.fetch_sub(1) == 1)
+				{
+					finished.set_value();
+				}
+			});
+		}
+	}
+
+	BOOST_REQUIRE(done.wait_for(std::chrono::seconds{5}) == std::future_status::ready);
+	BOOST_CHECK(!mismatch);
+	BOOST_CHECK(!overlapped);
+	for (size_t i = 0; i < EXECUTORS; ++i)
+	{
+		for (size_t j = i + 1; j < EXECUTORS; ++j)
+		{
+			BOOST_CHECK(owner[i] != owner[j]);
+		}
+	}
 }
 
 BOOST_AUTO_TEST_CASE(ExecutorPool_StopIsIdempotentAndJoins)

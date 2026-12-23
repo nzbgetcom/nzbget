@@ -48,7 +48,7 @@ BOOST_AUTO_TEST_SUITE(NetworkTest)
 BOOST_AUTO_TEST_CASE(DnsCache_HitWithinTtl)
 {
 	asio::io_context ctx;
-	DnsCache cache(asio::make_strand(ctx.get_executor()));
+	DnsCache cache(ctx.get_executor());
 	auto now = Clock::now();
 	RunBlocking(ctx, cache.Store("news.example", 119, IPVersion::Auto, OneEndpoint(119), now));
 	auto found = RunBlocking(ctx, cache.Find("news.example", 119, IPVersion::Auto, now + std::chrono::seconds{59}));
@@ -59,7 +59,7 @@ BOOST_AUTO_TEST_CASE(DnsCache_HitWithinTtl)
 BOOST_AUTO_TEST_CASE(DnsCache_PositiveEntryExpiresAfterTtl)
 {
 	asio::io_context ctx;
-	DnsCache cache(asio::make_strand(ctx.get_executor()));
+	DnsCache cache(ctx.get_executor());
 	auto now = Clock::now();
 	RunBlocking(ctx, cache.Store("news.example", 119, IPVersion::Auto, OneEndpoint(119), now));
 	BOOST_CHECK(!RunBlocking(ctx, cache.Find("news.example", 119, IPVersion::Auto, now + DnsCache::POSITIVE_TTL)));
@@ -68,7 +68,7 @@ BOOST_AUTO_TEST_CASE(DnsCache_PositiveEntryExpiresAfterTtl)
 BOOST_AUTO_TEST_CASE(DnsCache_NegativeEntryExpiresAfterFiveSeconds)
 {
 	asio::io_context ctx;
-	DnsCache cache(asio::make_strand(ctx.get_executor()));
+	DnsCache cache(ctx.get_executor());
 	auto now = Clock::now();
 	RunBlocking(ctx, cache.Store("missing.example", 119, IPVersion::Auto, {}, now));
 	auto found = RunBlocking(ctx, cache.Find("missing.example", 119, IPVersion::Auto, now + std::chrono::seconds{4}));
@@ -80,7 +80,7 @@ BOOST_AUTO_TEST_CASE(DnsCache_NegativeEntryExpiresAfterFiveSeconds)
 BOOST_AUTO_TEST_CASE(DnsCache_KeyIncludesPortAndVersion)
 {
 	asio::io_context ctx;
-	DnsCache cache(asio::make_strand(ctx.get_executor()));
+	DnsCache cache(ctx.get_executor());
 	auto now = Clock::now();
 	RunBlocking(ctx, cache.Store("news.example", 119, IPVersion::Auto, OneEndpoint(119), now));
 	BOOST_CHECK(!RunBlocking(ctx, cache.Find("news.example", 563, IPVersion::Auto, now)));
@@ -91,7 +91,7 @@ BOOST_AUTO_TEST_CASE(DnsCache_KeyIncludesPortAndVersion)
 BOOST_AUTO_TEST_CASE(DnsCache_CapsAtMaxEntries)
 {
 	asio::io_context ctx;
-	DnsCache cache(asio::make_strand(ctx.get_executor()));
+	DnsCache cache(ctx.get_executor());
 	auto now = Clock::now();
 	for (size_t i = 0; i <= DnsCache::MAX_ENTRIES; ++i)
 	{
@@ -104,7 +104,7 @@ BOOST_AUTO_TEST_CASE(DnsCache_CapsAtMaxEntries)
 BOOST_AUTO_TEST_CASE(DnsCache_InvalidateRemoves)
 {
 	asio::io_context ctx;
-	DnsCache cache(asio::make_strand(ctx.get_executor()));
+	DnsCache cache(ctx.get_executor());
 	auto now = Clock::now();
 	RunBlocking(ctx, cache.Store("news.example", 119, IPVersion::Auto, OneEndpoint(119), now));
 	RunBlocking(ctx, cache.Invalidate("news.example", 119, IPVersion::Auto));
@@ -115,7 +115,7 @@ BOOST_AUTO_TEST_CASE(DnsCache_InvalidateRemoves)
 BOOST_AUTO_TEST_CASE(DnsCache_ConcurrentCallersFromSeveralExecutors)
 {
 	async::ExecutorPool pool{4};
-	DnsCache cache(asio::make_strand(pool.Next()));
+	DnsCache cache(pool.Next());
 	auto now = Clock::now();
 	std::atomic<int> finished{0};
 	std::atomic<int> wrong{0};
@@ -152,7 +152,7 @@ BOOST_AUTO_TEST_CASE(DnsCache_ConcurrentCallersFromSeveralExecutors)
 BOOST_AUTO_TEST_CASE(DnsCache_ConcurrentCallersOnOneKey)
 {
 	async::ExecutorPool pool{4};
-	DnsCache cache(asio::make_strand(pool.Next()));
+	DnsCache cache(pool.Next());
 	auto now = Clock::now();
 	std::atomic<int> finished{0};
 	std::atomic<int> wrong{0};
@@ -184,15 +184,15 @@ BOOST_AUTO_TEST_CASE(DnsCache_ConcurrentCallersOnOneKey)
 	BOOST_CHECK_EQUAL(wrong.load(), 0);
 }
 
-// A call that reached a stopped strand would wait forever; after Close() it must return without touching the strand.
-BOOST_AUTO_TEST_CASE(DnsCache_CallsAfterCloseReturnWithoutWaitingOnStrand)
+// A call that reached a stopped executor would wait forever; after Close() it must return without touching the executor.
+BOOST_AUTO_TEST_CASE(DnsCache_CallsAfterCloseReturnWithoutWaitingOnExecutor)
 {
-	asio::io_context stranded(1);
+	asio::io_context stopped(1);
 	asio::io_context caller(1);
 	auto guard = asio::make_work_guard(caller);
 	std::thread runner{[&caller] { caller.run(); }};
 
-	DnsCache cache(asio::make_strand(stranded.get_executor()));
+	DnsCache cache(stopped.get_executor());
 	cache.Close();
 	auto found = asio::co_spawn(caller, cache.Find("news.example", 119, IPVersion::Auto, Clock::now()), asio::use_future);
 	const bool ready = found.wait_for(std::chrono::seconds{30}) == std::future_status::ready;
