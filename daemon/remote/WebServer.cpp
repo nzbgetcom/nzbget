@@ -18,14 +18,15 @@
  *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-
 #include "nzbget.h"
+
 #include "WebServer.h"
-#include "XmlRpc.h"
+#include "EmbeddedWebUi.h"
+#include "FileSystem.h"
 #include "Log.h"
 #include "Options.h"
 #include "Util.h"
-#include "FileSystem.h"
+#include "XmlRpc.h"
 
 #include <format>
 #include <string>
@@ -539,7 +540,9 @@ void WebProcessor::Dispatch()
 		return;
 	}
 
-	if (Util::EmptyStr(g_Options->GetWebDir()))
+	// Without WebDir the web-interface comes from the copy built into the program (EMBED_WEBUI);
+	// a build without it has nothing to serve.
+	if (Util::EmptyStr(g_Options->GetWebDir()) && !EmbeddedWebUi::IsAvailable())
 	{
 		SendErrorResponse(ERR_HTTP_SERVICE_UNAVAILABLE, true);
 		return;
@@ -668,7 +671,11 @@ void WebProcessor::SendRedirectResponse(const char* url)
 	m_connection->Send(responseHeader, responseHeader.Length());
 }
 
-void WebProcessor::SendBodyResponse(const char* body, int bodyLen, const char* contentType, bool cachable)
+// eTag: ETag to use (with quotes); nullptr to compute one from the body.
+// bodyGzipped: body is already a gzip stream, sent with "Content-Encoding: gzip" as it is
+// (only passed when the client accepts gzip).
+void WebProcessor::SendBodyResponse(const char* body, int bodyLen, const char* contentType, bool cachable,
+									const char* eTag, bool bodyGzipped)
 {
 	const char* RESPONSE_HEADER =
 		"HTTP/1.1 %s\r\n"
@@ -692,8 +699,15 @@ void WebProcessor::SendBodyResponse(const char* body, int bodyLen, const char* c
 	{
 		BString<1024> newETag;
 
-		size_t hash = m_hasher(body);
-		newETag.Format("\"%zx\"", hash);
+		if (eTag)
+		{
+			newETag = eTag;
+		}
+		else
+		{
+			size_t hash = m_hasher(body);
+			newETag.Format("\"%zx\"", hash);
+		}
 
 		unchanged = m_oldETag && !strcmp(newETag, m_oldETag);
 		if (unchanged)
@@ -706,8 +720,9 @@ void WebProcessor::SendBodyResponse(const char* body, int bodyLen, const char* c
 
 #ifndef DISABLE_GZIP
 	CharBuffer gbuf;
-	bool gzip = m_gzip && bodyLen > MAX_UNCOMPRESSED_SIZE;
-	if (gzip)
+	// an unchanged response (304) has no body, so there is nothing gzipped to announce
+	bool gzip = bodyGzipped ? !unchanged : m_gzip && bodyLen > MAX_UNCOMPRESSED_SIZE;
+	if (gzip && !bodyGzipped)
 	{
 		uint32 outLen = ZLib::GZipLen(bodyLen);
 		gbuf.Reserve(outLen);
@@ -723,7 +738,8 @@ void WebProcessor::SendBodyResponse(const char* body, int bodyLen, const char* c
 		}
 	}
 #else
-	bool gzip = false;
+	// builds without zlib store the built-in files uncompressed, so a gzipped body is not passed here
+	bool gzip = bodyGzipped && !unchanged;
 #endif
 
 	BString<1024> contentTypeHeader;
@@ -769,6 +785,37 @@ void WebProcessor::SendBodyResponse(const char* body, int bodyLen, const char* c
 	m_connection->Send(body, bodyLen);
 }
 
+// Removes the parts of index.html that are only for release builds (or only for debug builds).
+// Debug builds load the scripts one by one instead of the combined file, which makes debugging easier.
+#ifdef DEBUG
+static void PrepareHtmlForDebug(char* html)
+{
+	Util::ReduceStr(html, "<!-- %if-debug%", "");
+	Util::ReduceStr(html, "<!-- %if-not-debug% -->", "<!--");
+	Util::ReduceStr(html, "<!-- %end% -->", "-->");
+	Util::ReduceStr(html, "%end% -->", "");
+}
+#endif
+
+bool WebProcessor::LoadWebFile(const char* relPath, std::string& content)
+{
+	// 1. WebDir on disk: installed packages and local changes to the web-interface keep working as before.
+	if (!Util::EmptyStr(g_Options->GetWebDir()))
+	{
+		BString<1024> diskFilename("%s%c%s", g_Options->GetWebDir(), PATH_SEPARATOR, relPath);
+		CharBuffer body;
+		if (FileSystem::LoadFileIntoBuffer(diskFilename, body, true))
+		{
+			content.assign(body, body.Size() - 1);
+			return true;
+		}
+	}
+
+	// 2. The copy built into the program, for files that are not in WebDir.
+	const EmbeddedWebUi::Asset* asset = EmbeddedWebUi::FindWebFile(relPath);
+	return asset && EmbeddedWebUi::Unpack(*asset, content);
+}
+
 void WebProcessor::SendSingleFileResponse()
 {
 	const char *defRes = "";
@@ -778,37 +825,89 @@ void WebProcessor::SendSingleFileResponse()
 		defRes = "index.html";
 	}
 
-	BString<1024> filename("%s%s%s", g_Options->GetWebDir(), *m_url, defRes);
+	// m_url starts with '/' (checked in Dispatch); the path is relative to the web-interface folder
+	BString<1024> relPath("%s%s", m_url + 1, defRes);
 
-	debug("serving file: %s", *filename);
+	debug("serving file: %s", *relPath);
 
-	CharBuffer body;
-	if (!FileSystem::LoadFileIntoBuffer(filename, body, true))
+	// 1. WebDir on disk: installed packages and local changes to the web-interface keep working as before.
+	if (!Util::EmptyStr(g_Options->GetWebDir()))
 	{
-		// do not print warnings "404 not found" for certain files
-		bool ignorable = !strcmp(filename, "package-info.json") ||
-			!strcmp(filename, "favicon.ico") ||
-			!strncmp(filename, "apple-touch-icon", 16);
+		BString<1024> filename("%s%s%s", g_Options->GetWebDir(), *m_url, defRes);
 
-		SendErrorResponse(ERR_HTTP_NOT_FOUND, ignorable);
+		CharBuffer body;
+		if (FileSystem::LoadFileIntoBuffer(filename, body, true))
+		{
+			const char* contentType = DetectContentType(filename);
+			int len = body.Size() - 1;
+
+#ifdef DEBUG
+			if (contentType && !strcmp(contentType, "text/html"))
+			{
+				PrepareHtmlForDebug(body);
+				len = strlen(body);
+			}
+#endif
+
+			SendBodyResponse(body, len, contentType, true);
+			return;
+		}
+	}
+
+	// 2. The copy built into the program, for files that are not in WebDir (or when WebDir is empty).
+	if (const EmbeddedWebUi::Asset* asset = EmbeddedWebUi::FindWebFile(*relPath))
+	{
+		SendEmbeddedFileResponse(*asset);
 		return;
 	}
 
-	const char* contentType = DetectContentType(filename);
-	int len = body.Size() - 1;
+	// do not print warnings "404 not found" for certain files
+	bool ignorable = !strcmp(relPath, "package-info.json") || !strcmp(relPath, "favicon.ico") ||
+					 !strncmp(relPath, "apple-touch-icon", 16);
+
+	SendErrorResponse(ERR_HTTP_NOT_FOUND, ignorable);
+}
+
+void WebProcessor::SendEmbeddedFileResponse(const EmbeddedWebUi::Asset& asset)
+{
+	const char* contentType = DetectContentType(asset.path);
+	const std::string eTag = std::format("\"{}\"", asset.etag);
+
+	bool sendStored = asset.gzipped && m_gzip;
+#ifdef DEBUG
+	// index.html is changed for debug builds before it is sent, so it is unpacked
+	if (contentType && !strcmp(contentType, "text/html"))
+	{
+		sendStored = false;
+	}
+#endif
+
+	if (sendStored)
+	{
+		// The stored gzip stream is exactly what a browser accepts with "Content-Encoding: gzip":
+		// no unpacking and no compression at run time.
+		SendBodyResponse(reinterpret_cast<const char*>(asset.data), static_cast<int>(asset.size), contentType, true,
+						 eTag.c_str(), true);
+		return;
+	}
+
+	std::string body;
+	if (!EmbeddedWebUi::Unpack(asset, body))
+	{
+		error("Web-Server: could not unpack the built-in file %s", asset.path);
+		SendErrorResponse(ERR_HTTP_NOT_FOUND, false);
+		return;
+	}
 
 #ifdef DEBUG
 	if (contentType && !strcmp(contentType, "text/html"))
 	{
-		Util::ReduceStr(body, "<!-- %if-debug%", "");
-		Util::ReduceStr(body, "<!-- %if-not-debug% -->", "<!--");
-		Util::ReduceStr(body, "<!-- %end% -->", "-->");
-		Util::ReduceStr(body, "%end% -->", "");
-		len = strlen(body);
+		PrepareHtmlForDebug(body.data());
+		body.resize(strlen(body.c_str()));
 	}
 #endif
 
-	SendBodyResponse(body, len, contentType, true);
+	SendBodyResponse(body.data(), static_cast<int>(body.size()), contentType, true, eTag.c_str(), false);
 }
 
 void WebProcessor::SendMultiFileResponse()
@@ -822,17 +921,16 @@ void WebProcessor::SendMultiFileResponse()
 	Tokenizer tok(filelist, "+");
 	while (const char* filename = tok.Next())
 	{
-		BString<1024> diskFilename("%s%c%s", g_Options->GetWebDir(), PATH_SEPARATOR, filename);
-
-		CharBuffer body;
-		if (!FileSystem::LoadFileIntoBuffer(diskFilename, body, true))
+		// each file from WebDir if it is there, else from the copy built into the program
+		std::string content;
+		if (!LoadWebFile(filename, content))
 		{
 			warn("Web-Server: %s, Resource: /%s", ERR_HTTP_NOT_FOUND, filename);
 			SendErrorResponse(ERR_HTTP_NOT_FOUND, false);
 			return;
 		}
 
-		response.Append(body);
+		response.Append(content.c_str());
 	}
 
 	SendBodyResponse(response, response.Length(), DetectContentType(m_url), true);
