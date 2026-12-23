@@ -108,6 +108,8 @@ public:
 
 	void PushBack(Pending pending) { m_items.push_back(std::move(pending)); }
 	void PushFront(Pending&& pending) { m_items.push_front(std::move(pending)); }
+	/// As PushBack, but the article is still in pending if there is no memory for it.
+	void MoveToEnd(Pending&& pending) { m_items.push_back(std::move(pending)); }
 	Iterator Erase(Iterator it) { return m_items.erase(it); }
 
 	template <typename Matches>

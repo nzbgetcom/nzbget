@@ -815,6 +815,117 @@ BOOST_AUTO_TEST_CASE(NntpDispatcher_NotAttemptedKeepsRetriesAndServer)
 	BOOST_CHECK(task.wantServerId == 1);
 }
 
+namespace
+{
+
+// Leases the server the dispatcher chooses and ends the attempt with a fault. The time moves on far enough for the
+// pacing after a failed session never to hold the next one back.
+Step Fault(NntpDispatcher& dispatcher, ArticleTask& task, int64_t& now, int expectedServer)
+{
+	now += RETRY_INTERVAL * ServerGate::MAX_BACKOFF;
+	const Acquired lease = dispatcher.Acquire(task, now);
+	BOOST_REQUIRE(lease.step == Step::Leased);
+	BOOST_REQUIRE_EQUAL(lease.serverId, expectedServer);
+	dispatcher.DialFailed(lease.serverId, now);
+	return ReleaseTask(dispatcher, task, lease, Outcome::ServerFault, now);
+}
+
+// Another article gets an answer from the server.
+void Answer(NntpDispatcher& dispatcher, int64_t& now, int expectedServer, Outcome outcome)
+{
+	now += RETRY_INTERVAL * ServerGate::MAX_BACKOFF;
+	ArticleTask other = dispatcher.Begin(NOW, 0, false, false);
+	const Acquired lease = dispatcher.Acquire(other, now);
+	BOOST_REQUIRE(lease.step == Step::Leased);
+	BOOST_REQUIRE_EQUAL(lease.serverId, expectedServer);
+	ReleaseTask(dispatcher, other, lease, outcome, now);
+}
+
+} // namespace
+
+// With a backup server the article does not insist on a server that always drops the connection for it.
+BOOST_AUTO_TEST_CASE(NntpDispatcher_ServerFaultsMoveTheArticleToTheBackup)
+{
+	NntpDispatcher dispatcher(RETRY_INTERVAL, 1);
+	dispatcher.SetServers({Server(1, 0, 1), Server(2, 1, 1)});
+	ArticleTask task = dispatcher.Begin(NOW, 0, false, false);
+	int64_t now = NOW;
+
+	for (int i = 0; i < MAX_SERVER_FAULTS; ++i)
+	{
+		BOOST_CHECK(Fault(dispatcher, task, now, 1) == Step::Continue);
+	}
+	const Acquired lease = dispatcher.Acquire(task, now);
+	BOOST_REQUIRE(lease.step == Step::Leased);
+	BOOST_CHECK_EQUAL(lease.serverId, 2);
+	BOOST_CHECK(ReleaseTask(dispatcher, task, lease, Outcome::Finished, now) == Step::Finished);
+}
+
+// The only server works for all other articles: the article is the reason, so it fails.
+BOOST_AUTO_TEST_CASE(NntpDispatcher_ServerFaultsFailTheArticleWhenTheServerWorksOtherwise)
+{
+	for (const Outcome answer : {Outcome::Finished, Outcome::NotFound, Outcome::Failed})
+	{
+		NntpDispatcher dispatcher(RETRY_INTERVAL, 1);
+		dispatcher.SetServers({Server(1, 0, 1)});
+		ArticleTask task = dispatcher.Begin(NOW, 0, false, false);
+		int64_t now = NOW;
+
+		for (int i = 1; i < MAX_SERVER_FAULTS; ++i)
+		{
+			Answer(dispatcher, now, 1, answer);
+			BOOST_CHECK(Fault(dispatcher, task, now, 1) == Step::Continue);
+		}
+		Answer(dispatcher, now, 1, answer);
+		BOOST_CHECK(Fault(dispatcher, task, now, 1) == Step::Failed);
+	}
+}
+
+// Nothing works on the only server: that is an outage. The article waits OUTAGE_PATIENCE, however many faults it gets
+// in that time, but not forever.
+BOOST_AUTO_TEST_CASE(NntpDispatcher_ServerFaultsInAnOutageAreToleratedForAWhile)
+{
+	// no pacing, so the test decides the time of every fault
+	NntpDispatcher dispatcher(0, 1);
+	dispatcher.SetServers({Server(1, 0, 1)});
+	ArticleTask task = dispatcher.Begin(NOW, 0, false, false);
+
+	// An answer before the outage counts once and does not make the later faults the article's.
+	int64_t before = NOW;
+	Answer(dispatcher, before, 1, Outcome::Finished);
+
+	const auto fault = [&](int64_t now)
+	{
+		const Acquired lease = dispatcher.Acquire(task, now);
+		BOOST_REQUIRE(lease.step == Step::Leased);
+		return ReleaseTask(dispatcher, task, lease, Outcome::ServerFault, now);
+	};
+	for (int64_t second = 0; second < OUTAGE_PATIENCE; second += 10)
+	{
+		BOOST_CHECK(fault(NOW + second) == Step::Continue);
+	}
+	BOOST_CHECK(fault(NOW + OUTAGE_PATIENCE) == Step::Failed);
+}
+
+// Two servers of one level that both drop the connection: the count does not start again with every change of the
+// server, so the article comes to an end.
+BOOST_AUTO_TEST_CASE(NntpDispatcher_ServerFaultsOnAllServersEnd)
+{
+	NntpDispatcher dispatcher(0, 1);
+	dispatcher.SetServers({Server(1, 0, 1), Server(2, 0, 1)});
+	ArticleTask task = dispatcher.Begin(NOW, 0, false, false);
+	int64_t now = NOW;
+
+	for (Step step = Step::Continue; step == Step::Continue; now += 10)
+	{
+		BOOST_REQUIRE_LE(now, NOW + 2 * OUTAGE_PATIENCE);
+		const Acquired lease = dispatcher.Acquire(task, now);
+		BOOST_REQUIRE(lease.step == Step::Leased);
+		step = ReleaseTask(dispatcher, task, lease, Outcome::ServerFault, now);
+	}
+	BOOST_CHECK_EQUAL(task.failedServers.size(), 2U);
+}
+
 // A connection-limit answer keeps the article's retries up to MAX_LIMIT_REFUSALS in a row; the next one is charged.
 // A charged failure resets the run, so the next refusals are free again.
 BOOST_AUTO_TEST_CASE(NntpDispatcher_ConnectionLimitChargedAfterCap)

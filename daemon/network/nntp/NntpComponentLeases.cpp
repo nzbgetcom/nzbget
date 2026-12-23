@@ -320,16 +320,21 @@ bool NntpComponent::FinishArticle(LeaseState& lease, Member member)
 	{
 		Step next = Step::Retry;
 		bool canceled = false;
+		bool givenUp = false;
 		{
 			std::lock_guard<std::mutex> lock(m_mutex);
 			if (Running* running = m_running.Find(lease.key))
 			{
 				running->UntrackFile(member.pending.job.fileId);
 			}
+			const size_t failedServers = member.pending.task.failedServers.size();
 			next = m_dispatcher.Settle(member.pending.task, serverId, member.outcome, SteadyNowSeconds());
+			// The session failed too often before the server answered for this article, so the server is given up for
+			// it. That is a failed attempt like any other.
+			givenUp = member.outcome == Outcome::ServerFault && member.pending.task.failedServers.size() > failedServers;
 			const bool answered = member.outcome != Outcome::NotAttempted && member.outcome != Outcome::ServerFault &&
 								  member.outcome != Outcome::ConnectionLimited;
-			if (answered && !member.report.IsCanceled())
+			if ((answered || givenUp) && !member.report.IsCanceled())
 			{
 				member.pending.attempts.push_back({serverId, member.outcome == Outcome::Finished});
 			}
@@ -340,10 +345,17 @@ bool NntpComponent::FinishArticle(LeaseState& lease, Member member)
 				member.report.IsCanceled() || (member.outcome != Outcome::Finished && CancelledLocked(member.pending));
 		}
 
+		if (givenUp && !canceled)
+		{
+			detail("Article %s @ %s: the connection failed too often before an answer, the server is not asked again for it",
+				   member.pending.job.messageId.c_str(), lease.connect.name.c_str());
+		}
 		const bool publishes = next == Step::Finished || next == Step::Failed || canceled;
 		if (!publishes)
 		{
-			Requeue(std::move(member.pending));
+			// After a fault the other articles go first. If this article is the reason, it must not take every new
+			// session, and their answers show that the server works.
+			Requeue(std::move(member.pending), member.outcome == Outcome::ServerFault);
 			return true;
 		}
 		if (next == Step::Failed && !canceled)
@@ -556,7 +568,7 @@ void NntpComponent::ServerFailed(LeaseState& lease, Error error, const ServerRep
 }
 
 // A canceled article that reaches the queue again is published as Canceled, never requeued.
-void NntpComponent::Requeue(Pending&& pending)
+void NntpComponent::Requeue(Pending&& pending, bool toEnd)
 {
 	{
 		std::unique_lock<std::mutex> lock(m_mutex);
@@ -564,7 +576,14 @@ void NntpComponent::Requeue(Pending&& pending)
 		{
 			debug("Article %s of file %lld returned to queue", pending.job.messageId.c_str(),
 				  (long long)pending.job.fileId);
-			m_queue.PushFront(std::move(pending));
+			if (toEnd)
+			{
+				m_queue.MoveToEnd(std::move(pending));
+			}
+			else
+			{
+				m_queue.PushFront(std::move(pending));
+			}
 			return;
 		}
 	}

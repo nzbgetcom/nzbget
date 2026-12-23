@@ -59,7 +59,7 @@ constexpr std::chrono::milliseconds SESSION_START_INTERVAL{100};
 NntpComponent::NntpComponent(async::ExecutorPool& executors, std::unique_ptr<ConnectorFactory> connectors,
 							 async::Executor control, NntpComponentConfig config)
 	: m_executors(executors), m_connectors(std::move(connectors)), m_sinkFactory(std::move(config.sinkFactory)),
-	  m_dispatcher(config.retryInterval, config.articleRetries), m_submitCapacity(config.submitCapacity),
+	  m_dispatcher(config.retryInterval, config.articleRetries, config.outagePatience), m_submitCapacity(config.submitCapacity),
 	  m_retryInterval(config.retryInterval), m_idleHold(config.idleHold), m_sessionStarts(SESSION_START_INTERVAL),
 	  m_claims(m_queue, m_running, m_dispatcher, m_sessionStarts), m_checker(executors, m_connectors, m_mutex, m_stopped, m_running),
 	  m_progressState(std::make_shared<ProgressState>()),

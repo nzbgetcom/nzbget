@@ -416,6 +416,12 @@ const std::string PAYLOAD(400, 'x');
 
 Reply Article() { return {"222 0 <a@x>\r\n" + yenc_fixtures::MakeArticle(PAYLOAD)}; }
 
+// The article a BODY command asks for: the answer has the same message-id, otherwise the client refuses it.
+Reply ArticleFor(std::string_view command)
+{
+	return {"222 0 " + std::string(command.substr(command.find('<'))) + "\r\n" + yenc_fixtures::MakeArticle(PAYLOAD)};
+}
+
 struct DownloadFixture : NntpFixture
 {
 	std::atomic<size_t> received{0};
@@ -430,6 +436,7 @@ struct DownloadFixture : NntpFixture
 		config.sinkFactory = NullSinks();
 		config.articleRetries = 1;
 		config.retryInterval = retryInterval;
+		config.outagePatience = 0;
 		config.onServerBytes = [this](int, size_t bytes) { received += bytes; };
 		config.servers = std::move(servers);
 		async::ExecutorPool downloadControl{1};
@@ -509,6 +516,37 @@ BOOST_FIXTURE_TEST_CASE(NntpComponent_ServerFaultBeforeReplyIsNotChargedToTheArt
 			BOOST_CHECK_EQUAL(Attempts(results[0]), "1+ ");
 		}
 	}
+}
+
+// One article always makes the main server drop the connection. It comes from the backup, the others from the main
+// server, and the failed attempt is counted.
+BOOST_FIXTURE_TEST_CASE(NntpComponent_ArticleThatAlwaysDropsTheSessionGoesToTheBackup, DownloadFixture)
+{
+	ScriptedServer primary([](int, std::string_view command)
+		{ return command.find("bad@x") != std::string_view::npos ? Reply{"", true} : ArticleFor(command); });
+	ScriptedServer backup([](int, std::string_view command) { return ArticleFor(command); });
+
+	const auto results = Download({Plain(1, primary.Port()), Plain(2, backup.Port(), 1)},
+								  {Job(1, "<bad@x>"), Job(1, "<good@x>")});
+
+	BOOST_REQUIRE_EQUAL(results.size(), 2U);
+	for (const nntp::ArticleResult& result : results)
+	{
+		BOOST_CHECK(result.report.outcome == nntp::ArticleOutcome::Ok);
+		BOOST_CHECK_EQUAL(Attempts(result), result.messageId.find("bad@x") != std::string::npos ? "1- 2+ " : "1+ ");
+	}
+}
+
+// Without a backup the article fails instead of being requested forever.
+BOOST_FIXTURE_TEST_CASE(NntpComponent_ArticleThatAlwaysDropsTheOnlySessionFails, DownloadFixture)
+{
+	ScriptedServer server([](int, std::string_view) { return Reply{"", true}; });
+
+	const auto results = Download({Plain(1, server.Port())}, {Job(1, "bad@x")});
+
+	BOOST_REQUIRE_EQUAL(results.size(), 1U);
+	BOOST_CHECK(results[0].report.outcome == nntp::ArticleOutcome::Failed);
+	BOOST_CHECK_EQUAL(Attempts(results[0]), "1- ");
 }
 
 BOOST_FIXTURE_TEST_CASE(NntpComponent_DropInsideTheArticleIsStillCharged, DownloadFixture)
