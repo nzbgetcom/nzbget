@@ -20,9 +20,9 @@
 #ifndef NEWS_SERVERS_VALIDATOR_H
 #define NEWS_SERVERS_VALIDATOR_H
 
-#include "Options.h"
-#include "NewsServerValidator.h"
 #include "Connection.h"
+#include "NewsServerValidator.h"
+#include "Options.h"
 #include "SectionGroupValidator.h"
 #include "SectionValidator.h"
 #include "Validators.h"

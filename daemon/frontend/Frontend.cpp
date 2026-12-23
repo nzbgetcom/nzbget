@@ -22,15 +22,15 @@
 
 #include "nzbget.h"
 
-#include "Options.h"
-#include "WorkState.h"
 #include "Frontend.h"
-#include "Log.h"
 #include "Connection.h"
+#include "Log.h"
 #include "MessageBase.h"
+#include "Options.h"
 #include "RemoteClient.h"
-#include "Util.h"
 #include "StatMeter.h"
+#include "Util.h"
+#include "WorkState.h"
 
 Frontend::Frontend()
 {

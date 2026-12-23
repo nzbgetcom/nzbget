@@ -18,8 +18,9 @@
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-
 #include "nzbget.h"
+
+#include "OpenFiles.h"
 
 #include <sstream>
 #include <iostream>
@@ -106,11 +107,6 @@ std::string DirectParLoader::GetSafeLocalFilename(std::string filename)
 
 void DirectParLoader::StartLoader(DirectRenamer* owner, NzbInfo* nzbInfo)
 {
-	if (nzbInfo->GetSkipDiskWrite() || g_Options->GetSkipWrite())
-	{
-		return;
-	}
-
 	nzbInfo->PrintMessage(Message::mkInfo, "Directly checking renamed files for %s", nzbInfo->GetName());
 
 	DirectParLoader* directParLoader = new DirectParLoader();
@@ -183,7 +179,14 @@ void DirectParLoader::LoadParFile(const char* parFile)
 			nzbInfo->PrintMessage(Message::mkWarning, "Damaged par2-file detected: %s", FileSystem::BaseFileName(parFile));
 			return;
 		}
+		// The par2 name is untrusted: it becomes a path under the destination directory.
 		std::string filename = GetSafeLocalFilename(sourceFile->GetDescriptionPacket()->FileName());
+		if (!FileSystem::IsSafeRelativePath(filename))
+		{
+			nzbInfo->PrintMessage(Message::mkWarning, "Skipped unsafe file name in par2-file %s",
+								  FileSystem::BaseFileName(parFile));
+			continue;
+		}
 		std::string hash = sourceFile->GetDescriptionPacket()->Hash16k().print();
 
 		debug("file: %s, hash-16k: %s", filename.c_str(), hash.c_str());
@@ -234,6 +237,7 @@ void DirectRenamer::ArticleDownloaded(DownloadQueue* downloadQueue, FileInfo* fi
 		{
 			fileInfo->GetNzbInfo()->PrintMessage(Message::mkInfo, "Resuming non-par2-file %s", fileInfo->GetFilename());
 			fileInfo->SetPaused(false);
+			PauseChanged(downloadQueue);
 		}
 
 		nzbInfo->SetChanged(true);
@@ -257,7 +261,9 @@ void DirectRenamer::FileDownloaded(DownloadQueue* downloadQueue, FileInfo* fileI
 void DirectRenamer::CheckState(DownloadQueue* downloadQueue, NzbInfo* nzbInfo)
 {
 #ifndef DISABLE_PARCHECK
-	if (nzbInfo->GetDirectRenameStatus() > NzbInfo::tsRunning)
+	// Without disk writes there is nothing to rename; the loader must not be entered (it would never finish).
+	if (nzbInfo->GetDirectRenameStatus() > NzbInfo::tsRunning || nzbInfo->GetSkipDiskWrite() ||
+		g_Options->GetSkipWrite())
 	{
 		return;
 	}
@@ -285,7 +291,7 @@ void DirectRenamer::CheckState(DownloadQueue* downloadQueue, NzbInfo* nzbInfo)
 	if (!nzbInfo->GetWaitingPar())
 	{
 		// all first articles downloaded
-		UnpausePars(nzbInfo);
+		UnpausePars(downloadQueue, nzbInfo);
 		nzbInfo->SetWaitingPar(true);
 		nzbInfo->SetChanged(true);
 		downloadQueue->SaveChanged();
@@ -313,7 +319,7 @@ void DirectRenamer::CheckState(DownloadQueue* downloadQueue, NzbInfo* nzbInfo)
 }
 
 // Unpause smallest par-files from each par-set
-void DirectRenamer::UnpausePars(NzbInfo* nzbInfo)
+void DirectRenamer::UnpausePars(DownloadQueue* downloadQueue, NzbInfo* nzbInfo)
 {
 	ParFileList parFiles;
 	CollectPars(nzbInfo, &parFiles);
@@ -357,6 +363,8 @@ void DirectRenamer::UnpausePars(NzbInfo* nzbInfo)
 			}
 		}
 	}
+	// Once per pass: each publication walks the whole queue.
+	PauseChanged(downloadQueue);
 }
 
 void DirectRenamer::CollectPars(NzbInfo* nzbInfo, ParFileList* parFiles)
@@ -397,6 +405,13 @@ void DirectRenamer::RenameFiles(DownloadQueue* downloadQueue, NzbInfo* nzbInfo, 
 	}
 
 	RenameCompleted(downloadQueue, nzbInfo);
+}
+
+// Two par2 names can map to the same hash: a target held by another file must not be overwritten.
+static bool IsTargetOccupied(const std::string& oldFilename, const std::string& newFilename)
+{
+	fs::error_code ec;
+	return fs::exists(newFilename, ec) && !fs::equivalent(oldFilename, newFilename, ec);
 }
 
 /**
@@ -442,7 +457,8 @@ int DirectRenamer::RenameFilesInProgress(NzbInfo* nzbInfo, FileHashList* parHash
 		);
 
 		// Create hardlink and save the path in fileInfo
-		if (g_Options->GetHardLinking() && !Util::MatchFileExt(newName.c_str(), g_Options->GetHardLinkingIgnoreExt(), ","))
+		if (!Util::EmptyStr(g_Options->GetInterDir()) && g_Options->GetHardLinking() &&
+			!Util::MatchFileExt(newName.c_str(), g_Options->GetHardLinkingIgnoreExt(), ","))
 		{
 			fs::error_code ec;
 			if (!fs::exists(oldOutputFilename, ec))
@@ -530,6 +546,14 @@ int DirectRenamer::RenameCompletedFiles(NzbInfo* nzbInfo, FileHashList* parHashe
 		const std::string oldOutputFilename = destDir + PATH_SEPARATOR + completedFile.GetFilename();
 		const std::string outputFilename = destDir + PATH_SEPARATOR + newName;
 
+		// checked before the hardlink, which would otherwise point the new name at the other file's data
+		if (IsTargetOccupied(oldOutputFilename, outputFilename))
+		{
+			nzbInfo->PrintMessage(Message::mkError, "Failed to rename file %s to %s: target already exists",
+								  completedFile.GetFilename(), newName.c_str());
+			continue;
+		}
+
 		nzbInfo->PrintMessage(Message::mkInfo,
 			"Renaming completed file %s to %s",
 			completedFile.GetFilename(), newName.c_str()
@@ -578,6 +602,7 @@ int DirectRenamer::RenameCompletedFiles(NzbInfo* nzbInfo, FileHashList* parHashe
 			}
 		}
 
+		m_openFiles.Close(completedFile.GetId());
 		if (RenameFile(nzbInfo, oldOutputFilename, outputFilename))
 		{
 			if (Util::EmptyStr(completedFile.GetOrigname()))
@@ -729,7 +754,8 @@ void RenameContentAnalyzer::Append(const void* buffer, int len)
 		memcpy(m_signature + m_dataSize, buffer, std::min((size_t)len, sizeof(m_signature) - m_dataSize));
 	}
 
-	if ((size_t)m_dataSize >= sizeof(m_signature) && (*(Par2::MAGIC*)m_signature) == Par2::packet_magic)
+	// Checked after copying this call's bytes: an article can arrive in a single call.
+	if ((size_t)m_dataSize + (size_t)len >= sizeof(m_signature) && (*(Par2::MAGIC*)m_signature) == Par2::packet_magic)
 	{
 		m_parFile = true;
 		m_parSetId = ((Par2::PACKET_HEADER*)m_signature)->setid.print().c_str();

@@ -178,12 +178,19 @@ void ParRenamer::LoadParFile(const char* parFilename)
 			m_hasDamagedParFiles = true;
 			continue;
 		}
+		// The par2 name is untrusted: it becomes a path under the destination directory.
 		std::string filename = Par2::DescriptionPacket::TranslateFilenameFromPar2ToLocal(
 			m_nout, 
 			m_nout,
 			Par2::nlNormal,
 			sourceFile->GetDescriptionPacket()->FileName()
 		);
+		if (!FileSystem::IsSafeRelativePath(filename))
+		{
+			PrintMessage(Message::mkWarning, "Skipped unsafe file name in par2-file %s",
+						 FileSystem::BaseFileName(parFilename));
+			continue;
+		}
 		std::string hash = sourceFile->GetDescriptionPacket()->Hash16k().print();
 
 		bool exists = std::find_if(m_fileHashList.begin(), m_fileHashList.end(),

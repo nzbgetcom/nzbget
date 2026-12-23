@@ -274,20 +274,14 @@ Unpack()
 
 ConfigureFreeBSD()
 {
-    Info "  Activating article cache (ArticleCache=100)"
-    Info "  Increasing write buffer (WriteBuffer=1024)"
     Info "  Increasing par repair buffer (ParBuffer=100)"
     Info "  Activating direct rename (DirectRename=yes)"
     Info "  Activating direct unpack (DirectUnpack=yes)"
 
-    if sed -i '' 's:^ArticleCache=.*:ArticleCache=100:' nzbget.conf 2>/dev/null; then
-        sed -i '' 's:^WriteBuffer=.*:WriteBuffer=1024:' nzbget.conf
-        sed -i '' 's:^ParBuffer=.*:ParBuffer=100:' nzbget.conf
+    if sed -i '' 's:^ParBuffer=.*:ParBuffer=100:' nzbget.conf 2>/dev/null; then
         sed -i '' 's:^DirectRename=.*:DirectRename=yes:' nzbget.conf
         sed -i '' 's:^DirectUnpack=.*:DirectUnpack=yes:' nzbget.conf
     else
-        sed -i 's:^ArticleCache=.*:ArticleCache=100:' nzbget.conf
-        sed -i 's:^WriteBuffer=.*:WriteBuffer=1024:' nzbget.conf
         sed -i 's:^ParBuffer=.*:ParBuffer=100:' nzbget.conf
         sed -i 's:^DirectRename=.*:DirectRename=yes:' nzbget.conf
         sed -i 's:^DirectUnpack=.*:DirectUnpack=yes:' nzbget.conf

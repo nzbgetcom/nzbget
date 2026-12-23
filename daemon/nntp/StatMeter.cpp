@@ -272,10 +272,16 @@ void StatMeter::IntervalCheck()
 
 	CheckQuota();
 
-	if (m_statChanged)
+	if (IsSaveDue(m_statChanged, m_lastSave, std::chrono::steady_clock::now()))
 	{
 		Save();
 	}
+}
+
+bool StatMeter::IsSaveDue(bool changed, std::chrono::steady_clock::time_point lastSave,
+	std::chrono::steady_clock::time_point now)
+{
+	return changed && now - lastSave >= SAVE_INTERVAL;
 }
 
 void StatMeter::EnterLeaveStandBy(bool enter)
@@ -338,27 +344,12 @@ int64 StatMeter::CalcCurrentDownloadSpeed()
 	return m_speedTotalBytes / timeDiff;
 }
 
-// Amount of data downloaded in current second
-int64 StatMeter::CalcMomentaryDownloadSpeed()
-{
-	time_t curTime = Util::CurrentTime();
-	int64 speed = curTime == m_curSecTime ? m_curSecBytes.load() : 0;
-	return speed;
-}
-
 void StatMeter::AddSpeedReading(int bytes)
 {
 	std::lock_guard<std::mutex> guard{m_speedTotalBytesMtx};
 
 	time_t curTime = Util::CurrentTime();
 	int nowSlot = static_cast<int>(curTime) / SPEEDMETER_SLOTSIZE;
-
-	if (curTime != m_curSecTime)
-	{
-		m_curSecTime =	curTime;
-		m_curSecBytes = 0;
-	}
-	m_curSecBytes += bytes;
 
 	while (nowSlot > m_speedTime[m_speedBytesIndex])
 	{
@@ -415,8 +406,6 @@ void StatMeter::ResetSpeedStat()
 	m_speedBytesIndex = 0;
 	m_speedTotalBytes = 0;
 	m_speedCorrection = curTime;
-	m_curSecTime =	0;
-	m_curSecBytes = 0;
 }
 
 void StatMeter::LogDebugInfo()
@@ -478,9 +467,18 @@ void StatMeter::Save()
 		return;
 	}
 
-	Guard guard(m_volumeMutex);
-	g_DiskState->SaveStats(g_ServerPool->GetServers(), &m_serverVolumes);
-	m_statChanged = false;
+	// The copy is taken under the mutex; the fsync-bound save runs without it, so AddServerStats never waits on disk.
+	ServerVolumes volumes;
+	{
+		Guard guard(m_volumeMutex);
+		volumes = m_serverVolumes;
+		m_statChanged = false;
+	}
+	m_lastSave = std::chrono::steady_clock::now();
+	if (!g_DiskState->SaveStats(g_ServerPool->GetServers(), &volumes))
+	{
+		m_statChanged = true; // retried after SAVE_INTERVAL
+	}
 }
 
 bool StatMeter::Load(bool* perfectServerMatch)

@@ -30,7 +30,6 @@ ConnectionValidator::ConnectionValidator(const Options& options) : m_options(opt
 	m_validators.push_back(std::make_unique<ArticleRetriesValidator>(options));
 	m_validators.push_back(std::make_unique<ArticleIntervalValidator>(options));
 	m_validators.push_back(std::make_unique<ArticleTimeoutValidator>(options));
-	m_validators.push_back(std::make_unique<ArticleReadChunkSizeValidator>(options));
 	m_validators.push_back(std::make_unique<UrlRetriesValidator>(options));
 	m_validators.push_back(std::make_unique<UrlIntervalValidator>(options));
 	m_validators.push_back(std::make_unique<UrlTimeoutValidator>(options));
@@ -81,33 +80,6 @@ Status ArticleTimeoutValidator::Validate() const
 			"'" + std::string(Options::ARTICLETIMEOUT) + "' is set to " + std::to_string(val) +
 			" seconds. "
 			"Slow server responses may cause valid connections to be dropped prematurely");
-	}
-
-	return Status::Ok();
-}
-
-Status ArticleReadChunkSizeValidator::Validate() const
-{
-	int val = m_options.GetArticleReadChunkSize();
-	Status s = CheckPositiveNum(Options::ARTICLEREADCHUNKSIZE, val);
-	if (!s.IsOk()) return s;
-
-	if (val < 4)
-	{
-		return Status::Warning(
-			"'" + std::string(Options::ARTICLEREADCHUNKSIZE) + "' is set to " +
-			std::to_string(val) +
-			" KB. "
-			"This is very low and may reduce download speed due to network overhead");
-	}
-
-	if (val > 10240)
-	{
-		return Status::Info(
-			"'" + std::string(Options::ARTICLEREADCHUNKSIZE) + "' is set to " +
-			std::to_string(val) +
-			" KB. "
-			"This buffer is allocated per connection; ensure sufficient system RAM is available");
 	}
 
 	return Status::Ok();

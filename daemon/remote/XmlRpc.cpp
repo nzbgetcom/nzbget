@@ -18,32 +18,36 @@
  *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-
 #include "nzbget.h"
+
 #include "XmlRpc.h"
-#include "Log.h"
-#include "Options.h"
-#include "WorkState.h"
-#include "Scanner.h"
-#include "FeedCoordinator.h"
-#include "ServerPool.h"
-#include "Util.h"
-#include "FileSystem.h"
-#include "Maintenance.h"
-#include "StatMeter.h"
 #include "ArticleWriter.h"
-#include "DiskState.h"
-#include "ScriptConfig.h"
-#include "QueueScript.h"
-#include "CommandScript.h"
-#include "UrlCoordinator.h"
-#include "ExtensionManager.h"
-#include "SystemInfo.h"
+#include "AsyncRuntime.h"
 #include "Benchmark.h"
+#include "CommandScript.h"
+#include "DiskState.h"
+#include "ExtensionManager.h"
+#include "FeedCoordinator.h"
+#include "FileSystem.h"
+#include "Log.h"
+#include "Maintenance.h"
 #include "NetworkSpeedTest.h"
-#include "Xml.h"
-#include "Unpack.h"
+#include "NntpComponent.h"
+#include "Options.h"
+#include "GroupStatus.h"
+#include "QueueScript.h"
+#include "Scanner.h"
+#include "ScriptConfig.h"
+#include "ServerPool.h"
+#include "StatMeter.h"
 #include "SystemHealth.h"
+#include "SystemInfo.h"
+#include "Unpack.h"
+#include "UrlCoordinator.h"
+#include "Util.h"
+#include "WorkState.h"
+#include "Xml.h"
+#include "nzbget.h"
 
 namespace
 {
@@ -221,7 +225,6 @@ class ListGroupsXmlCommand final : public NzbInfoXmlCommand
 public:
 	void Execute() override;
 private:
-	const char* DetectStatus(NzbInfo* nzbInfo);
 };
 
 class EditQueueXmlCommand final : public RestrictedXmlCommand
@@ -423,17 +426,6 @@ public:
 
 private:
 	CString m_errText;
-
-	class TestConnection final : public NntpConnection
-	{
-	public:
-		TestConnection(NewsServer* newsServer, TestServerXmlCommand* owner) :
-			NntpConnection(newsServer), m_owner(owner) {
-		}
-	protected:
-		TestServerXmlCommand* m_owner;
-		void PrintError(const char* errMsg) override { m_owner->PrintError(errMsg); }
-	};
 
 	void PrintError(const char* errMsg);
 
@@ -2325,7 +2317,20 @@ void NzbInfoXmlCommand::AppendPostInfoFields(PostInfo* postInfo, int logEntries,
 	AppendResponse(IsJson() ? JSON_POSTQUEUE_ITEM_END : XML_POSTQUEUE_ITEM_END);
 }
 
-// struct[] listgroups(int NumberOfLogEntries)
+static remote::GroupStatusContext StatusContextOf(NzbInfo* nzbInfo)
+{
+	remote::GroupStatusContext context;
+	if (nzbInfo->GetPostInfo() && nzbInfo->GetPostInfo()->GetStage() == PostInfo::ptQueued)
+	{
+		bool scriptActive = false;
+		if (g_QueueScriptCoordinator->HasJob(nzbInfo->GetId(), &scriptActive))
+		{
+			context.queueScript = scriptActive ? remote::QueueScript::Executing : remote::QueueScript::Queued;
+		}
+	}
+	return context;
+}
+
 void ListGroupsXmlCommand::Execute()
 {
 	int nrEntries = 0;
@@ -2384,7 +2389,7 @@ void ListGroupsXmlCommand::Execute()
 		remainingSizeMB = (int)(nzbInfo->GetRemainingSize() / 1024 / 1024);
 		Util::SplitInt64(nzbInfo->GetPausedSize(), &pausedSizeHi, &pausedSizeLo);
 		pausedSizeMB = (int)(nzbInfo->GetPausedSize() / 1024 / 1024);
-		const char* status = DetectStatus(nzbInfo);
+		const char* status = remote::GroupStatus(*nzbInfo, StatusContextOf(nzbInfo));
 
 		AppendCondResponse(",\n", IsJson() && index++ > 0);
 		AppendFmtResponse(IsJson() ? JSON_LIST_ITEM_START : XML_LIST_ITEM_START,
@@ -2403,46 +2408,6 @@ void ListGroupsXmlCommand::Execute()
 	AppendResponse(IsJson() ? "\n]" : "</data></array>\n");
 }
 
-const char* ListGroupsXmlCommand::DetectStatus(NzbInfo* nzbInfo)
-{
-	const char* postStageName[] = { "PP_QUEUED", "LOADING_PARS", "VERIFYING_SOURCES", "REPAIRING",
-		"VERIFYING_REPAIRED", "RENAMING", "RENAMING", "UNPACKING", "MOVING", "MOVING", "POST_UNPACK_RENAMING",
-		"EXECUTING_SCRIPT", "PP_FINISHED", "POST_DOWNLOAD_RENAMING" };
-
-	const char* status = nullptr;
-
-	if (nzbInfo->GetPostInfo())
-	{
-		bool queueScriptActive = false;
-		if (nzbInfo->GetPostInfo()->GetStage() == PostInfo::ptQueued &&
-			g_QueueScriptCoordinator->HasJob(nzbInfo->GetId(), &queueScriptActive))
-		{
-			status = queueScriptActive ? "QS_EXECUTING" : "QS_QUEUED";
-		}
-		else if (nzbInfo->GetDirectUnpackStatus() == NzbInfo::nsRunning)
-		{
-			status = "UNPACKING";
-		}
-		else
-		{
-			status = postStageName[nzbInfo->GetPostInfo()->GetStage()];
-		}
-	}
-	else if (nzbInfo->GetActiveDownloads() > 0)
-	{
-		status = nzbInfo->GetKind() == NzbInfo::nkUrl ? "FETCHING" : "DOWNLOADING";
-	}
-	else if ((nzbInfo->GetPausedSize() > 0) && (nzbInfo->GetRemainingSize() == nzbInfo->GetPausedSize()))
-	{
-		status = "PAUSED";
-	}
-	else
-	{
-		status = "QUEUED";
-	}
-
-	return status;
-}
 
 struct EditCommandEntry
 {
@@ -4056,45 +4021,37 @@ void TestServerXmlCommand::Execute()
 		BuildErrorResponse(2, "Invalid parameter (Certificate Verification Level).");
 		return;
 	}
-
-	NewsServer server(
-		0,
-		true,
-		"test server",
-		params.host.c_str(),
-		params.port,
-		0,
-		params.username.c_str(),
-		params.password.c_str(),
-		false,
-		params.encryption,
-		params.cipher.c_str(),
-		1,
-		0,
-		0,
-		0,
-		false,
-		params.certVerifLevel
-	);
-	TestConnection connection(&server, this);
-	connection.SetTimeout(params.timeout == 0 ? g_Options->GetArticleTimeout() : params.timeout);
-	connection.SetSuppressErrors(false);
-
-	bool ok = connection.Connect();
-	if (ok)
+	if (params.port < 1 || params.port > 65535)
 	{
-		// generate a unique non-existent message-id since we don't want a real article to be returned
-		BString<1024> id;
-		while (id.Length() < 30)
-		{
-			id.AppendFmt("%i", rand());
-		}
-		const char* response = connection.Request(BString<1024>("ARTICLE <%s@nzbget.com>\r\n", *id));
-		ok = response && (*response == '4' || *response == '2');
+		BuildErrorResponse(2, "Invalid parameter (Port).");
+		return;
+	}
+	// An hour is far beyond any interactive check; a larger value would pin the check.
+	if (params.timeout < 0 || params.timeout > 3600)
+	{
+		BuildErrorResponse(2, "Invalid parameter (Timeout).");
+		return;
 	}
 
-	BString<1024> content(IsJson() ? JSON_RESPONSE_STR_BODY : XML_RESPONSE_STR_BODY,
-		ok ? "" : m_errText.Empty() ? "Unknown error" : *m_errText);
+	std::string error;
+	// The caller's timeout is the whole budget of the check, dial included, as it was before dial budgets.
+	const auto checkTimeout = std::chrono::seconds(params.timeout == 0 ? g_Options->GetArticleTimeout() : params.timeout);
+	const network::nntp::SessionOutcome result = g_App.load()->GetComponent<network::nntp::NntpComponent>().TestServer(
+		network::nntp::ServerCheck{
+			.host = params.host,
+			.username = params.username,
+			.password = params.password,
+			.cipher = params.cipher,
+			.timeout = checkTimeout,
+			.dialTimeout = checkTimeout,
+			.port = params.port,
+			.verification = static_cast<network::CertVerification>(params.certVerifLevel),
+			.tls = params.encryption});
+	if (!result.Ok())
+	{
+		error = result.Describe("test server", params.host);
+	}
+	BString<1024> content(IsJson() ? JSON_RESPONSE_STR_BODY : XML_RESPONSE_STR_BODY, *EncodeStr(error.c_str()));
 
 	AppendResponse(content);
 }

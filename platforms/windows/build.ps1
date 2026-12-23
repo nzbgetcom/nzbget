@@ -146,9 +146,7 @@ Function PrepareFiles {
     & $Sed -e 's|AuthorizedIP=.*|AuthorizedIP=127.0.0.1|' -i $Config
     & $Sed -e 's|UnrarCmd=.*|UnrarCmd=${AppDir}\\unrar.exe|' -i $Config
     & $Sed -e 's|SevenZipCmd=.*|SevenZipCmd=${AppDir}\\7za.exe|' -i $Config
-    & $Sed -e 's|ArticleCache=.*|ArticleCache=250|' -i $Config
     & $Sed -e 's|ParBuffer=.*|ParBuffer=250|' -i $Config
-    & $Sed -e 's|WriteBuffer=.*|WriteBuffer=1024|' -i $Config
     & $Sed -e 's|CertStore=.*|CertStore=${AppDir}\\cacert.pem|' -i $Config
     & $Sed -e 's|CertCheck=.*|CertCheck=yes|' -i $Config
     & $Sed -e 's|DirectRename=.*|DirectRename=yes|' -i $Config

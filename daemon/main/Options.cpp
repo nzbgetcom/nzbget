@@ -25,10 +25,12 @@
 #include <format>
 #include <algorithm>
 #include <array>
+#include <limits>
 #include "Util.h"
 #include "Options.h"
 #include "Log.h"
 #include "FileSystem.h"
+#include "ThreadPlan.h"
 
 #ifdef _WIN32
 #include "Utf8.h"
@@ -318,7 +320,6 @@ void Options::InitDefaults()
 	SetOption(CERTCHECK.data(), "no");
 	SetOption(AUTHORIZEDIP.data(), "");
 	SetOption(ARTICLETIMEOUT.data(), "60");
-	SetOption(ARTICLEREADCHUNKSIZE.data(), "4");
 	SetOption(URLTIMEOUT.data(), "60");
 	SetOption(REMOTETIMEOUT.data(), "90");
 	SetOption(FLUSHQUEUE.data(), "yes");
@@ -399,6 +400,8 @@ void Options::InitDefaults()
 	SetOption(TIMECORRECTION.data(), "0");
 	SetOption(PROPAGATIONDELAY.data(), "0");
 	SetOption(ARTICLECACHE.data(), "0");
+	SetOption(NETWORKTHREADS.data(), "0");
+	SetOption(DISKTHREADS.data(), "0");
 	SetOption(EVENTINTERVAL.data(), "0");
 	SetOption(SHELLOVERRIDE.data(), "");
 	SetOption(MONTHLYQUOTA.data(), "0");
@@ -642,7 +645,6 @@ void Options::InitOptions()
 
 	m_downloadRate			= ParseIntValue(DOWNLOADRATE.data(), 10) * 1024;
 	m_articleTimeout		= ParseIntValue(ARTICLETIMEOUT.data(), 10);
-	m_articleReadChunkSize  = ParseIntValue(ARTICLEREADCHUNKSIZE.data(), 10) * 1024;
 	m_urlTimeout			= ParseIntValue(URLTIMEOUT.data(), 10);
 	m_remoteTimeout			= ParseIntValue(REMOTETIMEOUT.data(), 10);
 	m_articleRetries		= ParseIntValue(ARTICLERETRIES.data(), 10);
@@ -676,6 +678,8 @@ void Options::InitOptions()
 	m_timeCorrection *= 60;
 	m_propagationDelay		= ParseIntValue(PROPAGATIONDELAY.data(), 10) * 60;
 	m_articleCache			= ParseIntValue(ARTICLECACHE.data(), 10);
+	m_networkThreads		= ParseIntValue(NETWORKTHREADS.data(), 10);
+	m_diskThreads			= ParseIntValue(DISKTHREADS.data(), 10);
 	m_eventInterval			= ParseIntValue(EVENTINTERVAL.data(), 10);
 	m_parBuffer				= ParseIntValue(PARBUFFER.data(), 10);
 	m_parThreads			= ParseIntValue(PARTHREADS.data(), 10);
@@ -809,6 +813,19 @@ int Options::ParseEnumValue(const char* OptName, int argc, const char * argn[], 
 	return argv[defNum];
 }
 
+void Options::ClampPoolThreads(std::string_view optName, int& threads)
+{
+	constexpr int MAX = static_cast<int>(async::MAX_POOL_THREADS);
+	if (0 <= threads && threads <= MAX)
+	{
+		return;
+	}
+	const int clamped = threads < 0 ? 0 : MAX;
+	ConfigError("Invalid value for option \"%.*s\": %i. Changed to %i", static_cast<int>(optName.size()), optName.data(),
+				threads, clamped);
+	threads = clamped;
+}
+
 int Options::ParseIntValue(const char* OptName, int base)
 {
 	OptEntry* optEntry = FindOption(OptName);
@@ -819,7 +836,9 @@ int Options::ParseIntValue(const char* OptName, int base)
 	}
 
 	char *endptr;
-	int val = strtol(optEntry->GetValue(), &endptr, base);
+	// Saturated to int: a value wider than int must not wrap, e.g. 4294967296 would become 0.
+	const long parsed = strtol(optEntry->GetValue(), &endptr, base);
+	int val = static_cast<int>(std::clamp<long>(parsed, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
 
 	if (endptr && *endptr != '\0')
 	{
@@ -1046,6 +1065,16 @@ void Options::InitServers()
 			ipversion = ParseEnumValue(BString<100>("Server%i.IpVersion", n), IpVersionCount, IpVersionNames, IpVersionValues);
 		}
 
+		// 0 auto, 1 pipelined, 2 sequential; the connection policy is chosen where the server config is built.
+		const char* nmode = GetOption(BString<100>("Server%i.Mode", n));
+		int pipelinemode = 0;
+		if (nmode)
+		{
+			const char* PipelineModeNames[] = {"auto", "pipelined", "sequential"};
+			const int PipelineModeValues[] = {0, 1, 2};
+			pipelinemode = ParseEnumValue(BString<100>("Server%i.Mode", n), 3, PipelineModeNames, PipelineModeValues);
+		}
+
 		const char* ncipher = GetOption(BString<100>("Server%i.Cipher", n));
 		const char* nconnections = GetOption(BString<100>("Server%i.Connections", n));
 		const char* nretention = GetOption(BString<100>("Server%i.Retention", n));
@@ -1070,17 +1099,10 @@ void Options::InitServers()
 		{
 			if (m_extender)
 			{
-				m_extender->AddNewsServer(n, active, nname,
-					nhost,
-					nport ? atoi(nport) : 119,
-					ipversion,
-					nusername, npassword,
-					joinGroup, tls, ncipher,
-					nconnections ? atoi(nconnections) : 1,
-					nretention ? atoi(nretention) : 0,
-					nlevel ? atoi(nlevel) : 0,
-					ngroup ? atoi(ngroup) : 0,
-					optional, certveriflevel, quota);
+				m_extender->AddNewsServer(
+					n, active, nname, nhost, nport ? atoi(nport) : 119, ipversion, pipelinemode, nusername, npassword,
+					joinGroup, tls, ncipher, nconnections ? atoi(nconnections) : 1, nretention ? atoi(nretention) : 0,
+					nlevel ? atoi(nlevel) : 0, ngroup ? atoi(ngroup) : 0, optional, certveriflevel, quota);
 			}
 		}
 		else
@@ -1589,15 +1611,12 @@ bool Options::ValidateOptionName(const char* optname, const char* optvalue)
 	{
 		const char* p = optname + 6;
 		while (*p >= '0' && *p <= '9') p++;
-		if ((!strcasecmp(p, ".active") || !strcasecmp(p, ".name") ||
-			!strcasecmp(p, ".level") || !strcasecmp(p, ".host") ||
-			!strcasecmp(p, ".port") || !strcasecmp(p, ".username") ||
-			!strcasecmp(p, ".password") || !strcasecmp(p, ".joingroup") ||
-			!strcasecmp(p, ".encryption") || !strcasecmp(p, ".connections") ||
-			!strcasecmp(p, ".cipher") || !strcasecmp(p, ".group") ||
-			!strcasecmp(p, ".retention") || !strcasecmp(p, ".quota") ||
-			!strcasecmp(p, ".optional") || !strcasecmp(p, ".notes") ||
-			!strcasecmp(p, ".ipversion") || !strcasecmp(p, ".certverification")))
+		if ((!strcasecmp(p, ".active") || !strcasecmp(p, ".name") || !strcasecmp(p, ".level") ||
+			 !strcasecmp(p, ".host") || !strcasecmp(p, ".port") || !strcasecmp(p, ".username") ||
+			 !strcasecmp(p, ".password") || !strcasecmp(p, ".joingroup") || !strcasecmp(p, ".encryption") ||
+			 !strcasecmp(p, ".connections") || !strcasecmp(p, ".cipher") || !strcasecmp(p, ".group") ||
+			 !strcasecmp(p, ".retention") || !strcasecmp(p, ".quota") || !strcasecmp(p, ".optional") || !strcasecmp(p, ".notes") ||
+			 !strcasecmp(p, ".ipversion") || !strcasecmp(p, ".mode") || !strcasecmp(p, ".certverification")))
 		{
 			return true;
 		}
@@ -1646,27 +1665,17 @@ bool Options::ValidateOptionName(const char* optname, const char* optvalue)
 	}
 
 	// print warning messages for obsolete options
-	if (!strcasecmp(optname, RETRYONCRCERROR.data()) ||
-		!strcasecmp(optname, ALLOWREPROCESS.data()) ||
-		!strcasecmp(optname, LOADPARS.data()) ||
-		!strcasecmp(optname, THREADLIMIT.data()) ||
-		!strcasecmp(optname, POSTLOGKIND.data()) ||
-		!strcasecmp(optname, NZBLOGKIND.data()) ||
-		!strcasecmp(optname, PROCESSLOGKIND.data()) ||
-		!strcasecmp(optname, APPENDNZBDIR.data()) ||
-		!strcasecmp(optname, RENAMEBROKEN.data()) ||
-		!strcasecmp(optname, MERGENZB.data()) ||
-		!strcasecmp(optname, STRICTPARNAME.data()) ||
-		!strcasecmp(optname, RELOADURLQUEUE.data()) ||
-		!strcasecmp(optname, RELOADPOSTQUEUE.data()) ||
-		!strcasecmp(optname, PARCLEANUPQUEUE.data()) ||
-		!strcasecmp(optname, DELETECLEANUPDISK.data()) ||
-		!strcasecmp(optname, HISTORYCLEANUPDISK.data()) ||
-		!strcasecmp(optname, SAVEQUEUE.data()) ||
-		!strcasecmp(optname, RELOADQUEUE.data()) ||
-		!strcasecmp(optname, TERMINATETIMEOUT.data()) ||
-		!strcasecmp(optname, ACCURATERATE.data()) ||
-		!strcasecmp(optname, CREATEBROKENLOG.data()) ||
+	if (!strcasecmp(optname, RETRYONCRCERROR.data()) || !strcasecmp(optname, ALLOWREPROCESS.data()) ||
+		!strcasecmp(optname, LOADPARS.data()) || !strcasecmp(optname, THREADLIMIT.data()) ||
+		!strcasecmp(optname, POSTLOGKIND.data()) || !strcasecmp(optname, NZBLOGKIND.data()) ||
+		!strcasecmp(optname, PROCESSLOGKIND.data()) || !strcasecmp(optname, APPENDNZBDIR.data()) ||
+		!strcasecmp(optname, RENAMEBROKEN.data()) || !strcasecmp(optname, MERGENZB.data()) ||
+		!strcasecmp(optname, STRICTPARNAME.data()) || !strcasecmp(optname, RELOADURLQUEUE.data()) ||
+		!strcasecmp(optname, RELOADPOSTQUEUE.data()) || !strcasecmp(optname, PARCLEANUPQUEUE.data()) ||
+		!strcasecmp(optname, DELETECLEANUPDISK.data()) || !strcasecmp(optname, HISTORYCLEANUPDISK.data()) ||
+		!strcasecmp(optname, SAVEQUEUE.data()) || !strcasecmp(optname, RELOADQUEUE.data()) ||
+		!strcasecmp(optname, TERMINATETIMEOUT.data()) || !strcasecmp(optname, ARTICLEREADCHUNKSIZE.data()) ||
+		!strcasecmp(optname, ACCURATERATE.data()) || !strcasecmp(optname, CREATEBROKENLOG.data()) ||
 		!strcasecmp(optname, BROKENLOG.data()))
 	{
 		ConfigWarn("Option \"%s\" is obsolete, ignored", optname);
@@ -1869,16 +1878,23 @@ void Options::CheckOptions()
 		}
 	}
 
+	// A negative count would become a huge pool size, so out-of-range values are clamped here; the
+	// advisory for counts above the core count is reported by SystemHealthCheck.
+	ClampPoolThreads(NETWORKTHREADS, m_networkThreads);
+	ClampPoolThreads(DISKTHREADS, m_diskThreads);
+	ClampPoolThreads(PARTHREADS, m_parThreads);
+
 	if (m_articleCache < 0)
 	{
 		m_articleCache = 0;
 	}
-	else if (sizeof(void*) == 4 && m_articleCache > 1900)
+
+	if (sizeof(void*) == 4 && m_articleCache > 1900)
 	{
 		ConfigError("Invalid value for option \"ArticleCache\": %i. Changed to 1900", m_articleCache);
 		m_articleCache = 1900;
 	}
-	else if (sizeof(void*) == 4 && m_parBuffer > 1900)
+	if (sizeof(void*) == 4 && m_parBuffer > 1900)
 	{
 		ConfigError("Invalid value for option \"ParBuffer\": %i. Changed to 1900", m_parBuffer);
 		m_parBuffer = 1900;

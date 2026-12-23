@@ -21,6 +21,8 @@
 #ifndef DISKSTATE_H
 #define DISKSTATE_H
 
+#include <functional>
+
 #include "DownloadInfo.h"
 #include "FeedInfo.h"
 #include "NewsServer.h"
@@ -36,7 +38,10 @@ public:
 	bool DownloadQueueExists();
 	bool SaveDownloadQueue(DownloadQueue* downloadQueue, bool saveHistory);
 	bool LoadDownloadQueue(DownloadQueue* downloadQueue, Servers* servers);
-	bool SaveDownloadProgress(DownloadQueue* downloadQueue);
+	/// Writes the progress to its temp file and returns the commit that renames it into place. The commit does the
+	/// slow part (fsync, rename, directory flush) and touches no queue state, so it may run on another thread. Empty
+	/// when no NZB changed (the progress file is discarded here) or when the write failed (already logged).
+	std::function<bool()> PrepareProgress(DownloadQueue* downloadQueue);
 	bool SaveFile(FileInfo* fileInfo);
 	bool LoadFile(FileInfo* fileInfo, bool fileSummary, bool articles);
 	bool SaveAllFileInfos(DownloadQueue* downloadQueue);

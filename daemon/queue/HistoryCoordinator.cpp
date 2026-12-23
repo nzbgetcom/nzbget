@@ -145,17 +145,13 @@ void HistoryCoordinator::AddToHistory(DownloadQueue* downloadQueue, NzbInfo* nzb
 	// Cleaning up parked files if par-check was successful or unpack was successful or
 	// health is 100% (if unpack and par-check were not performed) or if deleted
 	bool cleanupParkedFiles =
-		((nzbInfo->GetParStatus() == NzbInfo::psSuccess ||
-		  nzbInfo->GetParStatus() == NzbInfo::psRepairPossible) &&
-		 nzbInfo->GetUnpackStatus() != NzbInfo::usFailure &&
-		 nzbInfo->GetUnpackStatus() != NzbInfo::usSpace &&
+		((nzbInfo->GetParStatus() == NzbInfo::psSuccess || nzbInfo->GetParStatus() == NzbInfo::psRepairPossible) &&
+		 nzbInfo->GetUnpackStatus() != NzbInfo::usFailure && nzbInfo->GetUnpackStatus() != NzbInfo::usSpace &&
 		 nzbInfo->GetUnpackStatus() != NzbInfo::usPassword) ||
-		(nzbInfo->GetUnpackStatus() == NzbInfo::usSuccess &&
-		 nzbInfo->GetParStatus() != NzbInfo::psFailure) ||
-		(nzbInfo->GetUnpackStatus() <= NzbInfo::usSkipped &&
-		 nzbInfo->GetParStatus() != NzbInfo::psFailure &&
+		(nzbInfo->GetUnpackStatus() == NzbInfo::usSuccess && nzbInfo->GetParStatus() != NzbInfo::psFailure) ||
+		(nzbInfo->GetUnpackStatus() <= NzbInfo::usSkipped && nzbInfo->GetParStatus() != NzbInfo::psFailure &&
 		 nzbInfo->GetFailedSize() - nzbInfo->GetParFailedSize() == 0) ||
-		(nzbInfo->GetDeleteStatus() != NzbInfo::dsNone);
+		(nzbInfo->GetDeleteStatus() != NzbInfo::dsNone && !nzbInfo->KeepsFilesForRetry());
 
 	// Do not cleanup when parking
 	cleanupParkedFiles &= !nzbInfo->GetParking();
@@ -434,6 +430,9 @@ void HistoryCoordinator::MoveToQueue(DownloadQueue* downloadQueue, HistoryList::
 		DownloadQueue::Aspect aspect = {DownloadQueue::eaNzbReturned, downloadQueue, nzbInfo, nullptr};
 		downloadQueue->Notify(&aspect);
 	}
+
+	// The returned group is now at the front: the groups it passes give their queued articles back.
+	g_QueueCoordinator->WithdrawWaitingArticles(downloadQueue);
 }
 
 void HistoryCoordinator::HistoryRedownload(DownloadQueue* downloadQueue, HistoryList::iterator itHistory,
@@ -590,7 +589,13 @@ void HistoryCoordinator::HistoryRetry(DownloadQueue* downloadQueue, HistoryList:
 
 	NzbInfo* nzbInfo = historyInfo->GetNzbInfo();
 
-	if (!FileSystem::DirectoryExists(nzbInfo->GetDestDir()))
+	// A download parked early may have no directory yet. It can retry unless a successful file is missing with it:
+	// that one is not fetched again, while partial files missing from disk are.
+	const bool directoryNotNeeded = !reprocess && !nzbInfo->GetCompletedFiles()->empty() &&
+		std::ranges::none_of(*nzbInfo->GetCompletedFiles(),
+			[](CompletedFile& file) { return file.GetStatus() == CompletedFile::cfSuccess; });
+
+	if (!directoryNotNeeded && !FileSystem::DirectoryExists(nzbInfo->GetDestDir()))
 	{
 		error("Could not %s %s: destination directory %s doesn't exist",
 			(resetFailed ? "retry failed articles for" : reprocess ? "post-process again" : "download remaining files for"),
@@ -728,6 +733,8 @@ void HistoryCoordinator::ResetArticles(FileInfo* fileInfo, bool allFailed, bool 
 			pa->SetSegmentSize(0);
 		}
 	}
+	fileInfo->SetFirstUndefinedArticle(0);
+	g_QueueCoordinator->ForgetArticleLog(fileInfo->GetId());
 }
 
 bool HistoryCoordinator::HistorySetParameter(HistoryInfo* historyInfo, const char* text)

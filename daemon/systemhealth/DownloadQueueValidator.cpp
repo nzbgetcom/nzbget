@@ -80,11 +80,6 @@ Status ArticleCacheValidator::Validate() const
 	Status s = CheckPositiveNum(Options::ARTICLECACHE, val);
 	if (!s.IsOk()) return s;
 
-	if (val == 0)
-		return Status::Warning(
-			"'" + std::string(Options::ARTICLECACHE) +
-			"' is disabled. Enabling it is recommended to reduce disk fragmentation");
-
 	// Check for 32-bit architecture limit (1900 MB)
 	if (sizeof(void*) == 4 && val > 1900)
 		return Status::Error("'" + std::string(Options::ARTICLECACHE) +
@@ -92,17 +87,20 @@ Status ArticleCacheValidator::Validate() const
 
 	if (m_options.GetDirectWrite())
 	{
-		if (val < 50)
-		{
-			return Status::Warning("It's recommended to set '" +
-								   std::string(Options::ARTICLECACHE) + "' at least 50MB");
-		}
-		else
-		{
-			return Status::Ok();
-		}
+		if (val > 0)
+			return Status::Info("'" + std::string(Options::ARTICLECACHE) + "' helps only when '" +
+								std::string(Options::DIRECTWRITE) +
+								"' is disabled; with it enabled the cache only uses memory and can be set to '0'");
+		return Status::Ok();
 	}
-	else if (val < 200)
+	if (val == 0)
+	{
+		return Status::Warning("'" + std::string(Options::ARTICLECACHE) + "' is '0' while '" +
+							   std::string(Options::DIRECTWRITE) +
+							   "' is disabled: articles go to the temporary directory first, which uses more CPU. "
+							   "A cache of 200 MB holds complete files");
+	}
+	if (val < 200)
 	{
 		return Status::Warning(
 			"A cache under 200 MB is likely too small to hold complete files, "
@@ -130,22 +128,6 @@ Status WriteBufferValidator::Validate() const
 	int val = m_options.GetWriteBuffer();
 	Status s = CheckPositiveNum(Options::WRITEBUFFER, val);
 	if (!s.IsOk()) return s;
-
-	if (val == 0)
-	{
-		return Status::Warning(
-			"'" + std::string(Options::WRITEBUFFER) +
-			"' is set to '0'. "
-			"This uses the default system buffer, which is often too small and inefficient");
-	}
-
-	if (val < 1024)
-	{
-		return Status::Warning(
-			"'" + std::string(Options::WRITEBUFFER) +
-			"' is very low. "
-			"At least 1024 KB is recommended for systems with sufficient memory");
-	}
 
 	// Warn if buffer is excessively large (e.g., > 100MB per connection)
 	if (val > 102400)

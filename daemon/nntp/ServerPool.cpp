@@ -21,15 +21,12 @@
 
 
 #include "nzbget.h"
+
+#include "NntpComponent.h"
+#include "AsyncRuntime.h"
+#include "Options.h"
 #include "ServerPool.h"
 #include "Util.h"
-
-static const int CONNECTION_HOLD_SECODNS = 5;
-
-void ServerPool::PooledConnection::SetFreeTimeNow()
-{
-	m_freeTime = Util::CurrentTime();
-}
 
 NewsServer* ServerPool::GetServerById(int id)
 {
@@ -109,299 +106,108 @@ void ServerPool::NormalizeLevels()
 	}
 }
 
-void ServerPool::InitConnections()
-{
-	debug("Initializing connections in ServerPool");
-
-	Guard guard(m_connectionsMutex);
-
-	NormalizeLevels();
-	m_levels.clear();
-
-	for (NewsServer* newsServer : m_sortedServers)
-	{
-		newsServer->SetBlockTime(0);
-		int normLevel = newsServer->GetNormLevel();
-		if (newsServer->GetNormLevel() > -1)
-		{
-			if ((int)m_levels.size() <= normLevel)
-			{
-				m_levels.push_back(0);
-			}
-
-			if (newsServer->GetActive() && !newsServer->GetQuotaReached())
-			{
-				int connections = 0;
-
-				for (PooledConnection* connection : &m_connections)
-				{
-					if (connection->GetNewsServer() == newsServer)
-					{
-						connections++;
-					}
-				}
-
-				for (int i = connections; i < newsServer->GetMaxConnections(); i++)
-				{
-					std::unique_ptr<PooledConnection> connection = std::make_unique<PooledConnection>(newsServer);
-					connection->SetTimeout(m_timeout);
-					m_connections.push_back(std::move(connection));
-					connections++;
-				}
-
-				m_levels[normLevel] += connections;
-			}
-		}
-	}
-
-	m_generation++;
-}
-
-/* Returns connection from any server on a given level or nullptr if there is no free connection at the moment.
- * If all servers are blocked and all are optional, or all active servers have reached their quota,
- * a connection from the next level is returned instead.
- */
-NntpConnection* ServerPool::GetConnection(int level, NewsServer* wantServer, RawServerList* ignoreServers)
-{
-	Guard guard(m_connectionsMutex);
-
-	if (level < 0)
-	{
-		return nullptr;
-	}
-
-	for (; level < (int)m_levels.size(); level++)
-	{
-		if (m_levels[level] > 0)
-		{
-			NntpConnection* connection = LockedGetConnection(level, wantServer, ignoreServers);
-			if (connection)
-			{
-				return connection;
-			}
-		}
-
-		if (wantServer)
-		{
-			return nullptr;
-		}
-
-		bool hasActiveServer = false;
-		for (NewsServer* newsServer : m_sortedServers)
-		{
-			if (newsServer->GetNormLevel() == level && newsServer->GetActive() &&
-				newsServer->GetMaxConnections() > 0)
-			{
-				hasActiveServer = true;
-				if (!newsServer->GetQuotaReached() &&
-					!(newsServer->GetOptional() && IsServerBlocked(newsServer)))
-				{
-					return nullptr;
-				}
-			}
-		}
-
-		if (!hasActiveServer)
-		{
-			return nullptr;
-		}
-	}
-
-	return nullptr;
-}
-
-NntpConnection* ServerPool::LockedGetConnection(int level, NewsServer* wantServer, RawServerList* ignoreServers)
-{
-	if (level < 0 || level >= (int)m_levels.size() || m_levels[level] == 0)
-	{
-		return nullptr;
-	}
-
-	PooledConnection* connection = nullptr;
-	std::vector<PooledConnection*> candidates;
-	candidates.reserve(m_connections.size());
-
-	for (PooledConnection* candidateConnection : &m_connections)
-	{
-		NewsServer* candidateServer = candidateConnection->GetNewsServer();
-		if (!candidateConnection->GetInUse() && candidateServer->GetActive() &&
-			!candidateServer->GetQuotaReached() &&
-			candidateServer->GetNormLevel() == level &&
-			(!wantServer || candidateServer == wantServer ||
-			 (wantServer->GetGroup() > 0 && wantServer->GetGroup() == candidateServer->GetGroup())) &&
-			(candidateConnection->GetStatus() == Connection::csConnected ||
-			 !IsServerBlocked(candidateServer)))
-		{
-			// free connection found, check if it's not from the server which should be ignored
-			bool useConnection = true;
-			if (ignoreServers && !wantServer)
-			{
-				for (NewsServer* ignoreServer : ignoreServers)
-				{
-					if (ignoreServer == candidateServer ||
-						(ignoreServer->GetGroup() > 0 && ignoreServer->GetGroup() == candidateServer->GetGroup() &&
-						 ignoreServer->GetNormLevel() == candidateServer->GetNormLevel()))
-					{
-						useConnection = false;
-						break;
-					}
-				}
-			}
-
-			candidateServer->SetBlockTime(0);
-
-			if (useConnection)
-			{
-				candidates.push_back(candidateConnection);
-			}
-		}
-	}
-
-	if (!candidates.empty())
-	{
-		// Peeking a random free connection. This is better than taking the first
-		// available connection because provides better distribution across news servers,
-		// especially when one of servers becomes unavailable or doesn't have requested articles.
-		int randomIndex = rand() % candidates.size();
-		connection = candidates[randomIndex];
-		connection->SetInUse(true);
-	}
-
-	if (connection)
-	{
-		m_levels[level]--;
-	}
-
-	return connection;
-}
-
-void ServerPool::FreeConnection(NntpConnection* connection, bool used)
-{
-	if (used)
-	{
-		debug("Freeing used connection");
-	}
-
-	Guard guard(m_connectionsMutex);
-
-	((PooledConnection*)connection)->SetInUse(false);
-	if (used)
-	{
-		((PooledConnection*)connection)->SetFreeTimeNow();
-	}
-
-	if (connection->GetNewsServer()->GetNormLevel() > -1 &&
-		connection->GetNewsServer()->GetActive() &&
-		!connection->GetNewsServer()->GetQuotaReached())
-	{
-		m_levels[connection->GetNewsServer()->GetNormLevel()]++;
-	}
-}
-
-void ServerPool::BlockServer(NewsServer* newsServer)
-{
-	bool newBlock = false;
-	{
-		Guard guard(m_connectionsMutex);
-		time_t curTime = Util::CurrentTime();
-		newBlock = newsServer->GetBlockTime() != curTime;
-		newsServer->SetBlockTime(curTime);
-	}
-
-	if (newBlock && m_retryInterval > 0)
-	{
-		warn("Blocking %s (%s) for %i sec", newsServer->GetName(), newsServer->GetHost(), m_retryInterval);
-	}
-}
-
-bool ServerPool::IsServerBlocked(NewsServer* newsServer)
-{
-	if (!newsServer->GetBlockTime())
-	{
-		return false;
-	}
-
-	time_t curTime = Util::CurrentTime();
-	bool blocked = newsServer->GetBlockTime() <= curTime &&
-		curTime < newsServer->GetBlockTime() + m_retryInterval;
-	return blocked;
-}
-
-void ServerPool::CloseUnusedConnections()
-{
-	Guard guard(m_connectionsMutex);
-
-	time_t curtime = Util::CurrentTime();
-
-	// close and free all connections of servers which were disabled since the last check
-	m_connections.erase(std::remove_if(m_connections.begin(), m_connections.end(),
-		[](std::unique_ptr<PooledConnection>& connection)
-		{
-			if (!connection->GetInUse() &&
-				(connection->GetNewsServer()->GetNormLevel() == -1 ||
-				 !connection->GetNewsServer()->GetActive() ||
-				 connection->GetNewsServer()->GetQuotaReached()))
-			{
-				debug("Closing (and deleting) unused connection to server%i", connection->GetNewsServer()->GetId());
-				if (connection->GetStatus() == Connection::csConnected)
-				{
-					connection->Disconnect();
-				}
-				return true;
-			}
-			return false;
-		}),
-		m_connections.end());
-
-	// close all opened connections on levels not having any in-use connections
-	for (int level = 0; level <= m_maxNormLevel; level++)
-	{
-		// check if we have in-use connections on the level
-		bool hasInUseConnections = false;
-		int inactiveTime = 0;
-		for (PooledConnection* connection : &m_connections)
-		{
-			if (connection->GetNewsServer()->GetNormLevel() == level)
-			{
-				if (connection->GetInUse())
-				{
-					hasInUseConnections = true;
-					break;
-				}
-				else
-				{
-					int tdiff = (int)(curtime - connection->GetFreeTime());
-					if (tdiff > inactiveTime)
-					{
-						inactiveTime = tdiff;
-					}
-				}
-			}
-		}
-
-		// if there are no in-use connections on the level and the hold time out has
-		// expired - close all connections of the level.
-		if (!hasInUseConnections && inactiveTime > CONNECTION_HOLD_SECODNS)
-		{
-			for (PooledConnection* connection : &m_connections)
-			{
-				if (connection->GetNewsServer()->GetNormLevel() == level &&
-					connection->GetStatus() == Connection::csConnected)
-				{
-					debug("Closing (and keeping) unused connection to server%i", connection->GetNewsServer()->GetId());
-					connection->Disconnect();
-				}
-			}
-		}
-	}
-}
-
 void ServerPool::Changed()
 {
 	debug("Server config has been changed");
 
-	InitConnections();
-	CloseUnusedConnections();
+	std::vector<network::nntp::ServerConfig> servers;
+	{
+		Guard guard(m_mutex);
+
+		NormalizeLevels();
+		servers = NntpServers(std::chrono::seconds(g_Options->GetArticleTimeout()));
+	}
+	// Outside the lock: the component takes its own lock and never calls back into the pool.
+	// No runtime before start or after stop; a quota change then has no component to update.
+	if (AsyncRuntime* app = g_App.load())
+	{
+		app->GetComponent<network::nntp::NntpComponent>().SetServers(std::move(servers));
+	}
+}
+
+size_t ServerPool::ActiveConnections() const
+{
+	return CountActiveConnections(m_servers);
+}
+
+size_t ServerPool::ConfiguredConnections() const
+{
+	size_t total = 0;
+	for (const std::unique_ptr<NewsServer>& server : m_servers)
+	{
+		total += static_cast<size_t>(std::max(server->GetMaxConnections(), 0));
+	}
+	return total;
+}
+
+namespace
+{
+
+// The IpVersion option's values: 0 auto, 4 IPv4 only, 6 IPv6 only (see Options).
+network::IPVersion IPVersionOf(int option)
+{
+	switch (option)
+	{
+		case 4:
+			return network::IPVersion::V4;
+		case 6:
+			return network::IPVersion::V6;
+		default:
+			return network::IPVersion::Auto;
+	}
+}
+
+// The Mode option's values: 0 auto, 1 pipelined, 2 sequential (see Options).
+network::nntp::PipelineMode PipelineModeOf(int option)
+{
+	switch (option)
+	{
+		case 1:
+			return network::nntp::PipelineMode::Pipelined;
+		case 2:
+			return network::nntp::PipelineMode::Sequential;
+		default:
+			return network::nntp::PipelineMode::Auto;
+	}
+}
+
+}
+
+// NntpServers casts the certificate level between the two enums, so their values must agree.
+static_assert(static_cast<int>(network::CertVerification::None) == Options::cvNone &&
+				  static_cast<int>(network::CertVerification::Minimal) == Options::cvMinimal &&
+				  static_cast<int>(network::CertVerification::Strict) == Options::cvStrict,
+			  "certificate levels of Options and network::CertVerification must match");
+
+std::vector<network::nntp::ServerConfig> ServerPool::NntpServers(std::chrono::seconds articleTimeout) const
+{
+	std::vector<network::nntp::ServerConfig> servers;
+	for (const std::unique_ptr<NewsServer>& server : m_servers)
+	{
+		network::nntp::ServerConfig serverConfig;
+		serverConfig.pipelining = PipelineModeOf(server->GetPipelineMode());
+		serverConfig.view.id = server->GetId();
+		serverConfig.view.level = server->GetNormLevel();
+		serverConfig.view.group = server->GetGroup();
+		serverConfig.view.optional = server->GetOptional();
+		serverConfig.view.retention = server->GetRetention();
+		serverConfig.view.quotaBlocked = server->GetActive() && server->GetMaxConnections() > 0 && server->GetQuotaReached();
+		serverConfig.maxConnections = server->GetActive() && !server->GetQuotaReached() ? server->GetMaxConnections() : 0;
+		serverConfig.connect = {.name = server->GetName(),
+								.host = server->GetHost(),
+								.username = server->GetUser(),
+								.password = server->GetPassword(),
+								.cipher = server->GetCipher(),
+								.timeout = articleTimeout,
+								.port = server->GetPort(),
+								.verification =
+									static_cast<network::CertVerification>(server->GetCertVerificationLevel()),
+								.joinGroup = server->GetJoinGroup(),
+								.tls = server->GetTls(),
+								.ipVersion = IPVersionOf(server->GetIpVersion())};
+		servers.push_back(std::move(serverConfig));
+	}
+	return servers;
 }
 
 void ServerPool::LogDebugInfo()
@@ -410,33 +216,12 @@ void ServerPool::LogDebugInfo()
 
 	info("    Max-Level: %i", m_maxNormLevel);
 
-	Guard guard(m_connectionsMutex);
-
-	time_t curTime = Util::CurrentTime();
+	Guard guard(m_mutex);
 
 	info("    Servers: %i", (int)m_servers.size());
 	for (NewsServer* newsServer : &m_servers)
 	{
-		info("      %i) %s (%s): Level=%i, NormLevel=%i, BlockSec=%i", newsServer->GetId(), newsServer->GetName(),
-			newsServer->GetHost(), newsServer->GetLevel(), newsServer->GetNormLevel(),
-			newsServer->GetBlockTime() && newsServer->GetBlockTime() + m_retryInterval > curTime ?
-				(int)(newsServer->GetBlockTime() + m_retryInterval - curTime) : 0);
-	}
-
-	info("    Levels: %i", (int)m_levels.size());
-	int index = 0;
-	for (int size : m_levels)
-	{
-		info("      %i: Free connections=%i", index, size);
-		index++;
-	}
-
-	info("    Connections: %i", (int)m_connections.size());
-	for (PooledConnection* connection : &m_connections)
-	{
-		info("      %i) %s (%s): Level=%i, NormLevel=%i, InUse:%i", connection->GetNewsServer()->GetId(),
-			connection->GetNewsServer()->GetName(), connection->GetNewsServer()->GetHost(),
-			connection->GetNewsServer()->GetLevel(), connection->GetNewsServer()->GetNormLevel(),
-			(int)connection->GetInUse());
+		info("      %i) %s (%s): Level=%i, NormLevel=%i", newsServer->GetId(), newsServer->GetName(),
+			 newsServer->GetHost(), newsServer->GetLevel(), newsServer->GetNormLevel());
 	}
 }
