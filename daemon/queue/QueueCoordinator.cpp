@@ -626,7 +626,9 @@ bool FileOutranks(FileInfo* fileInfo, FileInfo* other)
 } // namespace
 
 // The file the scan serves next, without moving any cursor. Files whose exhausted mark is this pass are skipped.
-// busyFile: the first file with downloads in flight in the highest-ranked eligible NZB; the caller weighs it against the pick.
+// busyFile: the first file with downloads in flight in the highest-ranked eligible forced NZB; the caller weighs it
+// against the pick. Only a forced NZB holds back the others: with any other priority, the connections its last articles
+// do not need would be idle, e.g. while a slow backup server delivers them.
 FileInfo* QueueCoordinator::PickNextFile(DownloadQueue* downloadQueue, uint64_t pass, time_t curDate,
 	FileInfo*& propagationWaitFile, FileInfo*& busyFile)
 {
@@ -654,7 +656,7 @@ FileInfo* QueueCoordinator::PickNextFile(DownloadQueue* downloadQueue, uint64_t 
 			bool propagationWait = IsPropagationWait(fileInfo1->GetTime(), g_Options->GetPropagationDelay(), curDate);
 
 			bool startable = !fileInfo1->GetPaused() && !fileInfo1->GetDeleted() && !propagationWait;
-			if (startable && fileInfo1->GetActiveDownloads() > 0 &&
+			if (startable && nzbInfo->GetForcePriority() && fileInfo1->GetActiveDownloads() > 0 &&
 				(!busyFile || NzbOutranks(nzbInfo, busyFile->GetNzbInfo())))
 			{
 				busyFile = fileInfo1;
@@ -704,7 +706,7 @@ bool QueueCoordinator::GetNextArticle(DownloadQueue* downloadQueue, FileInfo*& f
 		FileInfo* propagationWaitFile = nullptr;
 		FileInfo* busyFile = nullptr;
 		fileInfo = PickNextFile(downloadQueue, pass, curDate, propagationWaitFile, busyFile);
-		// A higher-ranked NZB with downloads in flight keeps the connections: the pick waits for it.
+		// A forced NZB with downloads in flight keeps the connections: the pick waits for it.
 		if (fileInfo && busyFile && NzbOutranks(busyFile->GetNzbInfo(), fileInfo->GetNzbInfo()))
 		{
 			fileInfo = nullptr;
@@ -1860,7 +1862,7 @@ void QueueCoordinator::WithdrawWaitingArticles(DownloadQueue* downloadQueue)
 		}
 		candidate->SetExhaustedPass(pass);
 	}
-	// Within one NZB the waiting file leads (tail fill). An NZB with downloads in flight that outranks it leads instead,
+	// Within one NZB the waiting file leads (tail fill). A forced NZB with downloads in flight that outranks it leads instead,
 	// and then withdraws only the NZBs it outranks: its own files keep their batches.
 	const bool busyLeads = busyFile && (!leader || NzbOutranks(busyFile->GetNzbInfo(), leader->GetNzbInfo()));
 	if (busyLeads)

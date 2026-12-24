@@ -918,24 +918,13 @@ ul.dropdown-menu > li > a > i {
 }
 
 /* BEGIN: Icons */
+/* The image has twice the size, so the icons are sharp on screens with a scaling of up to 200 %. */
 [class^="icon-"],
 [class*=" icon-"],
 [class^="img-"],
 [class*=" img-"] {
-    background-image: url("./img/icons.png");
-}
-
-/* HiDPI screens */
-@media only screen and (-webkit-min-device-pixel-ratio: 2) {
-    [class^="icon-"],
-    [class*=" icon-"],
-    [class^="img-"],
-    [class*=" img-"] {
-        background-image: url("./img/icons-2x.png");
-        -webkit-background-size: 700px 300px;
-        -moz-background-size: 700px 300px;
-        background-size: 700px 300px;
-    }
+    background-image: url("./img/icons-2x.png");
+    background-size: 700px 300px;
 }
 
 [class^="icon-"],
