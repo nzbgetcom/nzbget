@@ -329,10 +329,11 @@ bool NntpComponent::FinishArticle(LeaseState& lease, Member member)
 			}
 			const size_t failedServers = member.pending.task.failedServers.size();
 			next = m_dispatcher.Settle(member.pending.task, serverId, member.outcome, SteadyNowSeconds());
-			// The session failed too often before the server answered for this article, so the server is given up for
-			// it. That is a failed attempt like any other.
-			givenUp = member.outcome == Outcome::ServerFault && member.pending.task.failedServers.size() > failedServers;
+			// The server dropped the session too often for this article, so it is given up for it. That is a failed
+			// attempt like any other.
+			givenUp = member.outcome == Outcome::SessionDropped && member.pending.task.failedServers.size() > failedServers;
 			const bool answered = member.outcome != Outcome::NotAttempted && member.outcome != Outcome::ServerFault &&
+								  member.outcome != Outcome::SessionDropped &&
 								  member.outcome != Outcome::ConnectionLimited;
 			if ((answered || givenUp) && !member.report.IsCanceled())
 			{
@@ -347,15 +348,15 @@ bool NntpComponent::FinishArticle(LeaseState& lease, Member member)
 
 		if (givenUp && !canceled)
 		{
-			detail("Article %s @ %s: the connection failed too often before an answer, the server is not asked again for it",
-				   member.pending.job.messageId.c_str(), lease.connect.name.c_str());
+			detail("Article %s @ %s: the server dropped the connection %i times and is not asked again for it",
+				   member.pending.job.messageId.c_str(), lease.connect.name.c_str(), MAX_SESSION_DROPS);
 		}
 		const bool publishes = next == Step::Finished || next == Step::Failed || canceled;
 		if (!publishes)
 		{
-			// After a fault the other articles go first. If this article is the reason, it must not take every new
-			// session, and their answers show that the server works.
-			Requeue(std::move(member.pending), member.outcome == Outcome::ServerFault);
+			// After a dropped session the other articles go first: if this article is the reason, it must not take
+			// every new session.
+			Requeue(std::move(member.pending), member.outcome == Outcome::SessionDropped);
 			return true;
 		}
 		if (next == Step::Failed && !canceled)

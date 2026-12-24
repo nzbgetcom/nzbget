@@ -436,7 +436,6 @@ struct DownloadFixture : NntpFixture
 		config.sinkFactory = NullSinks();
 		config.articleRetries = 1;
 		config.retryInterval = retryInterval;
-		config.outagePatience = 0;
 		config.onServerBytes = [this](int, size_t bytes) { received += bytes; };
 		config.servers = std::move(servers);
 		async::ExecutorPool downloadControl{1};
@@ -547,6 +546,26 @@ BOOST_FIXTURE_TEST_CASE(NntpComponent_ArticleThatAlwaysDropsTheOnlySessionFails,
 	BOOST_REQUIRE_EQUAL(results.size(), 1U);
 	BOOST_CHECK(results[0].report.outcome == nntp::ArticleOutcome::Failed);
 	BOOST_CHECK_EQUAL(Attempts(results[0]), "1- ");
+}
+
+// The only server is logged in but does not serve anything: it answers with a request for credentials or ends the
+// service. That says nothing about the article, so it waits until the server works again.
+BOOST_FIXTURE_TEST_CASE(NntpComponent_ServerThatDoesNotServeKeepsTheArticleWaiting, DownloadFixture)
+{
+	for (const char* refusal : {"400 service discontinued\r\n", "480 authentication required\r\n"})
+	{
+		ScriptedServer server([refusal](int session, std::string_view)
+			{ return session < 2 * nntp::MAX_SESSION_DROPS ? Reply{refusal} : Article(); });
+
+		const auto results = Download({Plain(1, server.Port())}, {Job(1, "a@x")});
+
+		BOOST_TEST_CONTEXT("refusal: " << refusal)
+		{
+			BOOST_REQUIRE_EQUAL(results.size(), 1U);
+			BOOST_CHECK(results[0].report.outcome == nntp::ArticleOutcome::Ok);
+			BOOST_CHECK_EQUAL(Attempts(results[0]), "1+ ");
+		}
+	}
 }
 
 BOOST_FIXTURE_TEST_CASE(NntpComponent_DropInsideTheArticleIsStillCharged, DownloadFixture)

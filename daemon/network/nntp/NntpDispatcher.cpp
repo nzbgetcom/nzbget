@@ -27,8 +27,8 @@
 namespace network::nntp
 {
 
-NntpDispatcher::NntpDispatcher(int64_t retryInterval, int articleRetries, int64_t outagePatience)
-	: m_gate(retryInterval), m_articleRetries(std::max(articleRetries, 1)), m_outagePatience(outagePatience)
+NntpDispatcher::NntpDispatcher(int64_t retryInterval, int articleRetries)
+	: m_gate(retryInterval), m_articleRetries(std::max(articleRetries, 1))
 {
 }
 
@@ -283,13 +283,6 @@ Step NntpDispatcher::Settle(ArticleTask& task, int serverId, Outcome outcome, in
 		return Step::Retry;
 	}
 
-	// These outcomes need an answer of the server for the article, so the server works.
-	if (outcome == Outcome::Finished || outcome == Outcome::NotFound || outcome == Outcome::Rejected ||
-		outcome == Outcome::Failed)
-	{
-		m_lastAnswer[serverId] = ++m_answerCount;
-	}
-
 	if (outcome == Outcome::Finished)
 	{
 		return Step::Finished;
@@ -306,11 +299,16 @@ Step NntpDispatcher::Settle(ArticleTask& task, int serverId, Outcome outcome, in
 	}
 	if (outcome == Outcome::ServerFault)
 	{
+		return task.desiredServerId ? Step::Failed : Step::Continue;
+	}
+	// Counted per article, not per server: servers of one level may take turns, and the article must come to an end.
+	if (outcome == Outcome::SessionDropped)
+	{
 		if (task.desiredServerId)
 		{
 			return Step::Failed;
 		}
-		if (!TooManyFaults(task, serverId, now))
+		if (++task.sessionDrops < MAX_SESSION_DROPS)
 		{
 			return Step::Continue;
 		}
@@ -364,43 +362,10 @@ bool NntpDispatcher::Admits(const ArticleTask& task) const
 	return !(m_admission.paused && !task.force) && !(m_admission.tempPaused && !task.extraPriority);
 }
 
-bool NntpDispatcher::TooManyFaults(ArticleTask& task, int serverId, int64_t now)
-{
-	const auto answered = m_lastAnswer.find(serverId);
-	const bool works = answered != m_lastAnswer.end() && answered->second > task.answersAtLastFault;
-	task.answersAtLastFault = m_answerCount;
-	if (task.serverFaults == 0)
-	{
-		task.firstFaultAt = now;
-	}
-	task.serverFaults++;
-	task.faultsOfWorkingServer += works ? 1 : 0;
-
-	if (task.serverFaults < MAX_SERVER_FAULTS)
-	{
-		return false;
-	}
-	return task.faultsOfWorkingServer >= MAX_SERVER_FAULTS || HasOtherServer(task, serverId, now) ||
-		now - task.firstFaultAt >= m_outagePatience;
-}
-
-bool NntpDispatcher::HasOtherServer(const ArticleTask& task, int serverId, int64_t now) const
-{
-	std::vector<int> failedServers = task.failedServers;
-	failedServers.push_back(serverId);
-	RouteQuery query;
-	query.now = now;
-	query.fileTime = task.fileTime;
-	query.failedServerIds = failedServers;
-	return DecideRoute(m_servers, m_gate, query).outcome != RouteOutcome::Exhausted;
-}
-
 bool NntpDispatcher::FailServer(ArticleTask& task, int serverId, int64_t now)
 {
 	task.failedServers.push_back(serverId);
-	// The next server starts with a clean count.
-	task.serverFaults = 0;
-	task.faultsOfWorkingServer = 0;
+	task.sessionDrops = 0; // the next server starts with a clean count
 	RouteQuery query;
 	query.now = now;
 	query.fileTime = task.fileTime;

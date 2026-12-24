@@ -43,8 +43,11 @@ enum class Outcome
 	Disconnected, // session broke or could not be established; a failed dial is reported through DialFailed
 	NotAttempted, // not executed by the server (not sent, or refused as a pipelined command); no attempt is counted;
 				  // only for Settle()
-	ServerFault,	  // the session failed before the article started: not charged until the server is given up
-					  // for it, see MAX_SERVER_FAULTS; a desired-server article fails; only for Settle()
+	ServerFault,	  // the session failed before the article started: not charged, a desired-server article fails;
+					  // only for Settle()
+	SessionDropped,	  // the server was logged in, but dropped the connection or did not answer when it was asked for
+					  // this article: not charged up to MAX_SESSION_DROPS, then the server is given up for the
+					  // article; a desired-server article fails; only for Settle()
 	ConnectionLimited, // the server refused the session at the account's connection limit: not charged, up to
 					   // MAX_LIMIT_REFUSALS in a row per article; only for Settle()
 };
@@ -53,16 +56,11 @@ enum class Outcome
 // server that always answers it must not requeue the article forever.
 inline constexpr int MAX_LIMIT_REFUSALS = 3;
 
-// Server faults an article may get before the server is not asked again for it. A fault is normally the server's
-// problem and not the article's. But some articles always make a server drop the connection or never answer: without
-// a limit such an article is requested forever, its download never ends, and no other server is asked for it.
-//
-// This number is enough if the article is likely the reason, because the server answered for other articles before
-// each of these faults, or if giving up costs nothing, because another server can still be asked.
-inline constexpr int MAX_SERVER_FAULTS = 3;
-// Otherwise it may be an outage of the only server. Then the article is given up only if its first fault is this
-// many seconds ago, so a shorter outage does not fail any article.
-inline constexpr int64_t OUTAGE_PATIENCE = 300;
+// Dropped sessions an article may cause before the server is not asked again for it. Some articles always make a server
+// drop the connection or never answer: without a limit such an article is requested forever, its download never ends,
+// and no other server is asked for it. A server that cannot be reached or refuses the login is not counted, so an outage
+// does not fail any article.
+inline constexpr int MAX_SESSION_DROPS = 3;
 
 /// Next action for an article. Continue after Release means: acquire again.
 enum class Step
@@ -103,10 +101,7 @@ struct ArticleTask
 	int wantServerId{0}; // 0 = any server of the level
 	int remainedRetries{0};
 	int limitRefusals{0}; // consecutive ConnectionLimited answers for this article; any other outcome resets it
-	int serverFaults{0};		// ServerFault outcomes since the last server was given up; see MAX_SERVER_FAULTS
-	int64_t firstFaultAt{0};	// time of the first of them, in seconds
-	int faultsOfWorkingServer{0}; // those of them where the server had answered since the fault before
-	uint64_t answersAtLastFault{0}; // value of NntpDispatcher::m_answerCount at the last fault
+	int sessionDrops{0}; // SessionDropped outcomes since the last server was given up; see MAX_SESSION_DROPS
 	bool force{false};
 	bool extraPriority{false};
 	// Kept when Acquire restarts the task on a new server list, as fileId is.
@@ -118,8 +113,7 @@ struct ArticleTask
 class NntpDispatcher
 {
 public:
-	/// outagePatience: see OUTAGE_PATIENCE; a parameter for tests.
-	NntpDispatcher(int64_t retryInterval, int articleRetries, int64_t outagePatience = OUTAGE_PATIENCE);
+	NntpDispatcher(int64_t retryInterval, int articleRetries);
 
 	/// Replaces the snapshot and starts a new config generation; tasks of older generations get Step::Retry.
 	void SetServers(std::vector<ServerView> servers);
@@ -178,10 +172,6 @@ private:
 	bool Admitted(const ArticleTask& task) const;
 	// Adds the server to the article's failed list and returns false when no route remains.
 	bool FailServer(ArticleTask& task, int serverId, int64_t now);
-	// Counts a fault before the article started. True when the server is to be given up for this article.
-	bool TooManyFaults(ArticleTask& task, int serverId, int64_t now);
-	// True if another server than serverId may still be asked for the article, now or later.
-	bool HasOtherServer(const ArticleTask& task, int serverId, int64_t now) const;
 	ServerView* Find(int serverId);
 	// The requested server while it is still active or quota-blocked; null when it no longer constrains the task.
 	const ServerView* EffectiveWant(const ArticleTask& task) const;
@@ -189,14 +179,9 @@ private:
 	std::vector<ServerView> m_servers;
 	/// Leases in flight per server id. Kept apart from the snapshot: a snapshot that sets connections to 0 (quota) must not lose them.
 	std::map<int, int> m_busy;
-	/// Counts all answers for articles, and per server id its value at the last answer. Comparing them tells whether a
-	/// server has answered since some earlier moment, without looking at the clock.
-	uint64_t m_answerCount{0};
-	std::map<int, uint64_t> m_lastAnswer;
 	std::vector<size_t> m_candidates;
 	ServerGate m_gate;
 	int m_articleRetries;
-	int64_t m_outagePatience;
 	int m_generation{0};
 	Admission m_admission;
 	std::mt19937 m_random{std::random_device{}()};

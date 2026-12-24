@@ -74,7 +74,6 @@ struct NntpComponentConfig
 	// Every byte received from a server, whatever becomes of the article: the basis of volumes and quotas.
 	std::function<void(int serverId, size_t bytes)> onServerBytes;
 	int64_t retryInterval{60}; // seconds a server stays blocked after a failed connect
-	int64_t outagePatience{OUTAGE_PATIENCE}; // seconds; see OUTAGE_PATIENCE, changed by tests only
 	// A connection that has served no article for this long is closed; see Complete().
 	std::chrono::milliseconds idleHold{std::chrono::seconds{30}};
 	// An idle session older than this is probed with DATE before an article is handed to it; zero probes every reuse.

@@ -183,6 +183,12 @@ Awaitable<bool> ArticleAttempt::OpenSession(LeaseState& lease, bool& reused)
 	co_return true;
 }
 
+// The session was open and logged in before the article was claimed, so a drop may be the article's fault.
+static Outcome FaultOutcome(Error error) noexcept
+{
+	return IsSessionDrop(error) ? Outcome::SessionDropped : Outcome::ServerFault;
+}
+
 // The file's groups are tried in order until the server has one; without any of them it has none of the articles.
 // GROUP is a command of its own: once it is sent, the BODY behind it is no longer the session's first command. False
 // when no group could be selected and the claimed article is decided.
@@ -225,7 +231,7 @@ Awaitable<bool> ArticleAttempt::JoinGroup(LeaseState& lease, bool reused, bool& 
 	}
 	else if (IsServerFault(joined.error))
 	{
-		DecideUndecided(lease.members, Outcome::ServerFault, ReportOf(ArticleOutcome::Failed, joined.error));
+		DecideUndecided(lease.members, FaultOutcome(joined.error), ReportOf(ArticleOutcome::Failed, joined.error));
 		m_host.ServerFailed(lease, joined.error, {});
 	}
 	else
@@ -340,7 +346,7 @@ void ArticleAttempt::DecideRemaining(LeaseState& lease, const FetchResult& fetch
 	else if (fetched.serverFault)
 	{
 		undecided.outcome = ArticleOutcome::Failed;
-		DecideUndecided(lease.members, Outcome::ServerFault, undecided);
+		DecideUndecided(lease.members, FaultOutcome(fetched.error), undecided);
 		m_host.ServerFailed(lease, fetched.error, fetched.reply);
 	}
 	else
