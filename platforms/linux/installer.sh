@@ -307,19 +307,12 @@ ConfigureLinux()
             TOTALFREE=0
         fi
         if test $TOTALFREE -gt 250000 -o $MEMFREE -gt 250000 -o $MEMCACHED -gt 250000; then
-            Info "  Activating article cache (ArticleCache=100)"
-            sed 's:^ArticleCache=.*:ArticleCache=100:' -i nzbget.conf
-            Info "  Increasing write buffer (WriteBuffer=1024)"
-            sed 's:^WriteBuffer=.*:WriteBuffer=1024:' -i nzbget.conf
             Info "  Increasing par repair buffer (ParBuffer=100)"
             sed 's:^ParBuffer=.*:ParBuffer=100:' -i nzbget.conf
             Info "  Activating direct rename (DirectRename=yes)"
             sed 's:^DirectRename=.*:DirectRename=yes:' -i nzbget.conf
             Info "  Activating direct unpack (DirectUnpack=yes)"
             sed 's:^DirectUnpack=.*:DirectUnpack=yes:' -i nzbget.conf
-        elif test $TOTALFREE -gt 25000 -o $MEMFREE -gt 25000 -o $MEMCACHED -gt 25000; then
-            Info "  Increasing write buffer (WriteBuffer=256)"
-            sed 's:^WriteBuffer=.*:WriteBuffer=256:' -i nzbget.conf
         fi
     fi
 

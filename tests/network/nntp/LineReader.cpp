@@ -216,31 +216,6 @@ BOOST_AUTO_TEST_CASE(LineReader_ReadLineSplitAcrossReads)
 	BOOST_CHECK(View(buffer) == "next\r\n");
 }
 
-BOOST_AUTO_TEST_CASE(LineReader_ReadLineReportsWhetherItWaited)
-{
-	asio::io_context ctx;
-	ChunkedTransport transport({"one\r\ntwo\r\n"});
-	ReadBuffer buffer;
-
-	auto first = RunBlocking(ctx, ReadLine(transport, buffer, 64));
-	BOOST_REQUIRE(first);
-	BOOST_CHECK(first.value().line == "one");
-	BOOST_CHECK(first.value().waited);
-
-	auto second = RunBlocking(ctx, ReadLine(transport, buffer, 64));
-	BOOST_REQUIRE(second);
-	BOOST_CHECK(second.value().line == "two");
-	BOOST_CHECK(!second.value().waited);
-
-	// Bytes already waiting in transport storage do not make the line an idle wait.
-	ChunkedTransport ready({"three\r\n"}, true);
-	ReadBuffer readyBuffer;
-	auto third = RunBlocking(ctx, ReadLine(ready, readyBuffer, 64));
-	BOOST_REQUIRE(third);
-	BOOST_CHECK(third.value().line == "three");
-	BOOST_CHECK(!third.value().waited);
-}
-
 BOOST_AUTO_TEST_CASE(LineReader_RejectsTransportReadBeyondOfferedSpace)
 {
 	asio::io_context ctx;

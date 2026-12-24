@@ -33,7 +33,7 @@ namespace network
 
 /**
  * Short-lived host:port to endpoints cache. Callers await every call; the implementation keeps its
- * state on its own strand. A cached failure is empty Endpoints.
+ * state on its own executor. A cached failure is empty Endpoints.
  */
 class EndpointCache
 {

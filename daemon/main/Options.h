@@ -74,7 +74,6 @@ public:
 	static constexpr std::string_view CERTCHECK = "CertCheck";
 	static constexpr std::string_view AUTHORIZEDIP = "AuthorizedIP";
 	static constexpr std::string_view ARTICLETIMEOUT = "ArticleTimeout";
-	static constexpr std::string_view ARTICLEREADCHUNKSIZE = "ArticleReadChunkSize";
 	static constexpr std::string_view URLTIMEOUT = "UrlTimeout";
 	static constexpr std::string_view REMOTETIMEOUT = "RemoteTimeout";
 	static constexpr std::string_view FLUSHQUEUE = "FlushQueue";
@@ -149,6 +148,8 @@ public:
 	static constexpr std::string_view TIMECORRECTION = "TimeCorrection";
 	static constexpr std::string_view PROPAGATIONDELAY = "PropagationDelay";
 	static constexpr std::string_view ARTICLECACHE = "ArticleCache";
+	static constexpr std::string_view NETWORKTHREADS = "NetworkThreads";
+	static constexpr std::string_view DISKTHREADS = "DiskThreads";
 	static constexpr std::string_view EVENTINTERVAL = "EventInterval";
 	static constexpr std::string_view SHELLOVERRIDE = "ShellOverride";
 	static constexpr std::string_view MONTHLYQUOTA = "MonthlyQuota";
@@ -186,6 +187,7 @@ public:
 	static constexpr std::string_view SAVEQUEUE = "SaveQueue";
 	static constexpr std::string_view RELOADQUEUE = "ReloadQueue";
 	static constexpr std::string_view TERMINATETIMEOUT = "TerminateTimeout";
+	static constexpr std::string_view ARTICLEREADCHUNKSIZE = "ArticleReadChunkSize";
 	static constexpr std::string_view ACCURATERATE = "AccurateRate";
 	static constexpr std::string_view CREATEBROKENLOG = "CreateBrokenLog";
 	static constexpr std::string_view BROKENLOG = "BrokenLog";
@@ -350,11 +352,10 @@ public:
 	class Extender
 	{
 	public:
-		virtual void AddNewsServer(int id, bool active, const char* name, const char* host,
-			int port, int ipVersion, const char* user, const char* pass, bool joinGroup,
-			bool tls, const char* cipher, int maxConnections, int retention,
-			int level, int group, bool optional, unsigned int certVerificationfLevel,
-			int quota = 0) = 0;
+		virtual void AddNewsServer(int id, bool active, const char* name, const char* host, int port, int ipVersion,
+								   int pipelineMode, const char* user, const char* pass, bool joinGroup, bool tls,
+								   const char* cipher, int maxConnections, int retention, int level, int group,
+								   bool optional, unsigned int certVerificationfLevel, int quota = 0) = 0;
 		virtual ~Extender();
 		virtual void AddFeed(
 			int id,
@@ -416,7 +417,6 @@ public:
 	EMessageTarget GetDebugTarget() const { return m_debugTarget; }
 	EMessageTarget GetDetailTarget() const { return m_detailTarget; }
 	int GetArticleTimeout() const { return m_articleTimeout; }
-	int GetArticleReadChunkSize() const { return m_articleReadChunkSize; }
 	int GetUrlTimeout() const { return m_urlTimeout; }
 	int GetRemoteTimeout() const { return m_remoteTimeout; }
 	bool GetRawArticle() const { return m_rawArticle; }
@@ -505,6 +505,8 @@ public:
 	int GetTimeCorrection() const { return m_timeCorrection; }
 	int GetPropagationDelay() const { return m_propagationDelay; }
 	int GetArticleCache() const { return m_articleCache; }
+	int GetNetworkThreads() const { return m_networkThreads; }
+	int GetDiskThreads() const { return m_diskThreads; }
 	int GetEventInterval() const { return m_eventInterval; }
 	const std::string& GetShellOverride() const { return m_shellOverride; }
 	int GetMonthlyQuota() const { return m_monthlyQuota; }
@@ -605,7 +607,6 @@ private:
 	bool m_nzbLog = false;
 	bool m_systemHealthCheck = true;
 	int m_articleTimeout = 0;
-	int m_articleReadChunkSize = 4;
 	int m_urlTimeout = 0;
 	int m_remoteTimeout = 0;
 	bool m_appendCategoryDir = false;
@@ -692,6 +693,8 @@ private:
 	int m_timeCorrection = 0;
 	int m_propagationDelay = 0;
 	int m_articleCache = 0;
+	int m_networkThreads = 0;
+	int m_diskThreads = 0;
 	int m_eventInterval = 0;
 	std::string m_shellOverride;
 	int m_monthlyQuota = 0;
@@ -722,6 +725,8 @@ private:
 	void CheckOptions();
 	int ParseEnumValue(const char* OptName, int argc, const char* argn[], const int argv[]);
 	int ParseIntValue(const char* OptName, int base);
+	// Pool sizes are clamped to 0..MAX_POOL_THREADS with a config error, so a negative count cannot become a huge pool.
+	void ClampPoolThreads(std::string_view optName, int& threads);
 	FeedInfo::CategorySource ParseCategorySource(const char* value);
 	OptEntry* FindOption(const char* optname);
 	const char* GetOption(const char* optname);

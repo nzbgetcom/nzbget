@@ -23,10 +23,10 @@
 #ifndef REMOTECLIENT_H
 #define REMOTECLIENT_H
 
-#include "Options.h"
-#include "MessageBase.h"
-#include "Connection.h"
 #include "DownloadInfo.h"
+#include "Connection.h"
+#include "MessageBase.h"
+#include "Options.h"
 
 class RemoteClient
 {

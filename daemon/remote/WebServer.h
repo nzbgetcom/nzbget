@@ -22,9 +22,9 @@
 #ifndef WEBSERVER_H
 #define WEBSERVER_H
 
-#include <string>
-#include "NString.h"
 #include "Connection.h"
+#include "NString.h"
+#include <string>
 
 inline constexpr int TOKEN_SIZE = 48 + 1;
 

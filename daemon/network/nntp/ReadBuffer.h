@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <cstring>
 #include <span>
+#include <utility>
 
 namespace network::nntp
 {
@@ -66,7 +67,14 @@ public:
 		return {m_data.data() + m_end, CAPACITY - m_end};
 	}
 
-	void Commit(size_t count) noexcept { m_end += std::min(count, CAPACITY - m_end); }
+	void Commit(size_t count) noexcept
+	{
+		const size_t added = std::min(count, CAPACITY - m_end);
+		m_end += added;
+		m_received += added;
+	}
+	/// Bytes committed since the last call.
+	size_t TakeReceived() noexcept { return std::exchange(m_received, 0); }
 
 	/// Output space for a decoder: it starts after the staged bytes and runs to end, so it overlaps Pending().
 	/// A decoder may write only behind the input it consumes.
@@ -93,6 +101,7 @@ private:
 	size_t m_begin{0};
 	size_t m_end{0};
 	size_t m_stagedEnd{0};
+	size_t m_received{0};
 };
 
 } // namespace network::nntp

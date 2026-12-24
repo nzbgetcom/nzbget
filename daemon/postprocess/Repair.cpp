@@ -223,10 +223,11 @@ void RepairController::Stop()
 
 #ifndef DISABLE_PARCHECK
 
-void RepairController::StartJob(PostInfo* postInfo)
+void RepairController::StartJob(PostInfo* postInfo, OrderListener onOrderChanged)
 {
 	RepairController* repairController = new RepairController();
 	repairController->m_postInfo = postInfo;
+	repairController->m_onOrderChanged = std::move(onOrderChanged);
 	repairController->SetAutoDestroy(false);
 
 	postInfo->SetPostThread(repairController);
@@ -422,6 +423,10 @@ bool RepairController::RequestMorePars(NzbInfo* nzbInfo, const char* parFilename
 				blockInfo.m_fileInfo->SetPaused(false);
 				blockInfo.m_fileInfo->SetExtraPriority(true);
 			}
+		}
+		if (m_onOrderChanged)
+		{
+			m_onOrderChanged(downloadQueue);
 		}
 	}
 

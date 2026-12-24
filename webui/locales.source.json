@@ -1534,6 +1534,10 @@
     "message": "Unpack",
     "description": "Configuration section name for settings related to unpacking archived files (e.g., RAR, ZIP)."
   },
+  "config_section_performance": {
+    "message": "Performance",
+    "description": "Configuration section title for the thread count options."
+  },
   "config_section_extension_scripts": {
     "message": "Extension Scripts",
     "description": "Configuration section title for managing user-added scripts (Python, Bash, etc.) that extend the app's functionality. Use terms for 'Add-on','Plugin' or 'Extension'. Avoid terms meaning 'File extensions' (like .txt) or 'Movie screenplays'."
@@ -3718,6 +3722,10 @@
     "message": "Directory to store intermediate files.\n\nIf this option is set (not empty) the files are downloaded into\nthis directory first. After successful download of nzb-file (possibly\nafter par-repair) the files are moved to destination directory\n(option <DestDir>). If download or unpack fail the files remain in\nintermediate directory.\n\nUsing of intermediate directory can significantly improve unpack\nperformance if you can put intermediate directory (option <InterDir>)\nand destination directory (option <DestDir>) on separate physical\nhard drives.\n\nNOTE: If the option <InterDir> is set to empty value the downloaded\nfiles are put directly to destination directory (option <DestDir>).",
     "description": "Description for the option InterDir DO NOT translate option names enclosed in angle brackets (e.g., <OptionName>). DO NOT translate the exact uppercase keywords (NOTE:, WARNING:, INFO:, INFO FOR DEVELOPERS:, MORE INFO:) as they are used to render UI badges."
   },
+  "config_desc_nzbdir": {
+    "message": "Directory for incoming nzb-files.\n\nIf a new nzb-file is added to queue via web-interface or RPC-API, it\nis saved into this directory and then processed by extension\nscripts (option <Extensions>).\n\nThis directory is also monitored for new nzb-files and compressed archives\n(zip, rar, 7z, tar, gz, etc.). See options <NzbDirArchiveScan> and <NzbDirArchiveAction>.\n\nThe directory can have sub-directories. A file queued from a subdirectory\nis automatically assigned to the category matching the sub-directory name.",
+    "description": "Description for the option NzbDir DO NOT translate option names enclosed in angle brackets (e.g., <OptionName>)."
+  },
   "config_desc_queuedir": {
     "message": "Directory to store program state.\n\nThis directory is used to save download queue, history, information\nabout fetched RSS feeds, statistics, etc.",
     "description": "Description for the option QueueDir"
@@ -3806,6 +3814,10 @@
     "message": "Maximum number of simultaneous connections to this server.",
     "description": "Description for the option Server1.Connections"
   },
+  "config_desc_server_mode": {
+    "message": "NNTP command pipelining mode.\n\n Auto       - Sends multiple article requests ahead on each connection,\n              adapting the pipeline depth to the server's response time\n              and transfer rate. If the server rejects pipelining\n              persistently, the server is limited to one request at a time\n              until the configuration is reloaded.\n\n Pipelined  - Uses the same adaptive pipelining behavior as Auto. If the\n              server rejects pipelining persistently, the server is\n              blocked for a short time.\n\n Sequential - Disables pipelining and waits for each response before\n              sending the next command.",
+    "description": "Description for the option Server1.Mode DO NOT translate configuration option values (Auto, Pipelined, Sequential) as they are fixed configuration values."
+  },
   "config_desc_server_retention": {
     "message": "Server retention time.\n\nHow long the articles are stored on the news server. The articles\nwhose age exceed the defined server retention time are not tried on\nthis news server, the articles are instead considered failed on this\nnews server.\n\nValue \"0\" disables retention check.",
     "description": "Description for the option Server1.Retention DO NOT translate technical values enclosed in quotes. If 'News server' sounds like 'Newspaper' in your language, use 'Usenet server'."
@@ -3813,10 +3825,6 @@
   "config_desc_server_quota": {
     "message": "Download quota for this news server.\n\nUseful for block accounts with a fixed data allowance. When the server's\ndownloaded volume reaches this limit, the server is automatically stopped\nfrom being used until its volume counter is reset (in the Statistics tab\nor Status dialog) or the quota is increased.\n\nValue \"0\" disables quota check.",
     "description": "Description for the option Server1.Quota DO NOT translate technical values enclosed in quotes. If 'News server' sounds like 'Newspaper' in your language, use 'Usenet server'."
-  },
-  "stat_quota": {
-    "message": "Quota",
-    "description": "Table row header in server statistics for server download quota usage"
   },
   "config_desc_server_certverification": {
     "message": "Certificate verification level.\n\nNone - NO certificate signing check, NO certificate hostname check\n\nMinimal - certificate signing check, NO certificate hostname check\n\nStrict - certificate signing check, certificate hostname check",
@@ -3954,6 +3962,10 @@
     "message": "Where to retrieve the category information for a download.\n\n Auto     - Try to retrieve the category from the NZB file first. If not found,\n              try the feed file.\n NzbFile  - Always retrieve the category from the NZB file. If not found, the\n              category is left empty.\n FeedFile - Always retrieve the category from the feed file. If not found, the\n              category is left empty.\n NOTE: This option works only when filters did not set a category and the <Feed1.Category> option is empty.",
     "description": "Description for the option Feed1.CategorySource DO NOT translate option names enclosed in angle brackets (e.g., <OptionName>). DO NOT translate the exact uppercase keywords (NOTE:, WARNING:, INFO:, INFO FOR DEVELOPERS:, MORE INFO:) as they are used to render UI badges. DO NOT translate configuration option values (Auto, FeedFile, NzbFile) as they are fixed configuration values."
   },
+  "config_desc_feed_certverification": {
+    "message": "Certificate verification level.\n\nNone - NO certificate signing check, NO certificate hostname check\n\nMinimal - certificate signing check, NO certificate hostname check\n\nStrict - certificate signing check, certificate hostname check",
+    "description": "Description for the option Feed1.CertVerification DO NOT translate configuration option values (Minimal, None, Strict) as they are fixed configuration values."
+  },
   "config_desc_feed_priority": {
     "message": "Priority for added nzb-files.\n\nPriority can be any integer value. The web-interface however operates\nwith only six predefined priorities: -100 (very low priority), -50\n(low priority), 0 (normal priority, default), 50 (high priority),\n100 (very high priority) and 900 (force priority). Downloads with\npriorities equal to or greater than 900 are downloaded and\npost-processed even if the program is in paused state (force mode).",
     "description": "Description for the option Feed1.Priority"
@@ -4014,6 +4026,10 @@
     "message": "How to name downloaded files.\n\n Article - use file names stored in article metadata;\n Nzb     - use file names as defined in nzb-file;\n Auto    - prefer names from article metadata; for obfuscated files use\n           names from nzb-file.\n\nNOTE: This option sets the naming convention for files listed in nzb. It has no\neffect on files extracted from archives.",
     "description": "Description for the option FileNaming DO NOT translate the exact uppercase keywords (NOTE:, WARNING:, INFO:, INFO FOR DEVELOPERS:, MORE INFO:) as they are used to render UI badges. DO NOT translate configuration option values (Article, Auto, Nzb) as they are fixed configuration values."
   },
+  "config_desc_postdownloadrename": {
+    "message": "Rename downloaded non-archive files if obfuscated.\n\nRenames downloaded non-archive obfuscated files (such as standalone video)\nusing the NZB name or metadata.",
+    "description": "Description for the option PostDownloadRename"
+  },
   "config_desc_renameafterunpack": {
     "message": "Rename downloaded files after unpack.\n\nRenames extracted obfuscated files using the NZB name or metadata.",
     "description": "Description for the option RenameAfterUnpack"
@@ -4065,10 +4081,6 @@
   "config_desc_articletimeout": {
     "message": "Connection timeout for article downloading.",
     "description": "Description for the option ArticleTimeout"
-  },
-  "config_desc_articlereadchunksize": {
-    "message": "Chunk size when reading data from the news server.",
-    "description": "Description for the option ArticleReadChunkSize If 'News server' sounds like 'Newspaper' in your language, use 'Usenet server'."
   },
   "config_desc_urlretries": {
     "message": "Number of download attempts for URL fetching.\n\nIf fetching of nzb-file via URL or fetching of RSS feed fails another\nattempt is made after the retry interval (option <UrlInterval>).",
@@ -4222,10 +4234,6 @@
     "message": "Memory limit for par-repair buffer.\n\nSet the amount of RAM that the par-checker may use during repair. Having\nthe buffer as big as the total size of all damaged blocks allows for\nthe optimal repair speed. The option sets the maximum buffer size, the\nallocated buffer can be smaller.\n\nIf you have a lot of RAM set the option to few hundreds (MB) for the\nbest repair performance.",
     "description": "Description for the option ParBuffer"
   },
-  "config_desc_parthreads": {
-    "message": "Number of threads to use during par-repair.\n\nOn multi-core CPUs for the best speed set the option to the number of\nlogical cores (physical cores + hyper-threading units). If you want\nto utilize the CPU to 100% you may need to add one or two additional threads\nto compensate for wait intervals used for thread synchronization.\n\nOn single-core CPUs use only one thread.\n\nSet to '0' to automatically use all available CPU cores (may not\nwork on old or exotic platforms).",
-    "description": "Description for the option ParThreads"
-  },
   "config_desc_parignoreext": {
     "message": "Files to ignore during par-check.\n\nList of file extensions, file names or file masks to ignore by\npar-rename and par-check. The entries must be separated with\ncommas.\n\nThe entries must be separated with commas. The entries can be file\nextensions, file names or file masks containing wildcard\ncharacters * and ?.\n\nIf par-rename or par-check detect missing or damaged files they\nwill ignore files matching this option and will not initiate\nrepair. This avoids time costing repair for unimportant files.\n\nExample: .sfv, .nzb, .nfo",
     "description": "Description for the option ParIgnoreExt"
@@ -4302,6 +4310,18 @@
     "message": "Path to file containing unpack passwords.\n\nIf the option is set the program will try all passwords from the file\nwhen unpacking the archives. The file must be a text file containing\none password per line.\n\nIf an nzb-file has a defined password (in the post-processing settings)\nthen the password-file is not used for that nzb-file.\n\nNOTE: Trying multiple passwords is a time consuming task. Whenever possible\npasswords should be set per nzb-file in their post-processing settings.",
     "description": "Description for the option UnpackPassFile DO NOT translate the exact uppercase keywords (NOTE:, WARNING:, INFO:, INFO FOR DEVELOPERS:, MORE INFO:) as they are used to render UI badges."
   },
+  "config_desc_networkthreads": {
+    "message": "Number of threads for network I/O.\n\n0 - automatic: the CPU cores left after the disk threads,\n    capped at the number of active server connections (at least 2).\nN - use N threads. Automatic disk threads then take the remaining cores.",
+    "description": "Description for the option NetworkThreads"
+  },
+  "config_desc_diskthreads": {
+    "message": "Number of threads for disk I/O.\n\n0 - automatic: a quarter of the CPU cores (at least 2 on 4+ cores),\n    capped at the number of active server connections.\n1 - for a slow disk: a single hard disk (HDD), USB drive or network\n    share (NAS). Several parallel writes make the disk seek back and forth.\nN - use N threads.",
+    "description": "Description for the option DiskThreads"
+  },
+  "config_desc_parthreads": {
+    "message": "Number of threads to use during par-repair.\n\nOn multi-core CPUs for the best speed set the option to the number of\nlogical cores (physical cores + hyper-threading units). If you want\nto utilize the CPU to 100% you may need to add one or two additional threads\nto compensate for wait intervals used for thread synchronization.\n\nOn single-core CPUs use only one thread.\n\nSet to '0' to automatically use all available CPU cores (may not\nwork on old or exotic platforms).",
+    "description": "Description for the option ParThreads"
+  },
   "config_desc_extensions": {
     "message": "List of active extension scripts for new downloads.\n\nExtension scripts associated with nzb-files are executed before, during\nor after download as defined by script developer.\n\nEach download (nzb-file) has its own list of extension scripts; the list\ncan be viewed and changed in web-interface in download details dialog or\nvia API. Option <Extensions> sets defaults for new downloads; changes\nto option <Extensions> do not affect downloads which are already in queue.\n\nWhen nzb-file is added to queue it can have a category assigned to it. In this\ncase option <CategoryX.Extensions> (if not empty) have precedence and\ndefines the scripts for that nzb-file; consequently global option <Extensions>\nhas no effect for that nzb-file.\n\nCertain extensions work globally for the whole program instead of\nper-nzb basis. Such extensions are activated once and cannot be overriden\nper category or per nzb.\n\nThe scripts in the list must be separated with commas or semicolons. All\nscripts must be stored in directory set by option <ScriptDir> and\npaths relative to <ScriptDir> must be entered here.\n\nExample: Cleanup.sh, Move.sh, EMail.py.\n\nNOTE: The script execution order is controlled by option <ScriptOrder>, not\nby their order in option <Extensions>.\n\nNOTE: For developer documentation visit https://nzbget.com/documentation/extension-scripts/.",
     "description": "Description for the option Extensions DO NOT translate option names enclosed in angle brackets (e.g., <OptionName>). DO NOT translate the exact uppercase keywords (NOTE:, WARNING:, INFO:, INFO FOR DEVELOPERS:, MORE INFO:) as they are used to render UI badges."
@@ -4322,17 +4342,9 @@
     "message": "Minimum interval between queue events.\n\nExtension scripts can opt-in for progress notifcations during\ndownload. For downloads containing many small files the events can\nbe fired way too often increasing load on the system due to script\nexecution.\n\nThis option allows to reduce the number of calls of scripts by\nskipping \"file-downloaded\"-events if the previous call for the same\ndownload (nzb-file) were performed a short time ago (as defined by\nthe option).\n\nValue \"-1\" disables \"file-downloaded\"-events. Scripts are still\nnotified on other events (such as \"nzb-added\" or \"nzb-downloaded\").",
     "description": "Description for the option EventInterval DO NOT translate technical values enclosed in quotes."
   },
-  "config_desc_nzbdir": {
-    "message": "Directory for incoming nzb-files.\n\nIf a new nzb-file is added to queue via web-interface or RPC-API, it\nis saved into this directory and then processed by extension\nscripts (option <Extensions>).\n\nThis directory is also monitored for new nzb-files and compressed archives\n(zip, rar, 7z, tar, gz, etc.). See options <NzbDirArchiveScan> and <NzbDirArchiveAction>.\n\nThe directory can have sub-directories. A file queued from a subdirectory\nis automatically assigned to the category matching the sub-directory name.",
-    "description": "Description for the option NzbDir DO NOT translate option names enclosed in angle brackets (e.g., <OptionName>)."
-  },
-  "config_desc_feed_certverification": {
-    "message": "Certificate verification level.\n\nNone - NO certificate signing check, NO certificate hostname check\n\nMinimal - certificate signing check, NO certificate hostname check\n\nStrict - certificate signing check, certificate hostname check",
-    "description": "Description for the option Feed1.CertVerification DO NOT translate configuration option values (Minimal, None, Strict) as they are fixed configuration values."
-  },
-  "config_desc_postdownloadrename": {
-    "message": "Rename downloaded non-archive files if obfuscated.\n\nRenames downloaded non-archive obfuscated files (such as standalone video)\nusing the NZB name or metadata.",
-    "description": "Description for the option PostDownloadRename"
+  "stat_quota": {
+    "message": "Quota",
+    "description": "Table row header in server statistics for server download quota usage"
   },
   "help_feed_filter_options_def": {
     "message": "Definition of an option: $1name:value$2",

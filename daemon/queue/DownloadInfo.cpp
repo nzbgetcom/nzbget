@@ -308,6 +308,28 @@ int NzbInfo::CalcHealth()
 	return health;
 }
 
+bool NzbInfo::IsUnderDestDir(const char* path)
+{
+	const std::string_view destDir = GetDestDir();
+	const std::string_view file = path;
+	if (destDir.empty() || file.size() <= destDir.size() + 1 || file.substr(0, destDir.size()) != destDir ||
+		file[destDir.size()] != PATH_SEPARATOR)
+	{
+		return false;
+	}
+	return FileSystem::IsSafeRelativePath(file.substr(destDir.size() + 1));
+}
+
+// A file under the destination keeps its subdirectories, so a later move finds it where it is.
+std::string NzbInfo::CompletedFileName(const char* path)
+{
+	if (!IsUnderDestDir(path))
+	{
+		return std::string(FileSystem::BaseFileName(path));
+	}
+	return std::string(std::string_view(path).substr(strlen(GetDestDir()) + 1));
+}
+
 bool NzbInfo::RenameCompletedFile(const char* oldName, const char* newAbsoluteOrRelativePath)
 {
 	if (Util::EmptyStr(oldName) || Util::EmptyStr(newAbsoluteOrRelativePath))

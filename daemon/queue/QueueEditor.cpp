@@ -292,12 +292,55 @@ void QueueEditor::MoveGroup(NzbInfo* nzbInfo, int offset)
 	}
 }
 
+namespace
+{
+
+// Actions that change which waiting article is downloaded next, by order or by pause.
+bool ChangesDownloadOrder(DownloadQueue::EEditAction action)
+{
+	switch (action)
+	{
+		case DownloadQueue::eaFileMoveOffset:
+		case DownloadQueue::eaFileMoveTop:
+		case DownloadQueue::eaFileMoveBottom:
+		case DownloadQueue::eaFilePause:
+		case DownloadQueue::eaFileResume:
+		case DownloadQueue::eaFilePauseAllPars:
+		case DownloadQueue::eaFilePauseExtraPars:
+		case DownloadQueue::eaFileReorder:
+		case DownloadQueue::eaFileSplit:
+		case DownloadQueue::eaGroupMoveOffset:
+		case DownloadQueue::eaGroupMoveTop:
+		case DownloadQueue::eaGroupMoveBottom:
+		case DownloadQueue::eaGroupMoveBefore:
+		case DownloadQueue::eaGroupMoveAfter:
+		case DownloadQueue::eaGroupPause:
+		case DownloadQueue::eaGroupResume:
+		case DownloadQueue::eaGroupPauseAllPars:
+		case DownloadQueue::eaGroupPauseExtraPars:
+		case DownloadQueue::eaGroupSetPriority:
+		case DownloadQueue::eaGroupSort:
+		case DownloadQueue::eaGroupSortFiles:
+		case DownloadQueue::eaGroupMerge:
+			return true;
+		default:
+			return false;
+	}
+}
+
+} // namespace
+
 bool QueueEditor::EditEntry(DownloadQueue* downloadQueue, int ID, DownloadQueue::EEditAction action, const char* args)
 {
 	m_downloadQueue = downloadQueue;
 	IdList cIdList;
 	cIdList.push_back(ID);
-	return InternEditList(nullptr, &cIdList, action, args);
+	bool ok = InternEditList(nullptr, &cIdList, action, args);
+	if (ChangesDownloadOrder(action))
+	{
+		g_QueueCoordinator->WithdrawWaitingArticles(downloadQueue);
+	}
+	return ok;
 }
 
 bool QueueEditor::EditList(DownloadQueue* downloadQueue, IdList* idList, NameList* nameList, DownloadQueue::EMatchMode matchMode,
@@ -325,6 +368,10 @@ bool QueueEditor::EditList(DownloadQueue* downloadQueue, IdList* idList, NameLis
 	}
 
 	ok = ok && (InternEditList(nullptr, idList, action, args) || matchMode == DownloadQueue::mmRegEx);
+	if (ChangesDownloadOrder(action))
+	{
+		g_QueueCoordinator->WithdrawWaitingArticles(downloadQueue);
+	}
 
 	m_downloadQueue->Save();
 
@@ -928,7 +975,7 @@ void QueueEditor::SetNzbCategory(NzbInfo* nzbInfo, const char* category, bool ap
 		}
 	}
 
-	g_QueueCoordinator->SetQueueEntryCategory(m_downloadQueue, nzbInfo, category);
+	g_QueueCoordinator->SetQueueEntryCategory(nzbInfo, category);
 
 	if (!applyParams)
 	{
@@ -997,7 +1044,7 @@ void QueueEditor::SetNzbName(NzbInfo* nzbInfo, const char* name)
 {
 	debug("QueueEditor: renaming '%s' to '%s'", nzbInfo->GetName(), name);
 
-	g_QueueCoordinator->SetQueueEntryName(m_downloadQueue, nzbInfo, name);
+	g_QueueCoordinator->SetQueueEntryName(nzbInfo, name);
 }
 
 bool QueueEditor::MergeGroups(ItemList* itemList)

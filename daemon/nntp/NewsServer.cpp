@@ -3,6 +3,7 @@
  *
  *  Copyright (C) 2004 Sven Henkel <sidddy@users.sourceforge.net>
  *  Copyright (C) 2007-2016 Andrey Prygunkov <hugbug@users.sourceforge.net>
+ *  Copyright (C) 2026 Denis <denis@nzbget.com>
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License as published by
@@ -22,14 +23,28 @@
 #include "nzbget.h"
 #include "NewsServer.h"
 
+#include <algorithm>
+#include <numeric>
+
+size_t CountActiveConnections(const Servers& servers)
+{
+	return std::accumulate(servers.begin(), servers.end(), size_t{0},
+						   [](size_t total, const std::unique_ptr<NewsServer>& server)
+						   {
+							   return server->GetActive() ? total + static_cast<size_t>(std::max(server->GetMaxConnections(), 0))
+														  : total;
+						   });
+}
+
 NewsServer::NewsServer(int id, bool active, const char* name, const char* host, int port, int ipVersion,
-	const char* user, const char* pass, bool joinGroup, bool tls, const char* cipher,
-	int maxConnections, int retention, int level, int group, bool optional, unsigned int certVerificationfLevel,
-	int quota) :
-		m_id(id), m_active(active), m_name(name), m_host(host ? host : ""), m_port(port), m_ipVersion(ipVersion),
-		m_user(user ? user : ""), m_password(pass ? pass : ""), m_joinGroup(joinGroup), m_tls(tls),
-		m_cipher(cipher ? cipher : ""), m_maxConnections(maxConnections), m_retention(retention), m_quota(quota),
-		m_level(level), m_normLevel(level), m_group(group), m_optional(optional), m_certVerificationfLevel(certVerificationfLevel)
+					   int pipelineMode, const char* user, const char* pass, bool joinGroup, bool tls,
+					   const char* cipher, int maxConnections, int retention, int level, int group, bool optional,
+					   unsigned int certVerificationfLevel, int quota)
+	: m_id(id), m_active(active), m_name(name), m_host(host ? host : ""), m_port(port), m_ipVersion(ipVersion),
+	  m_pipelineMode(pipelineMode), m_user(user ? user : ""), m_password(pass ? pass : ""), m_joinGroup(joinGroup),
+	  m_tls(tls), m_cipher(cipher ? cipher : ""), m_maxConnections(maxConnections), m_retention(retention),
+	  m_quota(quota), m_level(level), m_normLevel(level), m_group(group), m_optional(optional),
+	  m_certVerificationfLevel(certVerificationfLevel)
 {
 	if (m_name.Empty())
 	{

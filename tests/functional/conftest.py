@@ -186,10 +186,13 @@ class Nzbget:
 		hist = self.wait_nzb(nzb_name)
 		return hist
 
-	def wait_nzb(self, nzb_name):
+	def wait_nzb(self, nzb_name, timeout = 120):
 		print('Waiting for download completion')
 		hist = None
+		deadline = time.monotonic() + timeout
 		while not hist:
+			if time.monotonic() > deadline:
+				pytest.fail('Timed out after %ss waiting for %s to reach history' % (timeout, nzb_name))
 			history = self.api.history()
 			for hist1 in history:
 				if hist1['NZBFilename'] == nzb_name:

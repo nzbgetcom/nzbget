@@ -66,7 +66,6 @@ void UrlDownloader::ProcessHeader(const char* line)
 UrlCoordinator::UrlCoordinator()
 {
 	m_downloadQueueObserver.m_owner = this;
-	DownloadQueue::Guard()->Attach(&m_downloadQueueObserver);
 }
 
 UrlCoordinator::~UrlCoordinator()
@@ -85,6 +84,8 @@ UrlCoordinator::~UrlCoordinator()
 void UrlCoordinator::Run()
 {
 	debug("Entering UrlCoordinator-loop");
+	// Subscribed here, not in the constructor: the download queue exists only after the queue component is created.
+	DownloadQueue::Guard()->Attach(&m_downloadQueueObserver);
 
 	while (!DownloadQueue::IsLoaded())
 	{

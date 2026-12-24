@@ -51,6 +51,7 @@ enum class Error : uint8_t
 	InvalidState = 0x0C,
 	CrcMismatch = 0x0D,
 	ArticleMismatch = 0x0E,
+	DiskWriteFailed = 0x0F,
 	Unknown = 0x1F,
 
 	NntpServiceUnavailable = 0x20,
@@ -109,6 +110,7 @@ inline constexpr std::string_view ToString(Error error) noexcept
 		case Error::InvalidState: return "Invalid socket or client state";
 		case Error::CrcMismatch:
 			return "Article CRC mismatch";
+		case Error::DiskWriteFailed: return "Could not write to disk";
 		case Error::ArticleMismatch:
 			return "Article does not match the NZB";
 		case Error::Unknown: return "Unknown error";

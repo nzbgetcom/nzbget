@@ -41,7 +41,7 @@ void ConfigureVerification(SSL_CTX* ctx, X509_STORE* store, bool verify);
 
 /**
  * Owns the CA trust store and client TLS contexts, created lazily per (certificate check enabled, cipher).
- * Only the cache is touched on the strand given at construction; a returned context is immutable and may be used on any thread.
+ * Only the cache is touched on the executor given at construction; a returned context is immutable and may be used on any thread.
  */
 class TlsContexts final : public TlsProvider
 {
@@ -52,8 +52,8 @@ public:
 		bool certCheck{true};
 	};
 
-	/** The executor pool that owns @p strand must outlive this object: the strand's implementation lives in its io_context. */
-	TlsContexts(Config config, Strand strand);
+	/** The executor pool that owns @p executor must outlive this object: the executor's implementation lives in its io_context. */
+	TlsContexts(Config config, Executor executor);
 
 	TlsContexts(const TlsContexts&) = delete;
 	TlsContexts& operator=(const TlsContexts&) = delete;
@@ -64,16 +64,16 @@ public:
 
 	/**
 	 * After Close(), Get returns at once. A call that already passed the check is not cancelled:
-	 * its owner must finish it before the strand's executor stops.
+	 * its owner must finish it before the executor stops.
 	 */
 	void Close() noexcept { m_closed.store(true, std::memory_order_release); }
 
 private:
 	using Key = std::pair<bool, std::string>;
 
-	Awaitable<Result<std::shared_ptr<ssl::context>>> GetOnStrand(CertVerification verification, std::string cipher);
+	Awaitable<Result<std::shared_ptr<ssl::context>>> GetOnExecutor(CertVerification verification, std::string cipher);
 
-	Strand m_strand;
+	Executor m_executor;
 	std::atomic<bool> m_closed{false};
 	bool m_certCheck{true};
 	std::shared_ptr<X509_STORE> m_certStore;

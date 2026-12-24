@@ -43,11 +43,10 @@ struct Line
 	std::string_view text;
 };
 
-/// One line read from a connection. waited is true when the line was not buffered and needed a transport read.
+/// One line read from a connection.
 struct LineRead
 {
 	std::string_view line;
-	bool waited{false};
 };
 
 /// Extracts one line (LF or CRLF) from buffered data and consumes it with its terminator. TooLong consumes through the

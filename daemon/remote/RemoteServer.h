@@ -23,9 +23,9 @@
 #ifndef REMOTESERVER_H
 #define REMOTESERVER_H
 
-#include "Thread.h"
 #include "Connection.h"
 #include "Observer.h"
+#include "Thread.h"
 
 class RequestProcessor;
 

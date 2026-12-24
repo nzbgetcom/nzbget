@@ -23,6 +23,7 @@
 #include "StatMeter.h"
 #include "DiskState.h"
 #include "ServerPool.h"
+#include "daemon/network/nntp/NntpComponent.h"
 #include "Options.h"
 
 BOOST_AUTO_TEST_SUITE(NNTPTest)
@@ -106,11 +107,11 @@ BOOST_AUTO_TEST_CASE(ServerVolumeTest)
 BOOST_AUTO_TEST_CASE(PerServerQuotaEnforcementTest)
 {
 	ServerPool pool;
-	pool.AddServer(std::make_unique<NewsServer>(1, true, "BlockServer", "block.example.com", 563, 0,
+	pool.AddServer(std::make_unique<NewsServer>(1, true, "BlockServer", "block.example.com", 563, 0, 0,
 		"user", "pass", false, true, nullptr, 4, 0, 0, 0, false, Options::cvStrict, 1));
-	pool.AddServer(std::make_unique<NewsServer>(2, true, "FallbackServer", "fallback.example.com", 563, 0,
+	pool.AddServer(std::make_unique<NewsServer>(2, true, "FallbackServer", "fallback.example.com", 563, 0, 0,
 		"user", "pass", false, true, nullptr, 4, 0, 1, 0, false, Options::cvStrict, 0));
-	pool.InitConnections();
+	pool.NormalizeLevels();
 
 	ServerPool* prevPool = g_ServerPool;
 	g_ServerPool = &pool;
@@ -119,7 +120,6 @@ BOOST_AUTO_TEST_CASE(PerServerQuotaEnforcementTest)
 	statMeter.Init();
 
 	NewsServer* server1 = pool.GetServers()->at(0).get();
-	NewsServer* server2 = pool.GetServers()->at(1).get();
 	BOOST_CHECK_EQUAL(server1->GetQuota(), 1);
 	BOOST_CHECK(!server1->GetQuotaReached());
 
@@ -135,11 +135,11 @@ BOOST_AUTO_TEST_CASE(PerServerQuotaEnforcementTest)
 	statMeter.CheckQuota();
 	BOOST_CHECK(server1->GetQuotaReached());
 
-	// Level-0 request must immediately fail over to level-1 fallback server
-	NntpConnection* fallbackCon = pool.GetConnection(0, nullptr, nullptr);
-	BOOST_REQUIRE(fallbackCon != nullptr);
-	BOOST_CHECK(fallbackCon->GetNewsServer() == server2);
-	pool.FreeConnection(fallbackCon, false);
+	// A quota-blocked server is sent to the walk without connections; its level-0 slot falls through
+	const auto blocked = pool.NntpServers(std::chrono::seconds(60));
+	BOOST_CHECK_EQUAL(blocked[0].maxConnections, 0);
+	BOOST_CHECK(blocked[0].view.quotaBlocked);
+	BOOST_CHECK_EQUAL(blocked[1].maxConnections, 4);
 
 	// Reset custom counter and re-evaluate via CheckQuota() -> server1 is immediately re-enabled
 	{
@@ -149,12 +149,24 @@ BOOST_AUTO_TEST_CASE(PerServerQuotaEnforcementTest)
 	statMeter.CheckQuota();
 	BOOST_CHECK(!server1->GetQuotaReached());
 
-	NntpConnection* restoredCon = pool.GetConnection(0, nullptr, nullptr);
-	BOOST_REQUIRE(restoredCon != nullptr);
-	BOOST_CHECK(restoredCon->GetNewsServer() == server1);
-	pool.FreeConnection(restoredCon, false);
+	const auto restored = pool.NntpServers(std::chrono::seconds(60));
+	BOOST_CHECK_EQUAL(restored[0].maxConnections, 4);
+	BOOST_CHECK(!restored[0].view.quotaBlocked);
 
 	g_ServerPool = prevPool;
+}
+
+BOOST_AUTO_TEST_CASE(StatSaveThrottleTest)
+{
+	using Clock = std::chrono::steady_clock;
+	// An hour past the epoch, so the never-saved case is due whatever the system uptime.
+	const Clock::time_point base = Clock::time_point{} + std::chrono::hours(1);
+	const auto interval = StatMeter::SAVE_INTERVAL;
+
+	BOOST_CHECK(!StatMeter::IsSaveDue(false, base, base + interval * 10)); // nothing changed: nothing to write
+	BOOST_CHECK(!StatMeter::IsSaveDue(true, base, base + interval - std::chrono::seconds(1)));
+	BOOST_CHECK(StatMeter::IsSaveDue(true, base, base + interval));
+	BOOST_CHECK(StatMeter::IsSaveDue(true, Clock::time_point{}, base)); // never saved
 }
 
 BOOST_AUTO_TEST_SUITE_END()

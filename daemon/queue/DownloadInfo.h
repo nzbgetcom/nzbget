@@ -26,6 +26,7 @@
 #include <atomic>
 #include <algorithm>
 #include <string>
+#include <vector>
 #include "NString.h"
 #include "Container.h"
 #include "Observer.h"
@@ -94,6 +95,7 @@ public:
 	int GetSize() { return m_size; }
 	void AttachSegment(std::unique_ptr<SegmentData> content, int64 offset, int size);
 	void DiscardSegment();
+	std::unique_ptr<SegmentData> TakeSegment() { return std::move(m_segmentContent); }
 	const char* GetSegmentContent() { return m_segmentContent ? m_segmentContent->GetData() : nullptr; }
 	void SetSegmentOffset(int64 segmentOffset) { m_segmentOffset = segmentOffset; }
 	int64 GetSegmentOffset() { return m_segmentOffset; }
@@ -105,8 +107,19 @@ public:
 	void SetResultFilename(const char* resultFilename) { m_resultFilename = resultFilename; }
 	uint32 GetCrc() { return m_crc; }
 	void SetCrc(uint32 crc) { m_crc = crc; }
+	// Disk lane shared by every job of this article, so a retry queues behind the dropped attempt's Finish.
+	std::shared_ptr<std::atomic<size_t>> GetDiskLane() { return m_diskLane; }
+	void SetDiskLane(std::shared_ptr<std::atomic<size_t>> diskLane) { m_diskLane = std::move(diskLane); }
+	std::vector<int> GetTriedServers() const { return m_triedServers ? *m_triedServers : std::vector<int>(); }
+	void SetTriedServers(std::vector<int> triedServers)
+	{
+		m_triedServers = triedServers.empty() ? nullptr : std::make_unique<std::vector<int>>(std::move(triedServers));
+	}
 
 private:
+	std::shared_ptr<std::atomic<size_t>> m_diskLane;
+	// Servers the article failed on while it waited; null unless it was withdrawn after a failure.
+	std::unique_ptr<std::vector<int>> m_triedServers;
 	std::unique_ptr<SegmentData> m_segmentContent;
 	std::atomic<int64> m_segmentOffset{0};
 	std::atomic<int> m_segmentSize{0};
@@ -139,6 +152,13 @@ public:
 	NzbInfo* GetNzbInfo() { return m_nzbInfo; }
 	void SetNzbInfo(NzbInfo* nzbInfo) { m_nzbInfo = nzbInfo; }
 	ArticleList* GetArticles() { return &m_articles; }
+	// First article that may still be undefined; the scheduler resumes here instead of rescanning from 0.
+	int GetFirstUndefinedArticle() { return m_firstUndefinedArticle; }
+	void SetFirstUndefinedArticle(int index) { m_firstUndefinedArticle = index; }
+	// Scan pass that last found the file exhausted; the scheduler compares it with its current pass.
+	// Only one QueueCoordinator scans a file, so passes from different schedulers never collide.
+	uint64_t GetExhaustedPass() const { return m_exhaustedPass; }
+	void SetExhaustedPass(uint64_t pass) { m_exhaustedPass = pass; }
 	Groups* GetGroups() { return &m_groups; }
 	const char* GetSubject() { return m_subject; }
 	void SetSubject(const char* subject) { m_subject = subject; }
@@ -216,6 +236,10 @@ private:
 	int m_id;
 	NzbInfo* m_nzbInfo = nullptr;
 	ArticleList m_articles;
+	// No article before this index is aiUndefined: every path that returns an article to the queue lowers it
+	// or resets it to 0.
+	int m_firstUndefinedArticle = 0;
+	uint64_t m_exhaustedPass = 0;
 	Groups m_groups;
 	ServerStatList m_serverStats;
 	CString m_subject;
@@ -567,6 +591,8 @@ public:
 	void BuildDestDirName();
 	CString BuildFinalDirName();
 	CompletedFileList* GetCompletedFiles() { return &m_completedFiles; }
+	bool IsUnderDestDir(const char* path);
+	std::string CompletedFileName(const char* path);
 	bool RenameCompletedFile(const char* oldName, const char* newName);
 	void SetDirectRenameStatus(EDirectRenameStatus renameStatus) { m_directRenameStatus = renameStatus; }
 	EDirectRenameStatus GetDirectRenameStatus() { return m_directRenameStatus; }
@@ -602,6 +628,8 @@ public:
 	void SetDeleting(bool deleting) { m_deleting = deleting; }
 	bool GetParking() { return m_parking; }
 	void SetParking(bool parking) { m_parking = parking; }
+	// Files stay on disk for a retry from history when the group is parked or removed for health without cleanup.
+	bool KeepsFilesForRetry() { return m_parking || (m_deleteStatus == dsHealth && !m_cleanupDisk); }
 	bool GetDeletePaused() { return m_deletePaused; }
 	void SetDeletePaused(bool deletePaused) { m_deletePaused = deletePaused; }
 	bool GetManyDupeFiles() { return m_manyDupeFiles; }
@@ -990,6 +1018,8 @@ public:
 		eaNzbReturned,
 		eaFileCompleted,
 		eaFileDeleted,
+		// the group's last downloader was released; its remaining files may all be paused par-files
+		eaNzbDownloadsEnded,
 		eaUrlFound,
 		eaUrlAdded,
 		eaUrlDeleted,

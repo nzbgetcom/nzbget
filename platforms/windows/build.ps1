@@ -139,16 +139,14 @@ Function PrepareFiles {
     $Config="$PackageDir\nzbget.conf.template"
     Copy-Item "$SrcDir\nzbget.conf" $Config
     & $Sed -e 's|MainDir=.*|MainDir=${AppDir}\\downloads|' -i $Config
-    & $Sed -e 's|DestDir=.*|DestDir=${MainDir}\\complete|' -i $Config
+    & $Sed -e 's|^DestDir=.*|DestDir=${MainDir}\\complete|' -i $Config
     & $Sed -e 's|InterDir=.*|InterDir=${MainDir}\\intermediate|' -i $Config
     & $Sed -e 's|ScriptDir=.*|ScriptDir=${MainDir}\\scripts|' -i $Config
     & $Sed -e 's|LogFile=.*|LogFile=${MainDir}\\nzbget.log|' -i $Config
     & $Sed -e 's|AuthorizedIP=.*|AuthorizedIP=127.0.0.1|' -i $Config
     & $Sed -e 's|UnrarCmd=.*|UnrarCmd=${AppDir}\\unrar.exe|' -i $Config
     & $Sed -e 's|SevenZipCmd=.*|SevenZipCmd=${AppDir}\\7za.exe|' -i $Config
-    & $Sed -e 's|ArticleCache=.*|ArticleCache=250|' -i $Config
     & $Sed -e 's|ParBuffer=.*|ParBuffer=250|' -i $Config
-    & $Sed -e 's|WriteBuffer=.*|WriteBuffer=1024|' -i $Config
     & $Sed -e 's|CertStore=.*|CertStore=${AppDir}\\cacert.pem|' -i $Config
     & $Sed -e 's|CertCheck=.*|CertCheck=yes|' -i $Config
     & $Sed -e 's|DirectRename=.*|DirectRename=yes|' -i $Config

@@ -27,60 +27,41 @@
 #include "Container.h"
 #include "Thread.h"
 #include "NewsServer.h"
-#include "NntpConnection.h"
 
+#include <chrono>
+#include <vector>
+
+namespace network::nntp
+{
+struct ServerConfig;
+}
+
+/// Configured news servers and their normalized levels. Connections are owned by the NNTP component.
 class ServerPool : public Debuggable
 {
 public:
 	typedef std::vector<NewsServer*> RawServerList;
 
-	void SetTimeout(int timeout) { m_timeout = timeout; }
-	void SetRetryInterval(int retryInterval) { m_retryInterval = retryInterval; }
 	void AddServer(std::unique_ptr<NewsServer> newsServer);
-	void InitConnections();
-	int GetMaxNormLevel() { return m_maxNormLevel; }
+	void NormalizeLevels();
 	Servers* GetServers() { return &m_servers; } // Only for read access (no lockings)
 	NewsServer* GetServerById(int id);
-	NntpConnection* GetConnection(int level, NewsServer* wantServer, RawServerList* ignoreServers);
-	void FreeConnection(NntpConnection* connection, bool used);
-	void CloseUnusedConnections();
 	void Changed();
-	int GetGeneration() { return m_generation; }
-	void BlockServer(NewsServer* newsServer);
-	bool IsServerBlocked(NewsServer* newsServer);
+	/// Server settings as the NNTP component takes them; inactive servers get maxConnections 0.
+	std::vector<network::nntp::ServerConfig> NntpServers(std::chrono::seconds articleTimeout) const;
+	/// Sum of maximum connections over active servers. The caller holds m_mutex, or calls before the pools start.
+	size_t ActiveConnections() const;
+	/// Sum of maximum connections over all servers, active or not.
+	size_t ConfiguredConnections() const;
 
 protected:
 	virtual void LogDebugInfo();
 
 private:
-	class PooledConnection : public NntpConnection
-	{
-	public:
-		using NntpConnection::NntpConnection;
-		bool GetInUse() { return m_inUse; }
-		void SetInUse(bool inUse) { m_inUse = inUse; }
-		time_t GetFreeTime() { return m_freeTime; }
-		void SetFreeTimeNow();
-	private:
-		bool m_inUse = false;
-		time_t m_freeTime = 0;
-	};
-
-	typedef std::vector<int> Levels;
-	typedef std::vector<std::unique_ptr<PooledConnection>> Connections;
-
 	Servers m_servers;
 	RawServerList m_sortedServers;
-	Connections m_connections;
-	Levels m_levels;
 	int m_maxNormLevel = 0;
-	Mutex m_connectionsMutex;
-	int m_timeout = 60;
-	int m_retryInterval = 0;
-	int m_generation = 0;
-
-	void NormalizeLevels();
-	NntpConnection* LockedGetConnection(int level, NewsServer* wantServer, RawServerList* ignoreServers);
+	Mutex m_mutex;
 };
 
 extern ServerPool* g_ServerPool;

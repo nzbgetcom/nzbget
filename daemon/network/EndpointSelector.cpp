@@ -100,7 +100,7 @@ struct EndpointSelector::Decision
 	tcp::endpoint winner;
 	uint64_t generation;
 	uint64_t token; // the probe flight's token, set for Probe
-	std::shared_ptr<Waiter> waiter; // registered on the strand with the decision, so no outcome can slip past it
+	std::shared_ptr<Waiter> waiter; // registered on the executor with the decision, so no outcome can slip past it
 };
 
 struct EndpointSelector::Waiter
@@ -110,7 +110,7 @@ struct EndpointSelector::Waiter
 	SteadyTimer timer;
 	Book::Clock::time_point flightUntil{};
 	std::optional<Error> probeError; // set when the probe failed; empty when it succeeded or was abandoned
-	bool woken{false}; // set on the strand before the wait starts, so an early outcome is not waited out
+	bool woken{false}; // set on the executor before the wait starts, so an early outcome is not waited out
 };
 
 /// Ends a probe that did not reach EndProbeNow or RecordNow itself, so its waiters are not left until the flight expires.
@@ -148,7 +148,7 @@ public:
 	void Record(tcp::endpoint winner)
 	{
 		m_settled = true;
-		asio::post(m_selector->m_strand, [selector = m_selector, key = m_key, token = m_token, winner]
+		asio::post(m_selector->m_executor, [selector = m_selector, key = m_key, token = m_token, winner]
 		{
 			selector->RecordNow(key, winner, token);
 		});
@@ -157,7 +157,7 @@ public:
 private:
 	void EndProbe(std::optional<Error> probeError)
 	{
-		asio::post(m_selector->m_strand, [selector = m_selector, key = m_key, token = m_token, probeError]
+		asio::post(m_selector->m_executor, [selector = m_selector, key = m_key, token = m_token, probeError]
 		{
 			selector->EndProbeNow(key, token, probeError);
 		});
@@ -169,11 +169,11 @@ private:
 	bool m_settled{false};
 };
 
-EndpointSelector::EndpointSelector(Strand strand) : EndpointSelector(std::move(strand), DialToEndpoint)
+EndpointSelector::EndpointSelector(Executor executor) : EndpointSelector(std::move(executor), DialToEndpoint)
 {
 }
 
-EndpointSelector::EndpointSelector(Strand strand, Dialer dialer) : m_strand(std::move(strand)), m_dialer(std::move(dialer))
+EndpointSelector::EndpointSelector(Executor executor, Dialer dialer) : m_executor(std::move(executor)), m_dialer(std::move(dialer))
 {
 }
 
@@ -196,7 +196,7 @@ Awaitable<Result<DialedTransport>> EndpointSelector::Connect(Executor executor, 
 	Key key{options.host, port, options.ipVersion};
 	for (;;)
 	{
-		auto decision = co_await asio::co_spawn(m_strand, DecideOnStrand(key, options.connectTimeout), asio::use_awaitable);
+		auto decision = co_await asio::co_spawn(m_executor, DecideOnExecutor(key, options.connectTimeout), asio::use_awaitable);
 		switch (decision.kind)
 		{
 		case Decision::Kind::Degraded:
@@ -221,7 +221,7 @@ Awaitable<Result<DialedTransport>> EndpointSelector::Connect(Executor executor, 
 			{
 				co_return dialed.error();
 			}
-			co_await asio::co_spawn(m_strand, ForgetOnStrand(key, decision.generation), asio::use_awaitable);
+			co_await asio::co_spawn(m_executor, ForgetOnExecutor(key, decision.generation), asio::use_awaitable);
 			continue;
 		}
 		case Decision::Kind::Probe:
@@ -255,7 +255,7 @@ Awaitable<Result<DialedTransport>> EndpointSelector::Connect(Executor executor, 
 		}
 		case Decision::Kind::Wait:
 		{
-			auto probeError = co_await asio::co_spawn(m_strand, WaitOnStrand(key, decision.waiter), asio::use_awaitable);
+			auto probeError = co_await asio::co_spawn(m_executor, WaitOnExecutor(key, decision.waiter), asio::use_awaitable);
 			if (probeError)
 			{
 				co_return *probeError;
@@ -271,7 +271,7 @@ void EndpointSelector::Close() noexcept
 	m_closed.store(true, std::memory_order_release);
 	try
 	{
-		asio::post(m_strand, [self = shared_from_this()] { self->WakeAllNow(); });
+		asio::post(m_executor, [self = shared_from_this()] { self->WakeAllNow(); });
 	}
 	catch (...)
 	{
@@ -279,7 +279,7 @@ void EndpointSelector::Close() noexcept
 	}
 }
 
-Awaitable<EndpointSelector::Decision> EndpointSelector::DecideOnStrand(Key key, std::chrono::milliseconds connectTimeout)
+Awaitable<EndpointSelector::Decision> EndpointSelector::DecideOnExecutor(Key key, std::chrono::milliseconds connectTimeout)
 {
 	if (m_closed.load(std::memory_order_acquire))
 	{
@@ -301,7 +301,7 @@ Awaitable<EndpointSelector::Decision> EndpointSelector::DecideOnStrand(Key key, 
 	co_return Decision{Decision::Kind::Wait, {}, 0, 0, waiter};
 }
 
-Awaitable<std::optional<Error>> EndpointSelector::WaitOnStrand(Key key, std::shared_ptr<Waiter> waiter)
+Awaitable<std::optional<Error>> EndpointSelector::WaitOnExecutor(Key key, std::shared_ptr<Waiter> waiter)
 {
 	if (!waiter->woken)
 	{
@@ -339,7 +339,7 @@ void EndpointSelector::RecordNow(const Key& key, tcp::endpoint winner, uint64_t 
 	}
 }
 
-Awaitable<void> EndpointSelector::ForgetOnStrand(Key key, uint64_t generation)
+Awaitable<void> EndpointSelector::ForgetOnExecutor(Key key, uint64_t generation)
 {
 	const auto& [host, port, version] = key;
 	m_winners.Invalidate(host, port, version, generation);
