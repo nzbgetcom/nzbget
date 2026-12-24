@@ -1594,22 +1594,6 @@
     "message": "Bootstrap code is licensed under the $1Apache License v2.0$2.",
     "description": "License terms. $1 is a dynamic value/HTML tag; $2 is a dynamic value/HTML tag"
   },
-  "license_desc_raphael": {
-    "message": "NZBGet web-interface makes use of $1Raphaël$2 built by $3Dmitry Baranovskiy$4.",
-    "description": "License description. $1 is a dynamic value/HTML tag; $2 is a dynamic value/HTML tag; $3 is a dynamic value/HTML tag; $4 is a dynamic value/HTML tag"
-  },
-  "license_terms_raphael": {
-    "message": "Raphaël code is licensed under the $1MIT license$2.",
-    "description": "License terms. $1 is a dynamic value/HTML tag; $2 is a dynamic value/HTML tag"
-  },
-  "license_desc_elycharts": {
-    "message": "For charts NZBGet relies on $1Elycharts$2 by $3Void Labs s.n.c.$4.",
-    "description": "License description. $1 is a dynamic value/HTML tag; $2 is a dynamic value/HTML tag; $3 is a dynamic value/HTML tag; $4 is a dynamic value/HTML tag"
-  },
-  "license_terms_elycharts": {
-    "message": "Elycharts code is licensed under the $1MIT license$2.",
-    "description": "License terms. $1 is a dynamic value/HTML tag; $2 is a dynamic value/HTML tag"
-  },
   "license_desc_iconsweets": {
     "message": "NZBGet web-interface includes selected icons from collections $1iconSweets$2 and $3iconSweets2$4 by $5Yummygum$6.",
     "description": "License description. $1 is a dynamic value/HTML tag; $2 is a dynamic value/HTML tag; $3 is a dynamic value/HTML tag; $4 is a dynamic value/HTML tag; $5 is a dynamic value/HTML tag; $6 is a dynamic value/HTML tag"
