@@ -364,17 +364,6 @@ namespace System
 		return "";
 	}
 
-	std::string SystemInfo::ParseParVersion(const std::string& line) const
-	{
-		// e.g. par2cmdline-turbo version 1.1.1
-		if (size_t pos = line.find_last_of(" "); pos != std::string::npos)
-		{
-			return line.substr(pos);
-		}
-
-		return "";
-	}
-
 	std::ostream& operator<<(std::ostream& os, const SystemInfo& sysinfo)
 	{
 		os << "OS: ";

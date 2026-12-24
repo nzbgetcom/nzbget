@@ -531,7 +531,6 @@ public:
 	void SetRemoteClientMode(bool remoteClientMode) { m_remoteClientMode = remoteClientMode; }
 	bool GetRemoteClientMode() const { return m_remoteClientMode; }
 
-	const fs::path& GetAppDirPath() const { return m_appDirPath; }
 	const fs::path& GetConfigFilePath() const { return m_configFilePath; }
 	const fs::path& GetMainDirPath() const { return m_mainDirPath; }
 	const fs::path& GetDestDirPath() const { return m_destDirPath; }
@@ -541,8 +540,6 @@ public:
 	const fs::path& GetNzbDirPath() const { return m_nzbDirPath; }
 	const fs::path& GetWebDirPath() const { return m_webDirPath; }
 	const fs::path& GetConfigTemplatePath() const { return m_configTemplatePath; }
-	const fs::path& GetSecureCertPath() const { return m_secureCertPath; }
-	const fs::path& GetSecureKeyPath() const { return m_secureKeyPath; }
 	const fs::path& GetCertStorePath() const { return m_certStorePath; }
 	const fs::path& GetLockFilePath() const { return m_lockFilePath; }
 	const fs::path& GetLogFilePath() const { return m_logFilePath; }
@@ -563,7 +560,6 @@ private:
 	Extender* m_extender;
 
 	// Options
-	fs::path m_appDirPath;
 	fs::path m_configFilePath;
 	fs::path m_mainDirPath;
 	fs::path m_destDirPath;
@@ -573,8 +569,6 @@ private:
 	fs::path m_nzbDirPath;
 	fs::path m_webDirPath;
 	fs::path m_configTemplatePath;
-	fs::path m_secureCertPath;
-	fs::path m_secureKeyPath;
 	fs::path m_certStorePath;
 	fs::path m_lockFilePath;
 	fs::path m_logFilePath;
