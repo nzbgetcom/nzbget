@@ -23,6 +23,10 @@
 #include <boost/test/unit_test.hpp>
 #include "Deobfuscation.h"
 
+#ifndef WIN32
+#include <pthread.h>
+#endif
+
 BOOST_AUTO_TEST_SUITE(QueueTest)
 
 using namespace Deobfuscation;
@@ -384,5 +388,59 @@ BOOST_AUTO_TEST_CASE(DeobfuscationHostileSubjectTest)
 		}
 	}
 }
+
+#ifndef WIN32
+// Worker threads of the static musl builds (Linux installer, Alpine Docker image) get a 128 KiB stack.
+// The filename search once used std::regex, whose libstdc++ matcher recurses for every character, and a
+// subject of a few hundred characters crashed the daemon while an NZB was being added. This runs the long
+// subjects on a thread with a small stack: a search that needs stack space per character overflows it.
+BOOST_AUTO_TEST_CASE(DeobfuscationLongSubjectSmallStackTest)
+{
+	struct Job
+	{
+		std::vector<std::string> subjects;
+		std::vector<std::string> results;
+	};
+
+	Job job;
+	// No quotes and no extension in the parser's guess, so each of these reaches the filename search.
+	job.subjects.push_back(std::string(1024, 'a'));
+	job.subjects.push_back(std::string(700, 'a') + " [tag] " + std::string(300, 'b'));
+	std::string hash;
+	for (size_t i = 0; hash.size() < 1000; ++i)
+	{
+		hash += "abcdefghijklmnopqrstuvwxyz0123456789"[(i * 7 + 3) % 36];
+	}
+	job.subjects.push_back(hash);
+	// A filename closed by a lone quote at the end of a long subject; the name runs from the ':' on.
+	job.subjects.push_back("Re: " + std::string(900, 'c') + " Name.mkv\"");
+
+	auto run = [](void* arg) -> void*
+	{
+		Job* job = static_cast<Job*>(arg);
+		for (const std::string& subject : job->subjects)
+		{
+			job->results.push_back(Deobfuscate(subject));
+		}
+		return nullptr;
+	};
+
+	pthread_attr_t attr;
+	BOOST_REQUIRE_EQUAL(pthread_attr_init(&attr), 0);
+	// Sanitizer and debug builds use far bigger stack frames than release builds, so the limit leaves room
+	// for them; the old regex needed several times this for a subject of this length.
+	BOOST_REQUIRE_EQUAL(pthread_attr_setstacksize(&attr, 256 * 1024), 0);
+	pthread_t thread;
+	BOOST_REQUIRE_EQUAL(pthread_create(&thread, &attr, run, &job), 0);
+	pthread_join(thread, nullptr);
+	pthread_attr_destroy(&attr);
+
+	BOOST_REQUIRE_EQUAL(job.results.size(), job.subjects.size());
+	BOOST_CHECK_EQUAL(job.results[0], job.subjects[0]);
+	BOOST_CHECK_EQUAL(job.results[1], job.subjects[1]);
+	BOOST_CHECK_EQUAL(job.results[2], job.subjects[2]);
+	BOOST_CHECK_EQUAL(job.results[3], std::string(900, 'c') + " Name.mkv");
+}
+#endif
 
 BOOST_AUTO_TEST_SUITE_END()
