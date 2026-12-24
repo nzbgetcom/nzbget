@@ -1054,10 +1054,6 @@
     "message": "ok",
     "description": "General button to confirm actions (typically capitalized as 'OK' in UI depending on language conventions)."
   },
-  "btn_back": {
-    "message": "Back",
-    "description": "Label for a button used to go back to the previous view."
-  },
   "btn_back_title": {
     "message": "Back",
     "description": "Tooltip describing the action of the back button."
@@ -2166,10 +2162,6 @@
     "message": "Options allow to set properties on nzb-file. It's a comma-separated list of property names with their values. $1Definition of an option: name:value$2",
     "description": "Options introduction text. $1, $2 are <strong> tags for bold formatting."
   },
-  "help_feed_filter_options_list": {
-    "message": "category (cat, c) - set category name, value is a string; pause (p) - add nzb in paused or unpaused state, possible values are: yes (y), no (n); priority (pr, r) - set priority, value is a signed integer number; priority+ (pr+, r+) - increase priority, value is a signed integer number; dupescore (ds, s) - set duplicate score, value is a signed integer number; dupescore+ (ds+, s+) - increase duplicate score, value is a signed integer number; dupekey (dk, k) - set duplicate key, value is a string; dupekey+ (dk+, k+) - add to duplicate key, value is a string; dupemode (dm, m) - set duplicate check mode, possible values are: score (s), all (a), force (f). For Score and All item is skipped if a duplicate marked as good exists in history; rageid - generate duplicate key using this rageid (integer number) and season/episode numbers; tvdbid - similar to rageid but uses tvdbid-field; tvmazeid - similar to rageid but uses tvmazeid-field; series - generate duplicate key using series identifier (any unique string) and season/episode numbers.",
-    "description": "Options list table content in filter help."
-  },
   "help_feed_filter_options_override": {
     "message": "Rule-options override values set in feed-options.",
     "description": "Text about rule-options overriding feed-options."
@@ -2181,14 +2173,6 @@
   "help_feed_filter_search_intro": {
     "message": "The search string is similar to used in search engines. It consists of search terms separated with spaces. Every term is checked for a feed item and if they all succeed the rule is considered matching. $1Definition of a term: [+|-][field:][command]param$2",
     "description": "Search string introduction. $1, $2 are <strong> tags for bold formatting."
-  },
-  "help_feed_filter_search_terms": {
-    "message": "+ - declares a positive term. Terms are positive by default, the + can be omitted; - - declares a negative term. If the term succeeds the rule does not match; field - field to which apply the term. If not specified the default field title is used; command - a special character defining how to interpret the parameter; param - parameter for command.",
-    "description": "Search terms table content."
-  },
-  "help_feed_filter_search_commands": {
-    "message": "@ - search for string param. This is default command, the @ can be omitted; $ - param defines a regular expression (using POSIX Extended Regular Expressions syntax); = - equal; < - less than; <= - equal or less than; > - greater than; >= - equal or greater than.",
-    "description": "Search commands table content."
   },
   "help_feed_filter_text_fields": {
     "message": "Commands @ and $ are for use with text fields (title, filename, category, link, description, dupekey, dupestatus).",
@@ -2202,14 +2186,6 @@
     "message": "Any newznab attribute (encoded as newznab:attr in the RSS feed) can be used as search field with prefix attr-, for example attr-genre.",
     "description": "Info about newznab attributes."
   },
-  "help_feed_filter_text_search_detailed": {
-    "message": "Text search supports wildcard characters * (matches any number of any characters), ? (matches any one character) and # (matches one digit). Text search is by default performed against words (word-search mode): the field content is separated into words and then each word is checked against pattern. If the search pattern starts and ends with * (star) the search is performed against the whole field content (substring-search mode). If the search pattern contains word separator characters (except * and ?) the search is performed on the whole field (the word-search would be obviously never successful in this case). Word separators: !$%&'()*+,-./:;<=>?@[\\]^_`{|}~",
-    "description": "Detailed info about text search."
-  },
-  "help_feed_filter_numeric_detailed": {
-    "message": "Field size can have suffixes K or KB for kilobytes, M or MB for megabytes and G or GB for gigabytes. Field age can have suffixes m for minutes, h for hours and d for days. If suffix is not specified default is days.",
-    "description": "Detailed info about numeric field suffixes."
-  },
   "help_feed_filter_fields_note": {
     "message": "Only fields title, filename and age are always present. The availability of other fields depend on rss feed provider.",
     "description": "Note about available fields in RSS feeds."
@@ -2217,14 +2193,6 @@
   "help_feed_filter_examples_title": {
     "message": "Examples",
     "description": "Examples section title."
-  },
-  "help_feed_filter_examples_list": {
-    "message": "A: s01* -category:anime; my show WEB-DL; *my?show* WEB-DL size:<1.8GB age:>2h; R: size:>9GB; Q: HDTV; A(category:big movies, priority:50, pause:yes): size:>8GB",
-    "description": "Filter examples list."
-  },
-  "help_feed_filter_link": {
-    "message": "This is a short documentation. For more info visit $1nzbget.com/documentation/rss/$2.",
-    "description": "Link to documentation. $1, $2 are <a> anchor tags for link."
   },
   "msg_filter_percent_error": {
     "message": "Percent character (%) cannot be part of a filter because it is used as line separator when saving filter into configuration file.",
@@ -3545,10 +3513,6 @@
   "label_no_records": {
     "message": "No records",
     "description": "Placeholder text displayed when a table or list contains no items."
-  },
-  "not_implemented": {
-    "message": "Not implemented",
-    "description": "Error message indicating that a requested feature or function is not currently available."
   },
   "history_success_dialog_text3": {
     "message": "Records marked as success are considered successfully downloaded and processed. This is useful for downloads repaired or processed outside of NZBGet. Duplicates with higher duplicate scores may be downloaded in the future.",
