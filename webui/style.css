@@ -3553,6 +3553,29 @@ input[type="date"] {
     text-transform: uppercase;
 }
 
+/* page "New options" */
+.newopt__table {
+    table-layout: fixed;
+    margin-bottom: 20px;
+}
+
+.newopt__table th:nth-child(1) {
+    width: 42%;
+}
+
+.newopt__table td {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.newopt__table a {
+    text-decoration: underline;
+}
+
+.newopt__summary {
+    opacity: 0.7;
+}
+
 #ConfigInfo p a.option,
 #ConfigInfo p em strong {
     font-weight: 600;

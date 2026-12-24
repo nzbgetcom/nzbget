@@ -753,6 +753,7 @@ var Config = (new function($)
 	var $ConfigContent;
 	var $ConfigInfo;
 	var $ConfigLicenses;
+	var $ConfigNewOptions;
 	var $ConfigTitle;
 	var $ConfigTitleStatus;
 	var $ConfigTable;
@@ -784,6 +785,7 @@ var Config = (new function($)
 		$ConfigContent = $('#ConfigContent');
 		$ConfigInfo = $('#ConfigInfo');
 		$ConfigLicenses = $('#ConfigLicenses');
+		$ConfigNewOptions = $('#ConfigNewOptions');
 		$ConfigTitle = $('#ConfigTitle');
 		$ConfigTitleStatus = $('#ConfigTitleStatus');
 		$ViewButton = $('#Config_ViewButton');
@@ -1766,10 +1768,11 @@ var Config = (new function($)
 		$('li', $ConfigNav).removeClass('active');
 		link.closest('li').addClass('active');
 		$ConfigContent.removeClass('search');
-		Util.show($ViewButton, sectionId !== 'Config-Info');
+		Util.show($ViewButton, sectionId !== 'Config-Info' && sectionId !== 'Config-NewOptions');
 
 		$ConfigInfo.hide();
 		$ConfigLicenses.hide();
+		$ConfigNewOptions.hide();
 
 		if (sectionId === 'Search')
 		{
@@ -1797,6 +1800,17 @@ var Config = (new function($)
 			$ConfigTitle.attr('data-i18n', 'nav_status');
 			I18n.translatePage($ConfigTitle.parent());
 			$ConfigTitleStatus.show();
+			return;
+		}
+
+		if (sectionId === 'Config-NewOptions')
+		{
+			$ConfigData.children().hide();
+			NewOptions.show($ConfigNewOptions, config);
+			$ConfigNewOptions.show();
+			$ConfigTitle.attr('data-i18n', 'nav_new_options');
+			I18n.translatePage($ConfigTitle.parent());
+			$ConfigTitleStatus.hide();
 			return;
 		}
 
