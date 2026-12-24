@@ -78,8 +78,10 @@ var UISettings = (new function($)
 		'Examples:\n' +
 		' "%(COUNT-)% NZBGet" - show number of downloads in parenthesis followed by a hyphen; don\'t show "(0) - " if queue is empty;\n' +
 		' "%PAUSE% %(COUNT-)% NZBGet" - as above but also show pause-indicator if paused;\n' +
-		' "%[COUNT]% %SPEED-% NZBGet" - show number of downloads and speed if not null (default setting).';
-	this.windowTitle = '%[COUNT]% %SPEED-% NZBGet';
+		' "%TIME-% %SPEED-% %[COUNT]% NZBGet" - show remaining time, speed and number of downloads if not null (default setting).';
+	// The time comes first, because only the first letters are visible in a narrow tab.
+	this.windowTitle = '%TIME-% %SPEED-% %[COUNT]% NZBGet';
+	var OLD_WINDOW_TITLE = '%[COUNT]% %SPEED-% NZBGet';
 
 	this.description['refreshRetries'] = 'Number of refresh attempts if a communication error occurs (0-99).\n\n' +
 	  'If all attempts fail, an error is displayed and the automatic refresh stops.'
@@ -115,7 +117,9 @@ var UISettings = (new function($)
 		this.showNotifications = this.read('ShowNotifications', this.showNotifications) === 'true';
 		this.dupeBadges = this.read('DupeBadges', this.dupeBadges) === 'true';
 		this.rowSelect = this.read('RowSelect', this.rowSelect) === 'true';
-		this.windowTitle = this.read('WindowTitle', this.windowTitle);
+		// All values are saved together, so the former default can be in the browser without having been chosen.
+		var savedTitle = this.read('WindowTitle', this.windowTitle);
+		this.windowTitle = savedTitle === OLD_WINDOW_TITLE ? this.windowTitle : savedTitle;
 		this.refreshRetries = parseFloat(this.read('RefreshRetries', this.refreshRetries));
 	}
 
