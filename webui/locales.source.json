@@ -66,6 +66,14 @@
     "message": "Current speed (click to set speed limit) $1",
     "description": "Tooltip for speed indicator. $1 is a placeholder for the keyboard shortcut. $1 is a dynamic value/HTML tag"
   },
+  "status_today_title": {
+    "message": "Downloaded today (click for more statistics)",
+    "description": "Tooltip for the downloaded volume in the top bar"
+  },
+  "status_quota_left": {
+    "message": "$1 left",
+    "description": "In the top bar: what is left of the daily quota. $1 is a volume, e.g. 12.5 GB"
+  },
   "status_time_title": {
     "message": "Remaining time (click for more statistics) $1",
     "description": "Tooltip for time indicator. $1 is a placeholder for the keyboard shortcut. $1 is a dynamic value/HTML tag"
