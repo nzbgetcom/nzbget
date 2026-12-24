@@ -139,7 +139,7 @@ Function PrepareFiles {
     $Config="$PackageDir\nzbget.conf.template"
     Copy-Item "$SrcDir\nzbget.conf" $Config
     & $Sed -e 's|MainDir=.*|MainDir=${AppDir}\\downloads|' -i $Config
-    & $Sed -e 's|DestDir=.*|DestDir=${MainDir}\\complete|' -i $Config
+    & $Sed -e 's|^DestDir=.*|DestDir=${MainDir}\\complete|' -i $Config
     & $Sed -e 's|InterDir=.*|InterDir=${MainDir}\\intermediate|' -i $Config
     & $Sed -e 's|ScriptDir=.*|ScriptDir=${MainDir}\\scripts|' -i $Config
     & $Sed -e 's|LogFile=.*|LogFile=${MainDir}\\nzbget.log|' -i $Config
