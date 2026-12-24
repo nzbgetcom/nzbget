@@ -26,6 +26,7 @@
 #include <array>
 #include <charconv>
 #include <algorithm>
+#include <boost/regex.hpp>
 #include "Util.h"
 
 #ifdef WIN32
@@ -2005,75 +2006,68 @@ void URL::ParseUrl()
 }
 
 
+struct RegEx::Impl
+{
+	boost::regex regex;
+	boost::cmatch matches;
+};
+
 RegEx::RegEx(const char *pattern, int matchBufSize) :
 	m_matchBufSize(matchBufSize)
 {
-#ifdef HAVE_REGEX_H
-	m_valid = regcomp(&m_context, pattern, REG_EXTENDED | REG_ICASE | (matchBufSize > 0 ? 0 : REG_NOSUB)) == 0;
-	if (matchBufSize > 0)
+	try
 	{
-		m_matches = std::make_unique<regmatch_t[]>(matchBufSize);
+		auto impl = std::make_unique<Impl>();
+		// "^" and "$" are only the begin and the end of the text, "." is any character
+		impl->regex.assign(pattern, boost::regex::perl | boost::regex::icase | boost::regex::no_mod_m | boost::regex::mod_s);
+		m_impl = std::move(impl);
 	}
-	else
+	catch (const std::exception&)
 	{
-		m_matches = nullptr;
+		// not valid, see IsValid
 	}
-#else
-	m_valid = false;
-#endif
 }
 
-RegEx::~RegEx()
-{
-#ifdef HAVE_REGEX_H
-	regfree(&m_context);
-#endif
-}
+RegEx::~RegEx() = default;
 
 bool RegEx::Match(const char *str)
 {
-#ifdef HAVE_REGEX_H
-	return m_valid ? regexec(&m_context, str, m_matchBufSize, m_matches.get(), 0) == 0 : false;
-#else
-	return false;
-#endif
+	if (!m_impl)
+	{
+		return false;
+	}
+	try
+	{
+		return boost::regex_search(str, m_impl->matches, m_impl->regex, boost::match_perl | boost::match_single_line);
+	}
+	catch (const std::exception&)
+	{
+		return false; // the pattern would need too much time for this text
+	}
 }
 
 int RegEx::GetMatchCount()
 {
-#ifdef HAVE_REGEX_H
 	int count = 0;
-	if (m_matches)
+	if (m_impl && !m_impl->matches.empty()) // empty before the first call of Match
 	{
-		while (count < m_matchBufSize && m_matches[count].rm_so > -1)
+		while (count < m_matchBufSize && m_impl->matches[count].matched)
 		{
 			count++;
 		}
 	}
 	return count;
-#else
-	return 0;
-#endif
 }
 
 int RegEx::GetMatchStart(int index)
 {
-#ifdef HAVE_REGEX_H
-	return m_matches[index].rm_so;
-#else
-	return 0;
-#endif
+	return static_cast<int>(m_impl->matches.position(index));
 }
 
 int RegEx::GetMatchLen(int index)
 {
-#ifdef HAVE_REGEX_H
-	return m_matches[index].rm_eo - m_matches[index].rm_so;
-#else
-	return 0;
-#endif
+	return static_cast<int>(m_impl->matches.length(index));
 }
-
 
 void WildMask::ExpandArray()
 {

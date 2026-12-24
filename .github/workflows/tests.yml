@@ -252,7 +252,6 @@ jobs:
           --suppress=unmatchedSuppression \
           --suppress=unknownMacro:tests/ \
           --suppress=preprocessorErrorDirective \
-          -ilib \
           -itests \
           -ibuild
 

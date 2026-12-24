@@ -159,7 +159,6 @@
 #include <exception>
 #include <iomanip>
 #include <span>
-#include <regex>
 
 #include <libxml/parser.h>
 #include <libxml/xmlerror.h>
@@ -178,10 +177,6 @@
 // is causing fatal problems in SIMD units which must not have static initialization because
 // they contain code with runtime CPU dispatching.
 //#include <iostream>
-
-#ifdef HAVE_REGEX_H
-#include <regex.h>
-#endif
 
 #ifndef DISABLE_GZIP
 #include <zlib.h>

@@ -422,23 +422,22 @@ private:
 	void ParseUrl();
 };
 
+// Regular expression, always without regard to case. The syntax is the one of Perl, so both the POSIX classes
+// ("[[:digit:]]") and the short forms ("\d") work. With "matchBufSize" 0 the positions of the groups are not needed.
 class RegEx
 {
 public:
 	RegEx(const char *pattern, int matchBufSize = 100);
 	~RegEx();
-	bool IsValid() { return m_valid; }
+	bool IsValid() { return m_impl != nullptr; }
 	bool Match(const char* str);
 	int GetMatchCount();
 	int GetMatchStart(int index);
 	int GetMatchLen(int index);
 
 private:
-#ifdef HAVE_REGEX_H
-	regex_t m_context;
-	std::unique_ptr<regmatch_t[]> m_matches;
-#endif
-	bool m_valid;
+	struct Impl; // keeps the large header of Boost.Regex out of this one
+	std::unique_ptr<Impl> m_impl; // nullptr if the pattern is not valid
 	int m_matchBufSize;
 };
 
