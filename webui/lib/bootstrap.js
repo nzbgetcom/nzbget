@@ -98,7 +98,7 @@
 
     if (!selector) {
       selector = $this.attr('href')
-      selector = selector && selector.replace(/.*(?=#[^\s]*$)/, '') //strip for ie7
+      selector = selector && selector.replace(/.*(?=#[^\s]*$)/, '').replace(/^#$/, '') //strip for ie7; '#' alone is no selector since jQuery 3
     }
 
     $parent = $(selector)
@@ -618,7 +618,7 @@
 
       if (!selector) {
         selector = $this.attr('href')
-        selector = selector && selector.replace(/.*(?=#[^\s]*$)/, '') //strip for ie7
+        selector = selector && selector.replace(/.*(?=#[^\s]*$)/, '').replace(/^#$/, '') //strip for ie7; '#' alone is no selector since jQuery 3
       }
 
       $parent = $(selector)
@@ -1449,7 +1449,7 @@
 
       if (!selector) {
         selector = $this.attr('href')
-        selector = selector && selector.replace(/.*(?=#[^\s]*$)/, '') //strip for ie7
+        selector = selector && selector.replace(/.*(?=#[^\s]*$)/, '').replace(/^#$/, '') //strip for ie7; '#' alone is no selector since jQuery 3
       }
 
       if ( $this.parent('li').hasClass('active') ) return
