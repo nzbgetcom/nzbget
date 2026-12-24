@@ -40,6 +40,68 @@ extern WinConsole* g_WinConsole;
 
 char SERVICE_ARG[] = "-s";
 
+namespace
+{
+constexpr size_t MAX_SPEEDS = 64; // one per second, more than the widest icon has columns
+constexpr int64_t MIN_TOP_SPEED = 1024 * 1024; // so that the first bytes of a download do not fill the icon
+
+// Real size of a tray icon in pixels. Windows tells a program like this one always 16 and enlarges its icons, which
+// makes them blurry. So the thread asks as a program that knows the scaling. The functions exist since Windows 10.
+int TrayIconSize()
+{
+	using SetContextFunc = HANDLE(WINAPI*)(HANDLE);
+	using GetDpiFunc = UINT(WINAPI*)();
+	using GetMetricsFunc = int(WINAPI*)(int, UINT);
+	const HMODULE user32 = GetModuleHandle("user32.dll");
+	const auto setContext = reinterpret_cast<SetContextFunc>(GetProcAddress(user32, "SetThreadDpiAwarenessContext"));
+	const auto getDpi = reinterpret_cast<GetDpiFunc>(GetProcAddress(user32, "GetDpiForSystem"));
+	const auto getMetrics = reinterpret_cast<GetMetricsFunc>(GetProcAddress(user32, "GetSystemMetricsForDpi"));
+
+	int size = GetSystemMetrics(SM_CXSMICON);
+	if (setContext && getDpi && getMetrics)
+	{
+		const HANDLE SYSTEM_AWARE = reinterpret_cast<HANDLE>(static_cast<INT_PTR>(-2)); // DPI_AWARENESS_CONTEXT_SYSTEM_AWARE
+		if (const HANDLE previous = setContext(SYSTEM_AWARE))
+		{
+			size = getMetrics(SM_CXSMICON, getDpi());
+			setContext(previous);
+		}
+	}
+	return std::clamp(size, 16, 64);
+}
+
+HICON CreateIconFromPixels(const SpeedIcon::Pixels& pixels, int size)
+{
+	BITMAPINFO info{};
+	info.bmiHeader.biSize = sizeof(info.bmiHeader);
+	info.bmiHeader.biWidth = size;
+	info.bmiHeader.biHeight = -size; // the first line is the top one
+	info.bmiHeader.biPlanes = 1;
+	info.bmiHeader.biBitCount = 32;
+	info.bmiHeader.biCompression = BI_RGB;
+
+	void* bits = nullptr;
+	const HBITMAP color = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+	// Not used because the pixels have their own transparency, but an icon needs one. Each line has an even number of bytes.
+	const std::vector<BYTE> maskBits(static_cast<size_t>((size + 15) / 16) * 2 * size, 0);
+	const HBITMAP mask = CreateBitmap(size, size, 1, 1, maskBits.data());
+
+	HICON icon = nullptr;
+	if (color && mask)
+	{
+		memcpy(bits, pixels.data(), pixels.size() * sizeof(pixels[0]));
+		ICONINFO iconInfo{};
+		iconInfo.fIcon = TRUE;
+		iconInfo.hbmColor = color;
+		iconInfo.hbmMask = mask;
+		icon = CreateIconIndirect(&iconInfo);
+	}
+	if (color) DeleteObject(color);
+	if (mask) DeleteObject(mask);
+	return icon;
+}
+}
+
 #define UM_TRAYICON (WM_USER + 1)
 #define UM_QUIT (WM_USER + 2)
 #define UM_SHOWWEBUI (WM_USER + 3)
@@ -82,6 +144,7 @@ WinConsole::~WinConsole()
 	}
 	free(m_defaultArguments);
 	delete m_iconData;
+	delete m_speedIconData;
 }
 
 void WinConsole::InitAppMode()
@@ -179,6 +242,8 @@ void WinConsole::Run()
 	CreateTrayIcon();
 
 	LoadPrefs();
+	m_trayIcons = g_Options->GetTrayIcons();
+	m_speedSettings = g_Options->GetTraySpeed();
 	ApplyPrefs();
 
 	BuildMenu();
@@ -210,7 +275,12 @@ void WinConsole::Run()
 		}
 	}
 
-	Shell_NotifyIcon(NIM_DELETE, m_iconData);
+	ShowTrayIcon(m_iconData, m_iconVisible, false, false);
+	ShowTrayIcon(m_speedIconData, m_speedIconVisible, false, false);
+	if (m_speedIcon)
+	{
+		DestroyIcon(m_speedIcon);
+	}
 }
 
 void WinConsole::Stop()
@@ -272,6 +342,10 @@ void WinConsole::CreateTrayIcon()
 	m_iconData->hIcon = m_workingIcon;
 	strncpy(m_iconData->szTip, "NZBGet", sizeof(m_iconData->szTip));
 	m_iconData->uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+
+	// same window and same reactions to clicks, only another number and picture
+	m_speedIconData = new NOTIFYICONDATA(*m_iconData);
+	m_speedIconData->uID = 101;
 }
 
 LRESULT CALLBACK WinConsole::TrayWndProcStat(HWND hwndWin, UINT uMsg, WPARAM wParam, LPARAM lParam)
@@ -283,6 +357,9 @@ LRESULT WinConsole::TrayWndProc(HWND hwndWin, UINT uMsg, WPARAM wParam, LPARAM l
 {
 	if (uMsg == m_taskbarCreatedMessage)
 	{
+		// the taskbar was restarted and has forgotten the icons
+		m_iconVisible = false;
+		m_speedIconVisible = false;
 		ApplyPrefs();
 		return 0;
 	}
@@ -668,11 +745,8 @@ void WinConsole::ApplyPrefs()
 {
 	ShowWindow(GetConsoleWindow(), m_showConsole ? SW_SHOW : SW_HIDE);
 	g_WorkState->SetPauseFrontend(!m_showConsole);
-	if (m_showTrayIcon)
-	{
-		UpdateTrayIcon();
-	}
-	Shell_NotifyIcon(m_showTrayIcon ? NIM_ADD : NIM_DELETE, m_iconData);
+	m_redrawSpeed = true; // its look may have changed
+	UpdateTrayIcon();
 }
 
 void WinConsole::CheckRunning()
@@ -754,14 +828,86 @@ INT_PTR WinConsole::RunningDialogProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LP
 	}
 }
 
+// Notes the current speed once per second and draws the icon anew, also if the state has changed. Returns whether there
+// is a new icon.
+bool WinConsole::UpdateSpeedIcon(SpeedIcon::State state)
+{
+	if (m_trayIcons == Options::tiNzbget)
+	{
+		return false;
+	}
+
+	const auto now = std::chrono::steady_clock::now();
+	const bool nextSpeed = now - m_lastSpeed >= std::chrono::seconds(1);
+	if (!nextSpeed && !m_redrawSpeed && state == m_speedState && m_speedIcon)
+	{
+		return false;
+	}
+	m_redrawSpeed = false;
+	m_speedState = state;
+
+	if (nextSpeed)
+	{
+		m_lastSpeed = now;
+		const int64_t speed = g_WorkState->GetDownloading() ? g_StatMeter->CalcCurrentDownloadSpeed() : 0;
+		m_speeds.push_back(speed);
+		if (m_speeds.size() > MAX_SPEEDS)
+		{
+			m_speeds.erase(m_speeds.begin());
+		}
+		m_topSpeed = std::max({ m_topSpeed, speed, MIN_TOP_SPEED });
+	}
+
+	const int64_t limit = g_WorkState->GetSpeedLimit();
+	const int size = TrayIconSize();
+	const HICON icon = CreateIconFromPixels(
+		SpeedIcon::Draw(m_speedSettings, size, m_speeds, limit > 0 ? limit : m_topSpeed, state), size);
+	if (!icon)
+	{
+		return false;
+	}
+
+	// Windows makes its own copy, so the previous icon is not needed anymore once this one is set
+	const HICON previous = m_speedIcon;
+	m_speedIcon = icon;
+	m_speedIconData->hIcon = icon;
+	if (previous)
+	{
+		DestroyIcon(previous);
+	}
+	return true;
+}
+
+void WinConsole::ShowTrayIcon(NOTIFYICONDATA* iconData, bool& visible, bool show, bool changed)
+{
+	if (show != visible)
+	{
+		// adding fails if the taskbar is not ready yet, then it is tried again with the next update
+		visible = Shell_NotifyIcon(show ? NIM_ADD : NIM_DELETE, iconData) ? show : false;
+	}
+	else if (show && changed)
+	{
+		Shell_NotifyIcon(NIM_MODIFY, iconData);
+	}
+}
+
+void WinConsole::ShowTrayIcons(bool standardChanged, bool speedChanged)
+{
+	const bool speed = m_trayIcons == Options::tiSpeed || m_trayIcons == Options::tiBoth;
+	ShowTrayIcon(m_iconData, m_iconVisible, m_showTrayIcon && m_trayIcons != Options::tiSpeed, standardChanged);
+	ShowTrayIcon(m_speedIconData, m_speedIconVisible, m_showTrayIcon && speed, speedChanged);
+}
+
 void WinConsole::UpdateTrayIcon()
 {
 	if (!m_showTrayIcon)
 	{
+		ShowTrayIcons(false, false);
 		return;
 	}
 
 	HICON hOldIcon = m_iconData->hIcon;
+	bool downloading = false;
 
 	char oldTip[200];
 	strncpy(oldTip, m_iconData->szTip, sizeof(m_iconData->szTip));
@@ -775,6 +921,7 @@ void WinConsole::UpdateTrayIcon()
 	else if (g_WorkState->GetDownloading())
 	{
 		m_iconData->hIcon = m_workingIcon;
+		downloading = true;
 		BString<100> tip("NZBGet - downloading at %s", *Util::FormatSpeed(g_StatMeter->CalcCurrentDownloadSpeed()));
 		strncpy(m_iconData->szTip, tip, sizeof(m_iconData->szTip));
 	}
@@ -813,10 +960,18 @@ void WinConsole::UpdateTrayIcon()
 		}
 	}
 
-	if (m_iconData->hIcon != hOldIcon || strcmp(oldTip, m_iconData->szTip))
+	const bool tipChanged = strcmp(oldTip, m_iconData->szTip) != 0;
+	const SpeedIcon::State state = m_iconData->hIcon == m_pausedIcon ? SpeedIcon::State::Paused :
+		m_iconData->hIcon == m_workingIcon ? SpeedIcon::State::Working : SpeedIcon::State::Idle;
+	const bool speedDrawn = UpdateSpeedIcon(state);
+	const bool speedInStandardIcon = m_trayIcons == Options::tiAuto && downloading && m_speedIcon;
+	if (speedInStandardIcon)
 	{
-		Shell_NotifyIcon(NIM_MODIFY, m_iconData);
+		m_iconData->hIcon = m_speedIcon;
 	}
+	memcpy(m_speedIconData->szTip, m_iconData->szTip, sizeof(m_speedIconData->szTip));
+	ShowTrayIcons(m_iconData->hIcon != hOldIcon || tipChanged || (speedInStandardIcon && speedDrawn),
+		speedDrawn || tipChanged);
 }
 
 void WinConsole::BuildMenu()
