@@ -121,6 +121,7 @@ private:
 	int m_fileVersion;
 	StateDiskFile m_file;
 
+	bool AbortWrite();
 	int ParseFormatVersion(const char* formatSignature);
 };
 
@@ -183,23 +184,43 @@ bool StateFile::FinishWrite()
 		return true;
 	}
 
+	// The data is buffered, so an error such as a full disk may only be seen here. An incomplete file must never
+	// replace the good one.
+	if (!m_file.Flush() || m_file.Error())
+	{
+		return AbortWrite();
+	}
+
 	// flush file content before renaming
 	if (g_Options->GetFlushQueue())
 	{
 		debug("Flushing data for file %s", FileSystem::BaseFileName(m_tempFilename));
-		m_file.Flush();
 		CString errmsg;
+		errno = 0;
 		if (!m_file.Sync(errmsg))
 		{
+			// Some file systems report a full disk or a write error only now. Other errors mean that flushing is not
+			// supported there; the data is written then, only later.
+			bool failed = errno == ENOSPC || errno == EIO;
+#ifdef EDQUOT
+			failed = failed || errno == EDQUOT;
+#endif
+			if (failed)
+			{
+				return AbortWrite();
+			}
 			warn("Could not flush file %s into disk: %s", *m_tempFilename, *errmsg);
 		}
 	}
 
-	m_file.Close();
+	if (!m_file.Close())
+	{
+		return AbortWrite();
+	}
 
-	// now rename to dest file name
-	FileSystem::DeleteFile(m_destFilename);
-	if (!FileSystem::MoveFile(m_tempFilename, m_destFilename))
+	// Now rename to dest file name, in one step: if this fails, for example because another program has the file open,
+	// the old file is still there.
+	if (!FileSystem::MoveFileOver(m_tempFilename, m_destFilename))
 	{
 		error("Error saving diskstate: Could not rename file %s to %s: %s",
 			*m_tempFilename, *m_destFilename, *FileSystem::GetLastErrorMessage());
@@ -218,6 +239,18 @@ bool StateFile::FinishWrite()
 	}
 
 	return true;
+}
+
+// Ends a failed write: the incomplete temp-file is deleted, the existing file stays as it is.
+bool StateFile::AbortWrite()
+{
+	error("Error saving diskstate: Could not write file %s: %s", *m_tempFilename, *FileSystem::GetLastErrorMessage());
+	if (m_file.Active())
+	{
+		m_file.Close();
+	}
+	FileSystem::DeleteFile(m_tempFilename);
+	return false;
 }
 
 StateDiskFile* StateFile::BeginRead()
@@ -313,8 +346,11 @@ bool DiskState::SaveDownloadQueue(DownloadQueue* downloadQueue, bool saveHistory
 	}
 
 	// progress-file isn't needed after saving of full queue data
-	StateFile progressStateFile("progress", DISKSTATE_QUEUE_VERSION, true);
-	progressStateFile.Discard();
+	if (ok)
+	{
+		StateFile progressStateFile("progress", DISKSTATE_QUEUE_VERSION, true);
+		progressStateFile.Discard();
+	}
 
 	return ok;
 }
