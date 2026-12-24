@@ -626,14 +626,15 @@ bool FileOutranks(FileInfo* fileInfo, FileInfo* other)
 } // namespace
 
 // The file the scan serves next, without moving any cursor. Files whose exhausted mark is this pass are skipped.
-// Files of a lower-ranked NZB are served as soon as the higher-ranked NZBs have no waiting article left, even if some
-// of their articles are still in flight: otherwise all other connections would be idle until the last one is finished,
-// e.g. while a slow backup server delivers it.
+// busyFile: the first file with downloads in flight in the highest-ranked eligible forced NZB; the caller weighs it
+// against the pick. Only a forced NZB holds back the others: with any other priority, the connections its last articles
+// do not need would be idle, e.g. while a slow backup server delivers them.
 FileInfo* QueueCoordinator::PickNextFile(DownloadQueue* downloadQueue, uint64_t pass, time_t curDate,
-	FileInfo*& propagationWaitFile)
+	FileInfo*& propagationWaitFile, FileInfo*& busyFile)
 {
 	FileInfo* fileInfo = nullptr;
 	propagationWaitFile = nullptr;
+	busyFile = nullptr;
 
 	for (NzbInfo* nzbInfo : downloadQueue->GetQueue())
 	{
@@ -646,17 +647,25 @@ FileInfo* QueueCoordinator::PickNextFile(DownloadQueue* downloadQueue, uint64_t 
 		{
 			continue;
 		}
-		// The files of an NZB that does not outrank the pick cannot replace it.
-		if (fileInfo && !nzbHigherPriority)
-		{
-			continue;
-		}
+		bool outranksPick = !fileInfo || nzbHigherPriority;
 
 		for (FileInfo* fileInfo1 : nzbInfo->GetFileList())
 		{
 			bool alreadyChecked = fileInfo1->GetExhaustedPass() == pass;
 
 			bool propagationWait = IsPropagationWait(fileInfo1->GetTime(), g_Options->GetPropagationDelay(), curDate);
+
+			bool startable = !fileInfo1->GetPaused() && !fileInfo1->GetDeleted() && !propagationWait;
+			if (startable && nzbInfo->GetForcePriority() && fileInfo1->GetActiveDownloads() > 0 &&
+				(!busyFile || NzbOutranks(nzbInfo, busyFile->GetNzbInfo())))
+			{
+				busyFile = fileInfo1;
+			}
+
+			if (!outranksPick)
+			{
+				continue;
+			}
 
 			bool higherPriority = fileInfo && FileOutranks(fileInfo1, fileInfo);
 
@@ -695,7 +704,14 @@ bool QueueCoordinator::GetNextArticle(DownloadQueue* downloadQueue, FileInfo*& f
 	for (;;)
 	{
 		FileInfo* propagationWaitFile = nullptr;
-		fileInfo = PickNextFile(downloadQueue, pass, curDate, propagationWaitFile);
+		FileInfo* busyFile = nullptr;
+		fileInfo = PickNextFile(downloadQueue, pass, curDate, propagationWaitFile, busyFile);
+		// A forced NZB with downloads in flight keeps the connections: the pick waits for it.
+		if (fileInfo && busyFile && NzbOutranks(busyFile->GetNzbInfo(), fileInfo->GetNzbInfo()))
+		{
+			fileInfo = nullptr;
+			propagationWaitFile = nullptr;
+		}
 
 		if (!fileInfo)
 		{
@@ -1835,8 +1851,9 @@ void QueueCoordinator::WithdrawWaitingArticles(DownloadQueue* downloadQueue)
 	const uint64_t pass = ++m_scanPass;
 	FileInfo* leader = nullptr;
 	FileInfo* propagationWait = nullptr;
-	for (FileInfo* candidate = PickNextFile(downloadQueue, pass, curDate, propagationWait); candidate;
-		 candidate = PickNextFile(downloadQueue, pass, curDate, propagationWait))
+	FileInfo* busyFile = nullptr;
+	for (FileInfo* candidate = PickNextFile(downloadQueue, pass, curDate, propagationWait, busyFile); candidate;
+		 candidate = PickNextFile(downloadQueue, pass, curDate, propagationWait, busyFile))
 	{
 		if (HasWaitingArticle(candidate))
 		{
@@ -1844,6 +1861,13 @@ void QueueCoordinator::WithdrawWaitingArticles(DownloadQueue* downloadQueue)
 			break;
 		}
 		candidate->SetExhaustedPass(pass);
+	}
+	// Within one NZB the waiting file leads (tail fill). A forced NZB with downloads in flight that outranks it leads instead,
+	// and then withdraws only the NZBs it outranks: its own files keep their batches.
+	const bool busyLeads = busyFile && (!leader || NzbOutranks(busyFile->GetNzbInfo(), leader->GetNzbInfo()));
+	if (busyLeads)
+	{
+		leader = busyFile;
 	}
 
 	// the position is needed only to rank the other files against a leader
@@ -1877,7 +1901,8 @@ void QueueCoordinator::WithdrawWaitingArticles(DownloadQueue* downloadQueue)
 		for (FileInfo* fileInfo : nzbInfo->GetFileList())
 		{
 			const ScanRank rank{fileInfo, position++};
-			const bool servedAfterLeader = pumpStarts && !firstArticlesFirst && ServedBefore(leaderRank, rank);
+			const bool servedAfterLeader = pumpStarts && !firstArticlesFirst &&
+				(busyLeads ? NzbOutranks(leader->GetNzbInfo(), nzbInfo) : ServedBefore(leaderRank, rank));
 			// A global pause holds everything but forced NZBs; a temporary pause holds everything but ExtraPriority
 			// files.
 			const bool heldByPause = (globalPause && !nzbInfo->GetForcePriority()) ||
