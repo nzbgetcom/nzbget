@@ -394,7 +394,13 @@ WebDownloader::EStatus WebDownloader::DownloadBody()
 	m_gUnzipStream.reset();
 #endif
 
-	m_outFile.Close();
+	// Small files are completely in the write buffer until now, so a full disk only shows here.
+	if (m_outFile.Active() && !m_outFile.Close() && end)
+	{
+		ReportWriteError();
+		Status = adFatalError;
+		end = false;
+	}
 
 	if (!end && Status == adRunning && !IsStopped())
 	{
@@ -569,8 +575,9 @@ bool WebDownloader::Write(void* buffer, int len)
 				return false;
 			}
 
-			if (outLen > 0 && m_outFile.Write(outBuf, outLen) <= 0)
+			if (outLen > 0 && m_outFile.Write(outBuf, outLen) != outLen)
 			{
+				ReportWriteError();
 				return false;
 			}
 
@@ -585,7 +592,17 @@ bool WebDownloader::Write(void* buffer, int len)
 	else
 #endif
 
-	return m_outFile.Write(buffer, len) > 0;
+	if (m_outFile.Write(buffer, len) != len)
+	{
+		ReportWriteError();
+		return false;
+	}
+	return true;
+}
+
+void WebDownloader::ReportWriteError()
+{
+	error("URL %s: Could not write file %s: %s", *m_infoName, *m_outputFilename, *FileSystem::GetLastErrorMessage());
 }
 
 bool WebDownloader::PrepareFile()
