@@ -36,8 +36,8 @@ namespace network::nntp
 class ReadBuffer final
 {
 public:
-	static constexpr size_t CAPACITY = size_t{256} * 1024;
-	static constexpr size_t COMPACT_THRESHOLD = size_t{64} * 1024;
+	static constexpr size_t CAPACITY = size_t{64} * 1024;
+	static constexpr size_t COMPACT_THRESHOLD = size_t{16} * 1024;
 
 	std::span<char> Pending() noexcept { return {m_data.data() + m_begin, m_end - m_begin}; }
 	bool Empty() const noexcept { return m_begin == m_end; }

@@ -26,8 +26,9 @@
 namespace network::nntp
 {
 
-/// Hard ceiling of a connection's adaptive pipeline depth.
-inline constexpr size_t MAX_PIPELINE_DEPTH = 32;
+/// Hard ceiling of a connection's adaptive pipeline depth. Above the largest plausible per-connection BDP, with
+/// headroom, and it bounds the damage of a bad measurement.
+inline constexpr size_t MAX_PIPELINE_DEPTH = 16;
 
 /// Starting depth for Auto and Pipelined; Sequential stays at one, and a refusal can pin a window to one.
 inline constexpr size_t DEFAULT_PIPELINE_DEPTH = 4;
@@ -99,7 +100,8 @@ public:
 	PipelineWindow(size_t minWindow, size_t maxWindow) noexcept;
 
 	size_t Window() const noexcept { return m_window; }
-	/// The depth this connection has learned: moves toward Target() by at most a factor of four up, and halves down.
+	/// The depth this connection has learned. Warmup (the first bodies) grows it toward Target() by a factor of four,
+	/// later bodies by one; a drop snaps it to Target().
 	size_t Depth() const noexcept { return m_depth; }
 	/// The depth that keeps the link busy, within the limit; the minimum until a body has completed.
 	size_t Target() const noexcept;
@@ -120,6 +122,9 @@ public:
 	void SetPinned(bool pinned) noexcept;
 	/// Starts a new session at the minimum; a server pin is kept.
 	void Restart() noexcept;
+	/// Forgets the measured round and transfer times after an idle reuse, since the path may have changed. The depth
+	/// is kept; the next body relearns both.
+	void InvalidatePath() noexcept;
 
 private:
 	size_t m_minWindow;
@@ -129,6 +134,7 @@ private:
 	size_t m_depth;
 	double m_roundMs{0};
 	double m_bodyMs{0};
+	size_t m_bodySamples{0};
 	bool m_pinned{false};
 };
 

@@ -142,8 +142,8 @@ BOOST_AUTO_TEST_CASE(PipelineWindow_GrowsByFourTowardTarget)
 	BOOST_CHECK_EQUAL(window.Depth(), 6u);
 }
 
-// Above the target the depth halves, but never drops below the target.
-BOOST_AUTO_TEST_CASE(PipelineWindow_HalvesTowardTargetFromAbove)
+// Above the target the depth snaps down to it in one body: queueing past the target only delays articles.
+BOOST_AUTO_TEST_CASE(PipelineWindow_SnapsToTargetFromAbove)
 {
 	PipelineWindow window(1, MAX_PIPELINE_DEPTH);
 	window.RecordBody(100000ms, 1ms);
@@ -155,8 +155,17 @@ BOOST_AUTO_TEST_CASE(PipelineWindow_HalvesTowardTargetFromAbove)
 
 	window.Follow(window.Depth());
 	window.RecordBody(386ms, 320ms);
-	BOOST_CHECK_EQUAL(window.Depth(), MAX_PIPELINE_DEPTH / 2);
-	BOOST_CHECK_GE(window.Depth(), window.Target());
+	BOOST_CHECK_EQUAL(window.Depth(), window.Target());
+	BOOST_CHECK_LT(window.Depth(), MAX_PIPELINE_DEPTH);
+}
+
+// A new session starts at the safety floor, so its first body cannot overshoot a short pipe.
+BOOST_AUTO_TEST_CASE(PipelineWindow_RestartStartsAtFloorNotMinimum)
+{
+	PipelineWindow window(4, MAX_PIPELINE_DEPTH);
+	window.Restart();
+	BOOST_CHECK_EQUAL(window.Depth(), MIN_PIPELINE_DEPTH);
+	BOOST_CHECK_EQUAL(window.Window(), 4u);
 }
 
 // A tail or request-budget clamp holds the depth: the samples are kept, the depth is not moved.
@@ -387,6 +396,67 @@ BOOST_AUTO_TEST_CASE(PipelineWindow_FollowHonoursPinAndRestart)
 	BOOST_CHECK_EQUAL(window.Window(), 3u);
 	window.Restart();
 	BOOST_CHECK_EQUAL(window.Window(), limits.min);
+}
+
+// The first bodies are averaged plainly, so one early outlier cannot pull the average away for many bodies.
+BOOST_AUTO_TEST_CASE(PipelineWindow_WarmupAveragesFirstBodies)
+{
+	PipelineWindow window(1, MAX_PIPELINE_DEPTH);
+	window.RecordBody(1000ms, 100ms);
+	window.RecordBody(1000ms, 300ms);
+	BOOST_CHECK_EQUAL(window.BodyMs(), 200.0);
+}
+
+// After eight bodies the average is a moving one: the newest body weighs a quarter.
+BOOST_AUTO_TEST_CASE(PipelineWindow_BodyAverageMovesAfterWarmup)
+{
+	PipelineWindow window(1, MAX_PIPELINE_DEPTH);
+	for (int i = 0; i < 8; ++i)
+	{
+		window.RecordBody(1000ms, 100ms);
+	}
+	window.RecordBody(1000ms, 300ms);
+	BOOST_CHECK_EQUAL(window.BodyMs(), 150.0);
+}
+
+// Warmup grows the depth by a factor of four toward the target; after it, the depth grows by one per body.
+BOOST_AUTO_TEST_CASE(PipelineWindow_GrowthIsOneAfterWarmup)
+{
+	PipelineWindow window(1, MAX_PIPELINE_DEPTH);
+	for (int i = 0; i < 8; ++i)
+	{
+		window.Follow(window.Depth());
+		window.RecordBody(40ms, 10ms);
+	}
+	BOOST_REQUIRE_EQUAL(window.Depth(), 4u);
+	window.Follow(window.Depth());
+	window.RecordBody(10000ms, 10ms);
+	BOOST_CHECK_EQUAL(window.Depth(), 5u);
+}
+
+// Idle reuse forgets the measured round and transfer times but keeps the learned depth; the next body relearns them.
+BOOST_AUTO_TEST_CASE(PipelineWindow_InvalidatePathKeepsDepthRelearnsBodyTime)
+{
+	PipelineWindow window(1, MAX_PIPELINE_DEPTH);
+	window.RecordBody(1200ms, 200ms);
+	BOOST_REQUIRE_EQUAL(window.Depth(), 4u);
+	window.InvalidatePath();
+	BOOST_CHECK_EQUAL(window.Depth(), 4u);
+	BOOST_CHECK_EQUAL(window.RoundMs(), 0.0);
+	BOOST_CHECK_EQUAL(window.BodyMs(), 0.0);
+	window.Follow(window.Depth());
+	window.RecordBody(1000ms, 100ms);
+	BOOST_CHECK_EQUAL(window.BodyMs(), 100.0);
+}
+
+// A new session restarts the body average too, instead of blending in the previous session's bodies.
+BOOST_AUTO_TEST_CASE(PipelineWindow_RestartRestartsBodyAverage)
+{
+	PipelineWindow window(1, MAX_PIPELINE_DEPTH);
+	window.RecordBody(1000ms, 100ms);
+	window.Restart();
+	window.RecordBody(1000ms, 300ms);
+	BOOST_CHECK_EQUAL(window.BodyMs(), 300.0);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -121,8 +121,9 @@ Awaitable<bool> ArticleAttempt::OpenSession(LeaseState& lease, bool& reused)
 	ConnectionSlot& connection = *slot.connection;
 	// A session idle this long may have been closed by the server. A failed probe drops it before any article is
 	// handed over, so the loss is not charged to an article: the lease dials a new session below.
-	if (connection.IsOpen() && std::chrono::steady_clock::now() - slot.idleSince >= m_deps.idleProbeAfter &&
-		!(co_await SessionAlive(connection.Client())))
+	const bool idleLong =
+		connection.IsOpen() && std::chrono::steady_clock::now() - slot.idleSince >= m_deps.idleProbeAfter;
+	if (idleLong && !(co_await SessionAlive(connection.Client())))
 	{
 		connection.Discard();
 		// The re-dial is a dial like any other: the gate and the session spacing count it as started, and its outcome
@@ -131,6 +132,11 @@ Awaitable<bool> ArticleAttempt::OpenSession(LeaseState& lease, bool& reused)
 	}
 	// A session open now was opened before this lease, unless the probe above dropped it and the lease dialed again.
 	reused = connection.IsOpen();
+	// A reused session idle this long may now sit on a different path: its learned body times are relearned.
+	if (reused && idleLong)
+	{
+		connection.Pipeline().InvalidatePath();
+	}
 	if (!reused)
 	{
 		auto connector = m_deps.connectors->Make(server, slot.executor);

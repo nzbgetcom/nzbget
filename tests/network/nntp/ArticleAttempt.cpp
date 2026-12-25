@@ -544,6 +544,68 @@ BOOST_AUTO_TEST_CASE(ArticleAttempt_HostSeesRedialStartedAfterStaleProbeLoss)
 					  "GROUP alt.binaries.test\r\nARTICLE <a1@test>\r\n");
 }
 
+// A session reused after sitting idle past the probe boundary forgets its old body times: they describe a path
+// that may be gone.
+BOOST_AUTO_TEST_CASE(ArticleAttempt_IdleReuseRelearnsBodyTime)
+{
+	asio::io_context ctx;
+	AttemptFixture fixture;
+	RecordingHost host;
+	LeaseState lease = MakeLease(ctx, PipelineLimits{1, MAX_PIPELINE_DEPTH});
+	auto transport = std::make_shared<ScriptTransport>(Greeting + "111 20260101000000\r\n" + GroupJoined +
+													   "220 0 <a1@test>\r\n" + Body);
+	ScriptConnector connector(transport);
+	SessionOutcome opened;
+	RunBlocking(ctx,
+				[&]() -> Awaitable<void>
+				{
+					opened = co_await lease.slot.connection->Open(connector, "", "", 5s, {});
+				}());
+	BOOST_REQUIRE(opened.Ok());
+	lease.slot.connection->Pipeline().RecordBody(10000ms, 5000ms);
+	lease.slot.idleSince = std::chrono::steady_clock::now() - 10s;
+
+	RunBlocking(ctx,
+				[&]() -> Awaitable<void>
+				{
+					ArticleAttempt attempt(host, fixture.Deps(1s));
+					co_await attempt.Run(lease);
+				}());
+
+	BOOST_CHECK_EQUAL(transport->Sent(), "DATE\r\nGROUP alt.binaries.test\r\nARTICLE <a1@test>\r\n");
+	BOOST_CHECK_LT(lease.slot.connection->Pipeline().BodyMs(), 1000.0);
+}
+
+// Ordinary reuse, inside the probe boundary, keeps the body times the session has learned.
+BOOST_AUTO_TEST_CASE(ArticleAttempt_ReuseWithinBoundaryKeepsBodyTime)
+{
+	asio::io_context ctx;
+	AttemptFixture fixture;
+	RecordingHost host;
+	LeaseState lease = MakeLease(ctx, PipelineLimits{1, MAX_PIPELINE_DEPTH});
+	auto transport = std::make_shared<ScriptTransport>(Greeting + GroupJoined + "220 0 <a1@test>\r\n" + Body);
+	ScriptConnector connector(transport);
+	SessionOutcome opened;
+	RunBlocking(ctx,
+				[&]() -> Awaitable<void>
+				{
+					opened = co_await lease.slot.connection->Open(connector, "", "", 5s, {});
+				}());
+	BOOST_REQUIRE(opened.Ok());
+	lease.slot.connection->Pipeline().RecordBody(10000ms, 5000ms);
+	lease.slot.idleSince = std::chrono::steady_clock::now() - 10s;
+
+	RunBlocking(ctx,
+				[&]() -> Awaitable<void>
+				{
+					ArticleAttempt attempt(host, fixture.Deps(30s));
+					co_await attempt.Run(lease);
+				}());
+
+	BOOST_CHECK_EQUAL(transport->Sent(), "GROUP alt.binaries.test\r\nARTICLE <a1@test>\r\n");
+	BOOST_CHECK_GE(lease.slot.connection->Pipeline().BodyMs(), 2500.0);
+}
+
 BOOST_AUTO_TEST_CASE(ArticleAttempt_HostSeesProbeEndedFalseForReusedProbingSession)
 {
 	asio::io_context ctx;

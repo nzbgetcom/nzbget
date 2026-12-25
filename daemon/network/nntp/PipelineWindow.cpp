@@ -31,7 +31,9 @@ namespace network::nntp
 constexpr double IDLE_TOLERANCE = 0.03;
 // Weight of the newest body in the moving average of transfer times.
 constexpr double BODY_TIME_WEIGHT = 0.25;
-// Growth factor per body while below the target: a lone request reaches the target in few round trips.
+// Bodies averaged plainly before the moving average takes over: the first ones set the baseline.
+constexpr size_t BODY_WARMUP_SAMPLES = 8;
+// Growth factor per body during warmup, while below the target: a lone request reaches the target in few round trips.
 constexpr size_t GROWTH_FACTOR = 4;
 
 size_t TailPipelineDepth(size_t target, size_t queued, size_t connections) noexcept
@@ -73,7 +75,16 @@ void PipelineWindow::RecordBody(std::chrono::milliseconds round, std::chrono::mi
 								std::chrono::milliseconds ahead) noexcept
 {
 	const double bodyMs = std::max(1.0, static_cast<double>(body.count()));
-	m_bodyMs = m_bodyMs == 0 ? bodyMs : m_bodyMs + BODY_TIME_WEIGHT * (bodyMs - m_bodyMs);
+	const bool warming = m_bodySamples < BODY_WARMUP_SAMPLES;
+	if (warming)
+	{
+		m_bodyMs = (m_bodyMs * static_cast<double>(m_bodySamples) + bodyMs) / static_cast<double>(m_bodySamples + 1);
+		++m_bodySamples;
+	}
+	else
+	{
+		m_bodyMs = m_bodyMs + BODY_TIME_WEIGHT * (bodyMs - m_bodyMs);
+	}
 	// The round includes the measured body-busy time queued ahead of this body; without it, it is the bare round trip.
 	m_roundMs = std::max(m_bodyMs, static_cast<double>(round.count()) - static_cast<double>(ahead.count()));
 	// A clamp below the depth holds it: the samples are still valid, but the depth that produced them is not ours.
@@ -82,18 +93,34 @@ void PipelineWindow::RecordBody(std::chrono::milliseconds round, std::chrono::mi
 		return;
 	}
 	const size_t target = Target();
-	// Up by a factor toward the target, down by half at most: queueing past the target only delays articles.
-	m_depth = target > m_depth ? std::min(target, m_depth * GROWTH_FACTOR) : std::max(target, m_depth / 2);
+	// Up toward the target: by a factor during warmup, when the baseline is unproven, then by one per body. Down
+	// snaps to the target: queueing past it only delays articles.
+	if (target > m_depth)
+	{
+		m_depth = std::min(target, warming ? m_depth * GROWTH_FACTOR : m_depth + 1);
+	}
+	else
+	{
+		m_depth = target;
+	}
 }
 
 void PipelineWindow::SetPinned(bool pinned) noexcept { m_pinned = pinned; }
 
 void PipelineWindow::Restart() noexcept
 {
-	m_depth = m_minWindow;
+	// A new session starts at the safety floor, not at the configured minimum: the first body must not overshoot a
+	// short pipe, and no connection starts below the floor.
+	m_depth = std::min(m_minWindow, MIN_PIPELINE_DEPTH);
 	m_window = m_pinned ? size_t{1} : m_minWindow;
+	InvalidatePath();
+}
+
+void PipelineWindow::InvalidatePath() noexcept
+{
 	m_roundMs = 0;
 	m_bodyMs = 0;
+	m_bodySamples = 0;
 }
 
 } // namespace network::nntp
