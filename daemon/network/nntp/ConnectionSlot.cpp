@@ -45,13 +45,14 @@ ConnectionSlot::ConnectionSlot(size_t maxWindow) : ConnectionSlot(PipelineLimits
 ConnectionSlot::ConnectionSlot(PipelineLimits limits) : m_pipeline(limits.min, limits.max) {}
 
 Awaitable<SessionOutcome> ConnectionSlot::Open(Connector& connector, std::string_view username,
-											   std::string_view password, std::chrono::milliseconds budget)
+											   std::string_view password, std::chrono::milliseconds budget,
+											   const std::function<void(size_t)>& onReceived)
 {
 	// The new session is built and authenticated before the commit; the commit below only
 	// moves pointers, so a failure leaves the previous session untouched.
 	try
 	{
-		auto opened = co_await OpenSession(connector, username, password, budget);
+		auto opened = co_await OpenSession(connector, username, password, budget, onReceived);
 		if (!opened.Ok())
 		{
 			// Ok() here would read as success although no client was opened; Handshake always sets an error.

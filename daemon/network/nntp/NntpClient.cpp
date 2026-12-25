@@ -169,7 +169,9 @@ Awaitable<Result<void>> NntpClient::Fill()
 		co_return Error::InvalidState;
 	}
 
+	const size_t before = m_buffer.TotalReceived();
 	auto read = co_await ReadMore(*m_transport, m_buffer);
+	NotifyReceived(before);
 	if (read.has_error())
 	{
 		m_broken = true;
@@ -246,7 +248,9 @@ Awaitable<Result<NntpClient::StatusReply>> NntpClient::ReadStatus()
 		co_return Error::InvalidState;
 	}
 
+	const size_t before = m_buffer.TotalReceived();
 	auto line = co_await ReadLine(*m_transport, m_buffer, MAX_STATUS_LENGTH);
+	NotifyReceived(before);
 	if (line.has_error())
 	{
 		m_broken = true;
@@ -259,6 +263,15 @@ Awaitable<Result<NntpClient::StatusReply>> NntpClient::ReadStatus()
 		co_return Error::ProtocolViolation;
 	}
 	co_return StatusReply{*status};
+}
+
+void NntpClient::NotifyReceived(size_t before)
+{
+	const size_t bytes = m_buffer.TotalReceived() - before;
+	if (bytes > 0 && m_onReceived)
+	{
+		m_onReceived(bytes);
+	}
 }
 
 } // namespace network::nntp

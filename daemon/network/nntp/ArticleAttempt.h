@@ -48,8 +48,7 @@ struct AttemptDeps
 	const SinkFactory& sinkFactory;
 	ServerOutageLog& outages;
 	RateLimiter& rateLimiter;
-	const std::function<void(size_t)>& onBodyBytes;
-	const std::function<void(int, size_t)>& onServerBytes;
+	const std::function<void(int, size_t)>& onReceivedBytes;
 	bool crcCheck;
 	bool rawArticle;
 };
@@ -71,7 +70,6 @@ private:
 	Awaitable<std::exception_ptr> CloseUnsettledSinks(LeaseState& lease);
 	void DecideRemaining(LeaseState& lease, const FetchResult& fetched);
 	std::optional<NextArticle> PullArticle(LeaseState& lease);
-	void CountReceived(LeaseState& lease);
 	Awaitable<void> SettleFront(LeaseState& lease, ArticleReport report);
 
 	AttemptHost& m_host;

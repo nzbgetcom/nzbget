@@ -78,8 +78,7 @@ NntpComponent::NntpComponent(async::ExecutorPool& executors, std::unique_ptr<Con
 		  .sinkFactory = m_sinkFactory,
 		  .outages = m_outages,
 		  .rateLimiter = m_rateLimiter,
-		  .onBodyBytes = m_onBodyBytes,
-		  .onServerBytes = m_onServerBytes,
+		  .onReceivedBytes = m_onReceivedBytes,
 		  .crcCheck = config.crcCheck,
 		  .rawArticle = config.rawArticle,
 	  })
@@ -92,8 +91,7 @@ NntpComponent::NntpComponent(async::ExecutorPool& executors, std::unique_ptr<Con
 	{
 		throw std::invalid_argument("NntpComponent: servers need a sinkFactory");
 	}
-	m_onBodyBytes = std::move(config.onBodyBytes);
-	m_onServerBytes = std::move(config.onServerBytes);
+	m_onReceivedBytes = std::move(config.onReceivedBytes);
 	SetServers(std::move(config.servers));
 }
 
@@ -196,6 +194,12 @@ bool NntpComponent::HasUsableServer() const
 {
 	std::lock_guard<std::mutex> lock(m_mutex);
 	return m_dispatcher.HasUsableServer();
+}
+
+bool NntpComponent::ServerMayDial(int serverId) const
+{
+	std::lock_guard<std::mutex> lock(m_mutex);
+	return m_dispatcher.MayDial(serverId);
 }
 bool NntpComponent::Submit(ArticleJob job)
 {
@@ -305,6 +309,38 @@ void NntpComponent::CancelFiles(std::span<const int64_t> fileIds)
 				   debug("Canceling %zu file(s): %zu queued article(s) dropped, %zu running lease(s) signalled",
 						 fileIds.size(), batch.canceled.size(), batch.targets.size());
 			   });
+}
+
+void NntpComponent::WithdrawFiles(std::span<const int64_t> fileIds)
+{
+	if (fileIds.empty())
+	{
+		return;
+	}
+	std::vector<int64_t> sorted(fileIds.begin(), fileIds.end());
+	std::ranges::sort(sorted);
+	const auto taken = [&sorted](const Pending& pending)
+	{ return std::ranges::binary_search(sorted, pending.job.fileId); };
+	std::vector<ArticleResult> dropped;
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		for (const Pending& pending : m_queue)
+		{
+			if (taken(pending))
+			{
+				dropped.push_back(CanceledArticleResult(pending));
+			}
+		}
+		// Dropping the queued jobs cannot throw. Running leases keep their claimed articles and connections.
+		m_queue.EraseIf(taken);
+	}
+	const size_t droppedCount = dropped.size();
+	for (auto& result : dropped)
+	{
+		PushResultBestEffort(*m_completions, std::move(result));
+	}
+	RunGuarded("withdraw log",
+			   [&] { debug("Withdrawing %zu file(s): %zu queued article(s) dropped", fileIds.size(), droppedCount); });
 }
 
 void NntpComponent::Pump()

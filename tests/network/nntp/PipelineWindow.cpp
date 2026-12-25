@@ -24,23 +24,10 @@
 #include "ConnectionSlot.h"
 #include "PipelineWindow.h"
 
-using network::nntp::PipelineWindow;
+using namespace network::nntp;
+using namespace std::chrono_literals;
 
 BOOST_AUTO_TEST_SUITE(NetworkTest)
-
-using namespace network::nntp;
-
-namespace
-{
-
-// Production calls Follow before each claim, so a growth is visible to the next RecordBody.
-void Record(PipelineWindow& window, int latencyMs)
-{
-	window.Follow(window.Depth());
-	window.RecordBody(std::chrono::milliseconds(latencyMs));
-}
-
-} // namespace
 
 BOOST_AUTO_TEST_CASE(PipelineWindow_StartsAtMinimum)
 {
@@ -48,25 +35,45 @@ BOOST_AUTO_TEST_CASE(PipelineWindow_StartsAtMinimum)
 	BOOST_CHECK_EQUAL(window.Window(), 2u);
 }
 
-// Auto and Pipelined start at four requests in flight, so a connection does not begin at the two that a fast link
-// drains before the first measurement.
-BOOST_AUTO_TEST_CASE(PipelineWindow_AutoAndPipelinedStartAtFour)
+// Auto and Pipelined start at the connection-aware baseline; only Sequential is fixed at one.
+BOOST_AUTO_TEST_CASE(PipelineWindow_AutoAndPipelinedStartAtBaseline)
 {
 	ConnectionSlot autoSlot(LimitsFor(PipelineMode::Auto));
 	BOOST_CHECK_EQUAL(autoSlot.Pipeline().Window(), 4u);
 	ConnectionSlot pipelinedSlot(LimitsFor(PipelineMode::Pipelined));
 	BOOST_CHECK_EQUAL(pipelinedSlot.Pipeline().Window(), 4u);
+	BOOST_CHECK_EQUAL(LimitsFor(PipelineMode::Sequential).min, 1u);
+	BOOST_CHECK_EQUAL(LimitsFor(PipelineMode::Sequential).max, 1u);
 }
 
-BOOST_AUTO_TEST_CASE(PipelineWindow_InitialDepthAndRequestBudgetScaleWithConnections)
+// The baseline is shared across a server's connections, but Auto/Pipelined never collapse below two.
+BOOST_AUTO_TEST_CASE(PipelineWindow_InitialDepthScalesWithConnections)
 {
 	BOOST_CHECK_EQUAL(InitialPipelineDepth(1), 4u);
 	BOOST_CHECK_EQUAL(InitialPipelineDepth(16), 4u);
 	BOOST_CHECK_EQUAL(InitialPipelineDepth(32), 2u);
-	BOOST_CHECK_EQUAL(InitialPipelineDepth(64), 1u);
-	BOOST_CHECK_EQUAL(InitialPipelineDepth(300), 1u);
-	BOOST_CHECK_EQUAL(LimitsFor(PipelineMode::Auto, 300).min, 1u);
+	BOOST_CHECK_EQUAL(InitialPipelineDepth(64), 2u);
+	BOOST_CHECK_EQUAL(InitialPipelineDepth(300), 2u);
+	const PipelineLimits auto16 = LimitsFor(PipelineMode::Auto, 16);
+	BOOST_CHECK_EQUAL(auto16.min, 4u);
+	BOOST_CHECK_EQUAL(auto16.max, MAX_PIPELINE_DEPTH);
+	BOOST_CHECK_EQUAL(LimitsFor(PipelineMode::Pipelined, 64).min, 2u);
+}
 
+// The hard Auto/Pipelined safety floor keeps a slow link above one request; only tail spreading may follow one.
+BOOST_AUTO_TEST_CASE(PipelineWindow_AutoSlowConnectionStopsAtSafetyFloor)
+{
+	const PipelineLimits limits = LimitsFor(PipelineMode::Auto, 64);
+	PipelineWindow window(limits.min, limits.max);
+	window.RecordBody(20070ms, 20000ms);
+	BOOST_CHECK_EQUAL(window.Target(), 2u);
+	BOOST_CHECK_EQUAL(window.Depth(), 2u);
+	window.Follow(1);
+	BOOST_CHECK_EQUAL(window.Window(), 1u);
+}
+
+BOOST_AUTO_TEST_CASE(PipelineWindow_RequestBudgetScalesWithConnections)
+{
 	BOOST_CHECK_EQUAL(PipelineRequestBudget(1), 64u);
 	BOOST_CHECK_EQUAL(PipelineRequestBudget(8), 64u);
 	BOOST_CHECK_EQUAL(PipelineRequestBudget(16), 128u);
@@ -76,7 +83,7 @@ BOOST_AUTO_TEST_CASE(PipelineWindow_InitialDepthAndRequestBudgetScaleWithConnect
 	BOOST_CHECK_EQUAL(PipelineConnectionCap(300), 3u);
 }
 
-// Follow sets the window depth; only RecordBody and RecordLoss change the adaptive depth.
+// Follow sets the window depth; only RecordBody moves the adaptive depth.
 BOOST_AUTO_TEST_CASE(PipelineWindow_FollowSetsDepth)
 {
 	PipelineWindow window(1, 16);
@@ -98,145 +105,203 @@ BOOST_AUTO_TEST_CASE(PipelineWindow_AdaptiveDepthStartsAtMinimum)
 {
 	PipelineWindow window(2, 16);
 	BOOST_CHECK_EQUAL(window.Depth(), 2u);
+	BOOST_CHECK_EQUAL(window.Target(), 2u);
 }
 
-// Latency at the baseline means the server is not queuing: a full window grows the depth by one per body.
-BOOST_AUTO_TEST_CASE(PipelineWindow_FlatLatencyGrowsByOne)
+// Target is ceil((1 - 3%) * round / body): 386 ms round trip with 320 ms transfer needs two requests in flight.
+BOOST_AUTO_TEST_CASE(PipelineWindow_TargetIsBandwidthDelayProduct)
 {
-	PipelineWindow window(4, MAX_PIPELINE_DEPTH);
-	Record(window, 10);
-	BOOST_CHECK_EQUAL(window.Depth(), 5u);
-	Record(window, 10);
-	BOOST_CHECK_EQUAL(window.Depth(), 6u);
-	Record(window, 12);
-	BOOST_CHECK_EQUAL(window.Depth(), 7u);
+	PipelineWindow mid(1, MAX_PIPELINE_DEPTH);
+	mid.RecordBody(386ms, 320ms);
+	BOOST_CHECK_EQUAL(mid.Target(), 2u);
+
+	PipelineWindow huge(1, MAX_PIPELINE_DEPTH);
+	huge.RecordBody(1200ms, 200ms);
+	BOOST_CHECK_EQUAL(huge.Target(), 6u);
 }
 
-BOOST_AUTO_TEST_CASE(PipelineWindow_FlatLatencyReachesMaximum)
+// A slow connection's round is its transfer plus a few milliseconds: one request keeps it as busy as it can be.
+BOOST_AUTO_TEST_CASE(PipelineWindow_SlowConnectionTargetsOneRequest)
 {
-	PipelineWindow window(4, MAX_PIPELINE_DEPTH);
-	for (int i = 0; i < 40; ++i)
-	{
-		Record(window, 10);
-	}
-	BOOST_CHECK_EQUAL(window.Depth(), MAX_PIPELINE_DEPTH);
+	PipelineWindow window(1, MAX_PIPELINE_DEPTH);
+	window.RecordBody(20070ms, 20000ms);
+	BOOST_CHECK_EQUAL(window.Target(), 1u);
+	window.Follow(window.Depth());
+	window.RecordBody(20070ms, 20000ms);
+	BOOST_CHECK_EQUAL(window.Depth(), 1u);
 }
 
-// Latency between the flat and the queuing limit holds the depth.
-BOOST_AUTO_TEST_CASE(PipelineWindow_LatencyBetweenLimitsHoldsDepth)
+// Growth is by a factor of four toward the target, never past it.
+BOOST_AUTO_TEST_CASE(PipelineWindow_GrowsByFourTowardTarget)
 {
-	PipelineWindow window(4, MAX_PIPELINE_DEPTH);
-	Record(window, 100);
-	BOOST_REQUIRE_EQUAL(window.Depth(), 5u);
-	Record(window, 150);
-	BOOST_CHECK_EQUAL(window.Depth(), 5u);
-}
-
-// Latency well above the baseline means the server queues our requests: the depth halves.
-BOOST_AUTO_TEST_CASE(PipelineWindow_InflatedLatencyHalvesDepth)
-{
-	PipelineWindow window(2, MAX_PIPELINE_DEPTH);
-	for (int i = 0; i < 6; ++i)
-	{
-		Record(window, 100);
-	}
-	BOOST_REQUIRE_EQUAL(window.Depth(), 8u);
-	Record(window, 300);
+	PipelineWindow window(1, MAX_PIPELINE_DEPTH);
+	window.RecordBody(1200ms, 200ms);
 	BOOST_CHECK_EQUAL(window.Depth(), 4u);
-}
-
-// The halving stops at the minimum.
-BOOST_AUTO_TEST_CASE(PipelineWindow_InflatedLatencyStopsAtMinimum)
-{
-	PipelineWindow window(4, MAX_PIPELINE_DEPTH);
-	Record(window, 100);
-	Record(window, 300);
-	BOOST_CHECK_EQUAL(window.Depth(), 4u);
-}
-
-// The baseline is the lowest latency of the session, so a faster body lowers the limits.
-BOOST_AUTO_TEST_CASE(PipelineWindow_BaselineIsLowestLatency)
-{
-	PipelineWindow window(4, MAX_PIPELINE_DEPTH);
-	Record(window, 100);
-	BOOST_REQUIRE_EQUAL(window.Depth(), 5u);
-	Record(window, 50);
-	BOOST_REQUIRE_EQUAL(window.Depth(), 6u);
-	Record(window, 120);
-	BOOST_CHECK_EQUAL(window.Depth(), 4u);
-}
-
-// A few milliseconds of jitter on a fast link is not queuing.
-BOOST_AUTO_TEST_CASE(PipelineWindow_FastLinkJitterIsNotQueuing)
-{
-	PipelineWindow window(4, MAX_PIPELINE_DEPTH);
-	Record(window, 1);
-	BOOST_REQUIRE_EQUAL(window.Depth(), 5u);
-	Record(window, 5);
+	window.Follow(window.Depth());
+	window.RecordBody(1200ms, 200ms);
 	BOOST_CHECK_EQUAL(window.Depth(), 6u);
 }
 
-// A tail or request-budget clamp must not teach a depth above the effective window.
-BOOST_AUTO_TEST_CASE(PipelineWindow_ClampedWindowDoesNotGrowDepth)
+// Above the target the depth halves, but never drops below the target.
+BOOST_AUTO_TEST_CASE(PipelineWindow_HalvesTowardTargetFromAbove)
 {
-	PipelineWindow window(4, MAX_PIPELINE_DEPTH);
+	PipelineWindow window(1, MAX_PIPELINE_DEPTH);
+	window.RecordBody(100000ms, 1ms);
+	window.Follow(window.Depth());
+	window.RecordBody(100000ms, 1ms);
+	window.Follow(window.Depth());
+	window.RecordBody(100000ms, 1ms);
+	BOOST_REQUIRE_EQUAL(window.Depth(), MAX_PIPELINE_DEPTH);
+
+	window.Follow(window.Depth());
+	window.RecordBody(386ms, 320ms);
+	BOOST_CHECK_EQUAL(window.Depth(), MAX_PIPELINE_DEPTH / 2);
+	BOOST_CHECK_GE(window.Depth(), window.Target());
+}
+
+// A tail or request-budget clamp holds the depth: the samples are kept, the depth is not moved.
+BOOST_AUTO_TEST_CASE(PipelineWindow_ClampedWindowHoldsDepth)
+{
+	PipelineWindow window(1, MAX_PIPELINE_DEPTH);
+	window.RecordBody(100000ms, 1ms);
+	BOOST_REQUIRE_EQUAL(window.Depth(), 4u);
 	window.Follow(2);
-	window.RecordBody(std::chrono::milliseconds(10));
+	window.RecordBody(100000ms, 1ms);
 	BOOST_CHECK_EQUAL(window.Depth(), 4u);
-	Record(window, 10);
-	BOOST_CHECK_EQUAL(window.Depth(), 5u);
-}
-
-// A session that lost requests in flight halves the depth, down to the minimum.
-BOOST_AUTO_TEST_CASE(PipelineWindow_LossHalvesDepthToMinimum)
-{
-	PipelineWindow window(2, MAX_PIPELINE_DEPTH);
-	for (int i = 0; i < 6; ++i)
-	{
-		Record(window, 10);
-	}
-	BOOST_REQUIRE_EQUAL(window.Depth(), 8u);
-	window.RecordLoss();
-	BOOST_CHECK_EQUAL(window.Depth(), 4u);
-	window.RecordLoss();
-	BOOST_CHECK_EQUAL(window.Depth(), 2u);
-	window.RecordLoss();
-	BOOST_CHECK_EQUAL(window.Depth(), 2u);
 }
 
 BOOST_AUTO_TEST_CASE(PipelineWindow_SequentialModeNeverGrows)
 {
 	ConnectionSlot slot(LimitsFor(PipelineMode::Sequential));
-	for (int i = 0; i < 3; ++i)
-	{
-		slot.Pipeline().RecordBody(std::chrono::milliseconds(10));
-	}
+	slot.Pipeline().RecordBody(1200ms, 200ms);
 	BOOST_CHECK_EQUAL(slot.Pipeline().Depth(), 1u);
 	BOOST_CHECK_EQUAL(slot.Pipeline().Window(), 1u);
 }
 
 BOOST_AUTO_TEST_CASE(PipelineWindow_PinnedWindowDoesNotGrow)
 {
-	PipelineWindow window(2, 16);
+	PipelineWindow window(1, 16);
 	window.SetPinned(true);
-	Record(window, 10);
-	BOOST_CHECK_EQUAL(window.Depth(), 2u);
+	window.RecordBody(1200ms, 200ms);
+	BOOST_CHECK_EQUAL(window.Depth(), 1u);
 	window.SetPinned(false);
-	Record(window, 10);
-	BOOST_CHECK_EQUAL(window.Depth(), 3u);
+	window.RecordBody(1200ms, 200ms);
+	BOOST_CHECK_EQUAL(window.Depth(), 4u);
 }
 
-// A new session starts the adaptive depth over at the minimum, and its baseline is measured afresh.
-BOOST_AUTO_TEST_CASE(PipelineWindow_RestartResetsAdaptiveDepthAndBaseline)
+// The connection cap is a limit on the depth: it applies at once, and it bounds the target.
+BOOST_AUTO_TEST_CASE(PipelineWindow_LimitCapsDepthAtOnce)
 {
-	PipelineWindow window(2, 16);
-	Record(window, 100);
-	BOOST_REQUIRE_EQUAL(window.Depth(), 3u);
-	window.Restart();
+	PipelineWindow window(1, MAX_PIPELINE_DEPTH);
+	window.RecordBody(1200ms, 200ms);
+	window.Follow(window.Depth());
+	window.RecordBody(1200ms, 200ms);
+	BOOST_REQUIRE_EQUAL(window.Depth(), 6u);
+
+	window.SetLimit(2);
 	BOOST_CHECK_EQUAL(window.Depth(), 2u);
+	BOOST_CHECK_EQUAL(window.Target(), 2u);
+	window.Follow(6);
 	BOOST_CHECK_EQUAL(window.Window(), 2u);
-	Record(window, 300);
-	BOOST_CHECK_EQUAL(window.Depth(), 3u);
+}
+
+BOOST_AUTO_TEST_CASE(PipelineWindow_LimitRaiseLetsDepthGrow)
+{
+	PipelineWindow window(1, MAX_PIPELINE_DEPTH);
+	window.SetLimit(2);
+	window.RecordBody(1200ms, 200ms);
+	BOOST_REQUIRE_EQUAL(window.Depth(), 2u);
+
+	window.SetLimit(MAX_PIPELINE_DEPTH);
+	window.Follow(window.Depth());
+	window.RecordBody(1200ms, 200ms);
+	BOOST_CHECK_EQUAL(window.Depth(), 6u);
+}
+
+// Connections rising from 1 to 16 cut the cap from 32 to 8, and the depth follows at once.
+BOOST_AUTO_TEST_CASE(PipelineWindow_ConnectionsRiseShrinkDepth)
+{
+	PipelineWindow window(1, MAX_PIPELINE_DEPTH);
+	window.RecordBody(100000ms, 1ms);
+	window.Follow(window.Depth());
+	window.RecordBody(100000ms, 1ms);
+	window.Follow(window.Depth());
+	window.RecordBody(100000ms, 1ms);
+	BOOST_REQUIRE_EQUAL(window.Depth(), MAX_PIPELINE_DEPTH);
+
+	window.SetLimit(PipelineConnectionCap(16));
+	BOOST_CHECK_EQUAL(window.Depth(), 8u);
+	window.Follow(MAX_PIPELINE_DEPTH);
+	BOOST_CHECK_EQUAL(window.Window(), 8u);
+}
+
+// A limit that is lifted (connections fall back to one) lets the depth grow again.
+BOOST_AUTO_TEST_CASE(PipelineWindow_ConnectionsFallGrowDepth)
+{
+	PipelineWindow window(1, MAX_PIPELINE_DEPTH);
+	window.SetLimit(PipelineConnectionCap(16));
+	window.RecordBody(100000ms, 1ms);
+	BOOST_REQUIRE_EQUAL(window.Depth(), 4u);
+
+	window.SetLimit(PipelineConnectionCap(1));
+	window.Follow(window.Depth());
+	window.RecordBody(100000ms, 1ms);
+	BOOST_REQUIRE_EQUAL(window.Depth(), 16u);
+	window.Follow(window.Depth());
+	window.RecordBody(100000ms, 1ms);
+	BOOST_CHECK_EQUAL(window.Depth(), MAX_PIPELINE_DEPTH);
+}
+
+// A body that waited behind queued transfers has their measured body-busy time taken out of its round trip.
+BOOST_AUTO_TEST_CASE(PipelineWindow_RoundTripExcludesQueuedTransfers)
+{
+	PipelineWindow window(1, MAX_PIPELINE_DEPTH);
+	window.RecordBody(1000ms, 200ms, 800ms);
+	BOOST_CHECK_EQUAL(window.RoundMs(), 200.0);
+}
+
+// The subtraction uses the measured time ahead, not one current body time per request ahead.
+BOOST_AUTO_TEST_CASE(PipelineWindow_RoundTripSubtractsActualAheadDuration)
+{
+	PipelineWindow window(1, MAX_PIPELINE_DEPTH);
+	window.RecordBody(1000ms, 200ms, 300ms);
+	BOOST_CHECK_EQUAL(window.RoundMs(), 700.0);
+}
+
+// The queue estimate can never push the round below one transfer.
+BOOST_AUTO_TEST_CASE(PipelineWindow_RoundTripNeverBelowTransfer)
+{
+	PipelineWindow window(1, MAX_PIPELINE_DEPTH);
+	window.RecordBody(300ms, 200ms, 800ms);
+	BOOST_CHECK_EQUAL(window.RoundMs(), 200.0);
+}
+
+// A round trip that rose (VPN on) shows in the next body, and the depth grows to the new target.
+BOOST_AUTO_TEST_CASE(PipelineWindow_RoundTripRiseSeenByNextBody)
+{
+	PipelineWindow window(1, MAX_PIPELINE_DEPTH);
+	window.RecordBody(386ms, 320ms);
+	BOOST_REQUIRE_EQUAL(window.Depth(), 2u);
+
+	window.Follow(window.Depth());
+	window.RecordBody(1500ms, 320ms, 320ms);
+	BOOST_CHECK_EQUAL(window.RoundMs(), 1180.0);
+	BOOST_CHECK_EQUAL(window.Target(), 4u);
+	BOOST_CHECK_EQUAL(window.Depth(), 4u);
+}
+
+// A round trip that fell (VPN off) shows in the next body, and the depth halves toward the new target.
+BOOST_AUTO_TEST_CASE(PipelineWindow_RoundTripFallSeenByNextBody)
+{
+	PipelineWindow window(1, MAX_PIPELINE_DEPTH);
+	window.RecordBody(1200ms, 320ms);
+	BOOST_REQUIRE_EQUAL(window.Depth(), 4u);
+
+	window.Follow(window.Depth());
+	window.RecordBody(706ms, 320ms, 320ms);
+	BOOST_CHECK_EQUAL(window.RoundMs(), 386.0);
+	BOOST_CHECK_EQUAL(window.Target(), 2u);
+	BOOST_CHECK_EQUAL(window.Depth(), 2u);
 }
 
 BOOST_AUTO_TEST_CASE(PipelineWindow_PipelinedFollowsUpToMaximum)
@@ -244,6 +309,20 @@ BOOST_AUTO_TEST_CASE(PipelineWindow_PipelinedFollowsUpToMaximum)
 	ConnectionSlot slot(LimitsFor(PipelineMode::Pipelined));
 	slot.Pipeline().Follow(100);
 	BOOST_CHECK_EQUAL(slot.Pipeline().Window(), MAX_PIPELINE_DEPTH);
+}
+
+// A new session starts the depth over at the minimum and forgets the measured round and transfer times.
+BOOST_AUTO_TEST_CASE(PipelineWindow_RestartForgetsMeasurements)
+{
+	PipelineWindow window(1, 16);
+	window.RecordBody(386ms, 320ms);
+	BOOST_REQUIRE_EQUAL(window.Depth(), 2u);
+	window.Restart();
+	BOOST_CHECK_EQUAL(window.Depth(), 1u);
+	BOOST_CHECK_EQUAL(window.Window(), 1u);
+	BOOST_CHECK_EQUAL(window.RoundMs(), 0.0);
+	BOOST_CHECK_EQUAL(window.BodyMs(), 0.0);
+	BOOST_CHECK_EQUAL(window.Target(), 1u);
 }
 
 BOOST_AUTO_TEST_CASE(PipelineWindow_RestartReturnsToMinimum)
@@ -307,7 +386,7 @@ BOOST_AUTO_TEST_CASE(PipelineWindow_FollowHonoursPinAndRestart)
 	window.Follow(3);
 	BOOST_CHECK_EQUAL(window.Window(), 3u);
 	window.Restart();
-	BOOST_CHECK_EQUAL(window.Window(), DEFAULT_PIPELINE_DEPTH);
+	BOOST_CHECK_EQUAL(window.Window(), limits.min);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

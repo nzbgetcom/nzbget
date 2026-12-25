@@ -62,6 +62,25 @@ BOOST_AUTO_TEST_CASE(ServerTable_SecondRefusalPinsAndBlocksOnlyPipelined)
 	}
 }
 
+BOOST_AUTO_TEST_CASE(ServerTable_LimitsUseConfiguredConnectionCount)
+{
+	ServerTable servers;
+	ServerTable::Configs configs = OneServer(PipelineMode::Auto);
+	configs[1].maxConnections = 16;
+	servers.Replace(configs);
+	BOOST_CHECK_EQUAL(servers.Limits(1).min, 4u);
+	BOOST_CHECK_EQUAL(servers.Limits(1).max, MAX_PIPELINE_DEPTH);
+
+	configs[1].maxConnections = 64;
+	servers.Replace(configs);
+	BOOST_CHECK_EQUAL(servers.Limits(1).min, 2u);
+
+	configs[1].pipelining = PipelineMode::Sequential;
+	servers.Replace(configs);
+	BOOST_CHECK_EQUAL(servers.Limits(1).min, 1u);
+	BOOST_CHECK_EQUAL(servers.Limits(1).max, 1u);
+}
+
 BOOST_AUTO_TEST_CASE(ServerTable_SequentialTakesOneRequestAtATime)
 {
 	ServerTable servers;

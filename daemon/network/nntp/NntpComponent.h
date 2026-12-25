@@ -70,9 +70,9 @@ struct NntpComponentConfig
 	size_t submitCapacity{0};
 	std::vector<ServerConfig> servers;
 	SinkFactory sinkFactory; // required when servers are configured
-	std::function<void(size_t)> onBodyBytes; // see FetchOptions::onBodyBytes
-	// Every byte received from a server, whatever becomes of the article: the basis of volumes and quotas.
-	std::function<void(int serverId, size_t bytes)> onServerBytes;
+	// Every byte a server sends, status lines and headers included, as it is read: the basis of speeds, volumes
+	// and quotas, whatever becomes of the article.
+	std::function<void(int serverId, size_t bytes)> onReceivedBytes;
 	int64_t retryInterval{60}; // seconds a server stays blocked after a failed connect
 	// A connection that has served no article for this long is closed; see Complete().
 	std::chrono::milliseconds idleHold{std::chrono::seconds{30}};
@@ -112,12 +112,15 @@ public:
 	/// Free places in the submit queue.
 	size_t Capacity() const override;
 	bool HasUsableServer() const override;
+	bool ServerMayDial(int serverId) const override;
 
 	/// Drops queued jobs of the file and cancels its running ones; each is reported to Completions() as Canceled.
 	void CancelFile(int64_t fileId) override;
 	/// CancelFile for several files, with one pass over the queue and one over the running leases. The jobs of a
 	/// file submitted later are not affected.
 	void CancelFiles(std::span<const int64_t> fileIds) override;
+	/// Drops queued jobs of the files and reports them Canceled; running articles and connections are left alone.
+	void WithdrawFiles(std::span<const int64_t> fileIds) override;
 	void ForgetFile(int64_t fileId) override;
 
 	/// Byte-rate limit for article bodies across all connections; 0 means unlimited.
@@ -289,8 +292,7 @@ private:
 	async::SteadyTimer m_idleTimer; // closes idle slots whose hold has expired
 	bool m_idleSweepArmed{false};	// control executor only
 	RateLimiter m_rateLimiter;
-	std::function<void(size_t)> m_onBodyBytes;
-	std::function<void(int, size_t)> m_onServerBytes;
+	std::function<void(int, size_t)> m_onReceivedBytes;
 	ArticleAttempt m_attempt; // refers to the members above, so it is declared after them
 };
 

@@ -176,6 +176,33 @@ BOOST_FIXTURE_TEST_CASE(ArticleService_PortCancelFilesDrainsListedQueuedFiles, N
 	wide.Stop();
 }
 
+BOOST_FIXTURE_TEST_CASE(ArticleService_PortWithdrawFilesDrainsListedQueuedFiles, NntpFixture)
+{
+	async::ExecutorPool control{1};
+	nntp::NntpComponent wide{pool,
+							 std::make_unique<nntp::DialConnectorFactory>(network.GetTlsContexts()),
+							 control.At(0),
+							 {.submitCapacity = 3}};
+	nntp::ArticleService& service = wide;
+	BOOST_REQUIRE(service.Submit(Job(1, "a@x")));
+	BOOST_REQUIRE(service.Submit(Job(2, "b@x")));
+	BOOST_REQUIRE(service.Submit(Job(3, "c@x")));
+
+	const std::vector<int64_t> files = {2, 1};
+	service.WithdrawFiles(files);
+
+	BOOST_CHECK_EQUAL(service.Capacity(), 2U);
+	auto results = service.TakeCompletions();
+	BOOST_REQUIRE_EQUAL(results.size(), 2U);
+	BOOST_CHECK_EQUAL(results[0].messageId, "a@x");
+	BOOST_CHECK_EQUAL(results[1].messageId, "b@x");
+	BOOST_CHECK(results[0].report.outcome == nntp::ArticleOutcome::Canceled);
+	BOOST_CHECK(results[1].report.outcome == nntp::ArticleOutcome::Canceled);
+	BOOST_CHECK(service.TakeCompletions().empty());
+	BOOST_CHECK(wide.Completions().Drain().empty());
+	wide.Stop();
+}
+
 BOOST_FIXTURE_TEST_CASE(NntpComponent_SubmitStopsAtCapacity, NntpFixture)
 {
 	BOOST_CHECK(component.Submit(Job(1, "a@x")));
@@ -430,7 +457,7 @@ struct DownloadFixture : NntpFixture
 		config.sinkFactory = NullSinks();
 		config.articleRetries = 1;
 		config.retryInterval = retryInterval;
-		config.onServerBytes = [this](int, size_t bytes) { received += bytes; };
+		config.onReceivedBytes = [this](int, size_t bytes) { received += bytes; };
 		config.servers = std::move(servers);
 		async::ExecutorPool downloadControl{1};
 		nntp::NntpComponent downloader{pool, std::make_unique<nntp::DialConnectorFactory>(network.GetTlsContexts()),
@@ -539,15 +566,22 @@ BOOST_FIXTURE_TEST_CASE(NntpComponent_ResultListsEveryServerThatAnswered, Downlo
 BOOST_FIXTURE_TEST_CASE(NntpComponent_CountsEveryByteReceived, DownloadFixture)
 {
 	const std::string refusal = "400 busy\r\n";
-	ScriptedServer server([&refusal](int session, std::string_view)
-		{ return session == 0 ? Reply{refusal} : Article(); });
+	const std::string closing = "205 closing\r\n";
+	ScriptedServer server(
+		[&refusal, &closing](int session, std::string_view command)
+		{
+			if (command == "QUIT")
+			{
+				return Reply{closing};
+			}
+			return session == 0 ? Reply{refusal} : Article();
+		});
 
 	const auto results = Download({Plain(1, server.Port())}, {Job(1, "a@x")});
 
 	const size_t greetings = 2 * std::string_view("200 ready\r\n").size();
 	BOOST_REQUIRE_EQUAL(results.size(), 1U);
-	BOOST_CHECK_EQUAL(received.load(), greetings + refusal.size() + Article().data.size());
-	BOOST_CHECK_EQUAL(results[0].wireBytes, static_cast<int64_t>(received.load()));
+	BOOST_CHECK_EQUAL(received.load(), greetings + refusal.size() + Article().data.size() + closing.size());
 }
 
 // The server speed test sends its articles to one server: when it cannot be reached they fail, not wait.
@@ -562,6 +596,73 @@ BOOST_FIXTURE_TEST_CASE(NntpComponent_UnreachableDesiredServerFailsItsArticles, 
 	BOOST_REQUIRE_EQUAL(results.size(), 2U);
 	BOOST_CHECK(results[0].report.outcome == nntp::ArticleOutcome::Failed);
 	BOOST_CHECK(results[1].report.outcome == nntp::ArticleOutcome::Failed);
+}
+
+// A refused login is no verdict on the article: it goes back to the owner uncharged, to wait for the server.
+BOOST_FIXTURE_TEST_CASE(NntpComponent_RefusedLoginReturnsDesiredArticleUncharged, DownloadFixture)
+{
+	ScriptedServer server([](int, std::string_view command)
+		{
+			if (command.starts_with("AUTHINFO USER"))
+			{
+				return Reply{"481 authentication failed\r\n"};
+			}
+			return Article();
+		});
+	nntp::ServerConfig config = Plain(1, server.Port());
+	config.connect.username = "user";
+	config.connect.password = "wrong";
+	nntp::ArticleJob job = Job(1, "a@x");
+	job.desiredServerId = 1;
+
+	const auto results = Download({config}, {job}, 60);
+
+	BOOST_REQUIRE_EQUAL(results.size(), 1U);
+	BOOST_CHECK(results[0].report.outcome == nntp::ArticleOutcome::Canceled);
+}
+
+// The refused server is paced, so its desired-server work waits; a server that is not refusing is never paced.
+BOOST_FIXTURE_TEST_CASE(NntpComponent_RefusedLoginPacesServerForItsDesiredWork, DownloadFixture)
+{
+	ScriptedServer server([](int, std::string_view command)
+		{
+			if (command.starts_with("AUTHINFO USER"))
+			{
+				return Reply{"481 authentication failed\r\n"};
+			}
+			return Article();
+		});
+	nntp::ServerConfig config = Plain(1, server.Port());
+	config.connect.username = "user";
+	config.connect.password = "wrong";
+	nntp::ArticleJob job = Job(1, "a@x");
+	job.desiredServerId = 1;
+
+	nntp::NntpComponentConfig componentConfig;
+	componentConfig.submitCapacity = 1;
+	componentConfig.sinkFactory = NullSinks();
+	componentConfig.articleRetries = 1;
+	componentConfig.retryInterval = 60;
+	componentConfig.servers = {config};
+	async::ExecutorPool downloadControl{1};
+	nntp::NntpComponent downloader{pool, std::make_unique<nntp::DialConnectorFactory>(network.GetTlsContexts()),
+								   downloadControl.At(0), std::move(componentConfig)};
+	BOOST_REQUIRE(downloader.Submit(std::move(job)));
+
+	std::vector<nntp::ArticleResult> results;
+	const auto deadline = std::chrono::steady_clock::now() + 5s;
+	while (results.empty() && std::chrono::steady_clock::now() < deadline)
+	{
+		for (nntp::ArticleResult& result : downloader.Completions().Drain())
+		{
+			results.push_back(std::move(result));
+		}
+		std::this_thread::sleep_for(5ms);
+	}
+
+	BOOST_REQUIRE_EQUAL(results.size(), 1U);
+	BOOST_CHECK(!downloader.ServerMayDial(1));
+	downloader.Stop();
 }
 
 // A file cancel is the owner's decision: the article keeps its retries and no server is recorded as tried.

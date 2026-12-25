@@ -23,6 +23,7 @@
 
 #include "PipelineWindow.h"
 
+using network::nntp::PipelineConnections;
 using network::nntp::TailPipelineDepth;
 
 BOOST_AUTO_TEST_SUITE(NetworkTest)
@@ -59,6 +60,15 @@ BOOST_AUTO_TEST_CASE(TailDepthRoundsUpToFillConnections)
 	BOOST_CHECK_EQUAL(TailPipelineDepth(16, 3, 2), 2U);
 	BOOST_CHECK_EQUAL(TailPipelineDepth(16, 2, 4), 1U);
 	BOOST_CHECK_EQUAL(TailPipelineDepth(16, 7, 4), 2U);
+}
+
+// The tail is shared over the configured farm, or the open sessions when those exceed a lowered configuration.
+BOOST_AUTO_TEST_CASE(TailConnectionsUseConfiguredFarmAndWarmIdleSessions)
+{
+	BOOST_CHECK_EQUAL(PipelineConnections(16, 4, 0), 16U);
+	BOOST_CHECK_EQUAL(PipelineConnections(16, 4, 12), 16U);
+	BOOST_CHECK_EQUAL(PipelineConnections(2, 4, 0), 4U);
+	BOOST_CHECK_EQUAL(PipelineConnections(0, 0, 0), 1U);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -66,6 +66,8 @@ struct InFlight
 	std::chrono::steady_clock::time_point sentAt;
 	// Sent while another request was unanswered: a rejection of it shows the server does not pipeline.
 	bool pipelined{false};
+	// Measured body-busy time of requests ahead of it that have completed: it is queued in its round trip.
+	std::chrono::milliseconds ahead{0};
 };
 
 // Pulls articles until the window is full or the source has none now, then sends them in one write. The pulled
@@ -306,10 +308,6 @@ Awaitable<BodyResult> ReadArticleBody(NntpClient& client, ArticleDecoder& decode
 		{
 			client.Buffer().ReleaseStaged();
 		}
-		if (options.onBodyBytes && step.consumed > 0)
-		{
-			options.onBodyBytes(step.consumed);
-		}
 		if (options.rateLimiter)
 		{
 			co_await Pace(options.rateLimiter, step.consumed);
@@ -393,16 +391,11 @@ Awaitable<FetchResult> FetchArticlesImpl(NntpClient& client, ArticleDecoder& dec
 	const bool skipHeaders = options.useArticle && !options.rawMode;
 
 	// A session error ends the session. The articles in flight are not settled here: the owner decides them from the
-	// error, and a cancel is decided the same way. A cancel is the owner's decision, not a sign of load, so it does
-	// not halve the depth.
+	// error, and a cancel is decided the same way.
 	const auto failSession = [&](Error error, const ServerReply& reply = {})
 	{
 		result.error = error;
 		result.reply = reply;
-		if (error != Error::Canceled)
-		{
-			pipeline.RecordLoss();
-		}
 	};
 
 	bool awaitingFirstStatus = true;
@@ -429,14 +422,12 @@ Awaitable<FetchResult> FetchArticlesImpl(NntpClient& client, ArticleDecoder& dec
 
 		const InFlight sent = inFlight.front();
 		const ArticleRequest request = sent.article.request;
-		const auto sinceSent = [&sent]
+		const auto elapsedSinceSent = [&sent](std::chrono::steady_clock::time_point at)
 		{
-			return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
-																		 sent.sentAt);
+			return std::chrono::duration_cast<std::chrono::milliseconds>(at - sent.sentAt);
 		};
 		const auto status = co_await client.ReadBodyStatus(request.messageId, command);
-		// Taken at the status line, before the body: a body's size and our rate limit do not count as queuing.
-		const std::chrono::milliseconds statusLatency = sinceSent();
+		const auto statusDone = std::chrono::steady_clock::now();
 		const bool firstCommand = awaitingFirstStatus;
 		awaitingFirstStatus = false;
 		inFlight.pop_front();
@@ -452,14 +443,16 @@ Awaitable<FetchResult> FetchArticlesImpl(NntpClient& client, ArticleDecoder& dec
 			if (IsArticleMissing(error))
 			{
 				++result.notFound;
-				co_await Settle(options, ArticleOutcome::NotFound, error, 0, sinceSent(), client.LastReply());
+				co_await Settle(options, ArticleOutcome::NotFound, error, 0,
+								elapsedSinceSent(std::chrono::steady_clock::now()), client.LastReply());
 				continue;
 			}
 			if (error == Error::NntpSyntaxError)
 			{
 				// The connection keeps its window: the next request on it is still pipelined.
 				++result.failed;
-				co_await Settle(options, ArticleOutcome::Failed, error, 0, sinceSent(), client.LastReply());
+				co_await Settle(options, ArticleOutcome::Failed, error, 0,
+								elapsedSinceSent(std::chrono::steady_clock::now()), client.LastReply());
 				continue;
 			}
 			if (IsCommandRejected(error))
@@ -476,8 +469,8 @@ Awaitable<FetchResult> FetchArticlesImpl(NntpClient& client, ArticleDecoder& dec
 				else if (command == BodyCommand::Body)
 				{
 					result.bodyRejected = true;
-					co_await Settle(options, ArticleOutcome::Refused, error, 0, sinceSent(),
-									client.LastReply());
+					co_await Settle(options, ArticleOutcome::Refused, error, 0,
+									elapsedSinceSent(std::chrono::steady_clock::now()), client.LastReply());
 				}
 				else
 				{
@@ -497,13 +490,25 @@ Awaitable<FetchResult> FetchArticlesImpl(NntpClient& client, ArticleDecoder& dec
 			failSession(format.error);
 			co_return result;
 		}
+		const auto bodyTimeAhead = [&inFlight, statusDone](std::chrono::steady_clock::time_point done)
+		{
+			const auto bodyMs = std::chrono::duration_cast<std::chrono::milliseconds>(done - statusDone);
+			for (InFlight& queued : inFlight)
+			{
+				queued.ahead += bodyMs;
+			}
+			return bodyMs;
+		};
 		if (format.emptyBody)
 		{
 			detail("Article %.*s failed, no binary data found: server returned an empty body",
 				   (int)request.messageId.size(), request.messageId.data());
 			client.FinishBody();
+			const auto bodyDone = std::chrono::steady_clock::now();
+			bodyTimeAhead(bodyDone);
 			++result.failed;
-			co_await Settle(options, ArticleOutcome::Failed, Error::ProtocolViolation, 0, sinceSent());
+			co_await Settle(options, ArticleOutcome::Failed, Error::ProtocolViolation, 0,
+							elapsedSinceSent(bodyDone));
 			continue;
 		}
 
@@ -514,17 +519,20 @@ Awaitable<FetchResult> FetchArticlesImpl(NntpClient& client, ArticleDecoder& dec
 			failSession(body.sessionError);
 			co_return result;
 		}
+		const auto bodyDone = std::chrono::steady_clock::now();
+		const auto bodyMs = bodyTimeAhead(bodyDone);
+		const auto roundMs = elapsedSinceSent(bodyDone);
 		if (body.failed)
 		{
 			++result.failed;
-			co_await Settle(options, ArticleOutcome::Failed, body.error, body.bytes, sinceSent());
+			co_await Settle(options, ArticleOutcome::Failed, body.error, body.bytes, roundMs);
 			continue;
 		}
 		++result.completed;
 		result.pipelinedCompleted += sent.pipelined ? 1 : 0;
 		// Only completed bodies measure the connection; a failed or canceled request says nothing about its load.
-		pipeline.RecordBody(statusLatency);
-		ArticleReport report{ArticleOutcome::Ok, Error::None, body.bytes, sinceSent()};
+		pipeline.RecordBody(roundMs, bodyMs, sent.ahead);
+		ArticleReport report{ArticleOutcome::Ok, Error::None, body.bytes, roundMs};
 		report.meta = decoder.Meta();
 		co_await options.settled(std::move(report));
 	}
