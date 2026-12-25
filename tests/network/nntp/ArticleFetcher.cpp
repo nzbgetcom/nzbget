@@ -171,8 +171,8 @@ BOOST_AUTO_TEST_CASE(FetchArticles_SlowArticleOutlivesTheIdleTimeout)
 		pieces.push_back(article.substr(at, article.size() / 8 + 1));
 	}
 
-	// Eight pieces 150 ms apart take 1.2 s, three times the 400 ms idle timeout, with no gap near it.
-	const Fetched fetched = FetchTrickled(pieces, 150ms, 400ms);
+	// Eight pieces 50 ms apart take 400 ms, over twice the 150 ms idle timeout, with no gap near it.
+	const Fetched fetched = FetchTrickled(pieces, 50ms, 150ms);
 
 	BOOST_CHECK(fetched.result.error == Error::None);
 	BOOST_CHECK_EQUAL(fetched.result.completed, 1U);
@@ -181,13 +181,13 @@ BOOST_AUTO_TEST_CASE(FetchArticles_SlowArticleOutlivesTheIdleTimeout)
 
 BOOST_AUTO_TEST_CASE(FetchArticles_SilentServerTimesOut)
 {
-	const Fetched fetched = FetchTrickled({}, 0ms, 200ms);
+	const Fetched fetched = FetchTrickled({}, 0ms, 100ms);
 
 	BOOST_CHECK(fetched.result.error == Error::Timeout);
 	BOOST_CHECK_EQUAL(fetched.result.completed, 0U);
 }
 
-// A cancel with requests in flight is the owner's decision: it must not be read as a loss that halves the depth.
+// A cancel with requests in flight is the owner's decision: it must not change the learned depth.
 BOOST_AUTO_TEST_CASE(FetchArticles_CancelDoesNotHalveDepth)
 {
 	asio::io_context ctx;
@@ -197,21 +197,17 @@ BOOST_AUTO_TEST_CASE(FetchArticles_CancelDoesNotHalveDepth)
 	auto transport = std::make_shared<TcpTransport>(ctx.get_executor(), TestOptions());
 	CountingSink sink;
 	ConnectionSlot slot(LimitsFor(PipelineMode::Auto));
-	// Grows the depth above its floor first: a halving at the minimum would show nothing.
-	for (int i = 0; i < 6; ++i)
-	{
-		slot.Pipeline().Follow(slot.Pipeline().Depth());
-		slot.Pipeline().RecordBody(10ms);
-	}
+	// Learns a link that needs several requests in flight, so a change would be visible.
+	slot.Pipeline().RecordBody(1200ms, 200ms);
 	const size_t grown = slot.Pipeline().Depth();
-	BOOST_REQUIRE_GT(grown, DEFAULT_PIPELINE_DEPTH);
+	BOOST_REQUIRE_GT(grown, 1u);
 	FetchResult result;
 	size_t depth = 0;
 
 	const auto cancelLater = [&]() -> Awaitable<void>
 	{
 		SteadyTimer timer(co_await asio::this_coro::executor);
-		timer.expires_after(100ms);
+		timer.expires_after(50ms);
 		co_await timer.async_wait(asio::use_awaitable);
 		transport->Cancel();
 	};

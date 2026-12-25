@@ -296,10 +296,9 @@ network::nntp::NntpComponentConfig MakeNntpConfig(const Options& options, Server
 	config.crcCheck = options.GetCrcCheck();
 	config.rawArticle = options.GetRawArticle();
 	// Non-capturing: the component calls it on the network executor, where g_StatMeter is set.
-	config.onBodyBytes = [](size_t bytes) { g_StatMeter->AddSpeedReading(static_cast<int>(bytes)); };
-	// Volumes and quotas count every byte a server sent.
-	config.onServerBytes = [](int serverId, size_t bytes)
+	config.onReceivedBytes = [](int serverId, size_t bytes)
 	{
+		g_StatMeter->AddSpeedReading(static_cast<int>(bytes));
 		ServerVolume::Stats stats;
 		stats.bytes = static_cast<uint32>(bytes);
 		stats.articles = {};
