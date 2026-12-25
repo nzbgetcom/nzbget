@@ -14,6 +14,11 @@
 #include <boost/test/unit_test.hpp>
 #include <fstream>
 #include <sstream>
+
+#ifndef WIN32
+#include <csignal>
+#include <sys/resource.h>
+#endif
 #include "Options.h"
 #include "ScriptConfig.h"
 
@@ -79,6 +84,76 @@ BOOST_AUTO_TEST_CASE(SaveConfigDoesNotAppendDuplicateOptionNames)
 	}
 	BOOST_CHECK_EQUAL(secondContents, firstContents);
 }
+
+BOOST_AUTO_TEST_CASE(SaveConfigAddsOptionAfterLineWithoutBreak)
+{
+	TempConfigFile configFile;
+	{
+		std::ofstream output(configFile.path);
+		output << "# comment";
+	}
+
+	OptionsGuard optionsGuard;
+	Options options("nzbget", configFile.path.string().c_str(), true, nullptr, nullptr);
+	g_Options = &options;
+
+	Options::OptEntries optEntries;
+	optEntries.emplace_back("DupeCheck", "no");
+	BOOST_REQUIRE(ScriptConfig().SaveConfig(&optEntries));
+
+	std::ifstream file(configFile.path);
+	std::stringstream contents;
+	contents << file.rdbuf();
+	BOOST_CHECK_EQUAL(contents.str(), "# comment\nDupeCheck=no\n");
+}
+
+#ifndef WIN32
+// The limit for the size of a file stands for a full disk: writing stops in the middle.
+BOOST_AUTO_TEST_CASE(SaveConfigKeepsTheOldFileIfWritingFails)
+{
+	TempConfigFile configFile;
+	const std::string before = "# comment\nDupeCheck=yes\nUMask=" + std::string(3000, '1') + "\nEventInterval=0\n";
+	{
+		std::ofstream output(configFile.path);
+		output << before;
+	}
+	fs::permissions(configFile.path, fs::perms::owner_read | fs::perms::owner_write);
+
+	OptionsGuard optionsGuard;
+	Options options("nzbget", configFile.path.string().c_str(), true, nullptr, nullptr);
+	g_Options = &options;
+
+	Options::OptEntries optEntries;
+	optEntries.emplace_back("DupeCheck", "no");
+	optEntries.emplace_back("UMask", std::string(4000, '2').c_str());
+
+	const auto oldHandler = std::signal(SIGXFSZ, SIG_IGN);
+	rlimit oldLimit{};
+	BOOST_REQUIRE_EQUAL(getrlimit(RLIMIT_FSIZE, &oldLimit), 0);
+	const rlimit limit{2000, oldLimit.rlim_max};
+	BOOST_REQUIRE_EQUAL(setrlimit(RLIMIT_FSIZE, &limit), 0);
+	const bool saved = ScriptConfig().SaveConfig(&optEntries);
+	setrlimit(RLIMIT_FSIZE, &oldLimit);
+	std::signal(SIGXFSZ, oldHandler);
+
+	const auto read = [&configFile]
+	{
+		std::ifstream file(configFile.path);
+		std::stringstream contents;
+		contents << file.rdbuf();
+		return contents.str();
+	};
+	BOOST_CHECK(!saved);
+	BOOST_CHECK(read() == before);
+	BOOST_CHECK(!fs::exists(configFile.path.string() + ".new"));
+
+	// With enough space it works, and other users still cannot read the passwords.
+	BOOST_CHECK(ScriptConfig().SaveConfig(&optEntries));
+	BOOST_CHECK(read().find("DupeCheck=no\n") != std::string::npos);
+	BOOST_CHECK(fs::status(configFile.path).permissions() == (fs::perms::owner_read | fs::perms::owner_write));
+	BOOST_CHECK(!fs::exists(configFile.path.string() + ".new"));
+}
+#endif
 
 BOOST_AUTO_TEST_CASE(SaveConfigRemovesDuplicateLinesFromDamagedConfig)
 {
