@@ -591,7 +591,10 @@ BOOST_FIXTURE_TEST_CASE(NntpComponent_UnreachableDesiredServerFailsItsArticles, 
 	nntp::ArticleJob second = Job(1, "b@x");
 	first.desiredServerId = second.desiredServerId = 1;
 
-	const auto results = Download({Plain(1, 1)}, {first, second}, 60);
+	// Both are submitted before the server is dialed. Otherwise the dial can fail between the two on a busy computer, and
+	// the second one waits for the next attempt.
+	const auto results = Download({Plain(1, 1)}, {first, second}, 60,
+								  [](nntp::NntpComponent& downloader) { downloader.SetPaused(false, false); }, true);
 
 	BOOST_REQUIRE_EQUAL(results.size(), 2U);
 	BOOST_CHECK(results[0].report.outcome == nntp::ArticleOutcome::Failed);
