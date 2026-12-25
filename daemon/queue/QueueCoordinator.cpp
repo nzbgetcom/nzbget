@@ -2318,6 +2318,35 @@ void QueueCoordinator::DiscardDirectRename(NzbInfo* nzbInfo)
 	}
 }
 
+void QueueCoordinator::DiscardPausedFiles(NzbInfo* nzbInfo)
+{
+	int64 discardedSize = 0;
+	int discardedCount = 0;
+
+	for (FileInfo* fileInfo : nzbInfo->GetFileList())
+	{
+		const bool started = fileInfo->GetSuccessArticles() > 0 || fileInfo->GetFailedArticles() > 0 ||
+			fileInfo->GetCachedArticles() > 0 || !fileInfo->GetOutputFilename().empty();
+		if (!started || !fileInfo->GetPaused() || fileInfo->GetActiveDownloads() > 0)
+		{
+			continue;
+		}
+
+		// The cache chooses its next file under the queue guard, so it cannot begin with this one any more.
+		g_ArticleCache->WaitForFlushOf(fileInfo);
+		discardedSize += fileInfo->GetSuccessSize();
+		discardedCount++;
+		DiscardDownloadedArticles(nzbInfo, fileInfo);
+	}
+
+	if (discardedCount > 0)
+	{
+		nzbInfo->PrintMessage(Message::mkDetail, "Discarded %s from %i paused file(s) of %s, they are not needed",
+			*Util::FormatSize(discardedSize), discardedCount, nzbInfo->GetName());
+		nzbInfo->SetChanged(true);
+	}
+}
+
 void QueueCoordinator::DiscardDownloadedArticles(NzbInfo* nzbInfo, FileInfo* fileInfo)
 {
 	// The written ranges describe articles that are no longer finished; a re-download must not see them as overlaps.
