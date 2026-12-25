@@ -155,6 +155,8 @@ public:
 	bool HasFreeConnection() const noexcept;
 	/// True when any server is active (configured with connections and not quota-blocked).
 	bool HasUsableServer() const noexcept;
+	/// False while the gate paces dials to the server after refusals.
+	bool MayDial(int serverId) const;
 	/// True when @p generation is the current server snapshot generation.
 	bool IsCurrentGeneration(int generation) const noexcept;
 

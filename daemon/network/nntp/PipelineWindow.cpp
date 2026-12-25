@@ -21,17 +21,18 @@
 #include "PipelineWindow.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace network::nntp
 {
 
-namespace
-{
-
-// Jitter below this is not queuing: a fast link must not halve its depth over a few milliseconds.
-constexpr std::chrono::milliseconds QUEUE_SLACK{10};
-
-} // namespace
+// Share of a round the link may stay idle. With d requests in flight it idles 1 - d * body / round, so the smallest
+// depth within this tolerance is ceil((1 - tolerance) * round / body): the bandwidth-delay product in articles.
+constexpr double IDLE_TOLERANCE = 0.03;
+// Weight of the newest body in the moving average of transfer times.
+constexpr double BODY_TIME_WEIGHT = 0.25;
+// Growth factor per body while below the target: a lone request reaches the target in few round trips.
+constexpr size_t GROWTH_FACTOR = 4;
 
 size_t TailPipelineDepth(size_t target, size_t queued, size_t connections) noexcept
 {
@@ -41,42 +42,48 @@ size_t TailPipelineDepth(size_t target, size_t queued, size_t connections) noexc
 }
 
 PipelineWindow::PipelineWindow(size_t minWindow, size_t maxWindow) noexcept
-	: m_minWindow(std::max<size_t>(minWindow, 1)),
-	  m_maxWindow(std::max(m_minWindow, maxWindow)),
-	  m_window(m_minWindow),
-	  m_depth(m_minWindow)
+	: m_minWindow(std::max<size_t>(minWindow, 1)), m_maxWindow(std::max(m_minWindow, maxWindow)), m_limit(m_maxWindow),
+	  m_window(m_minWindow), m_depth(m_minWindow)
 {
+}
+
+void PipelineWindow::SetLimit(size_t limit) noexcept
+{
+	m_limit = std::clamp(limit, m_minWindow, m_maxWindow);
+	m_window = std::min(m_window, m_limit);
+	m_depth = std::min(m_depth, m_limit);
 }
 
 void PipelineWindow::Follow(size_t depth) noexcept
 {
-	m_window = m_pinned ? size_t{1} : std::clamp(depth, size_t{1}, m_maxWindow);
+	m_window = m_pinned ? size_t{1} : std::clamp(depth, size_t{1}, m_limit);
 }
 
-void PipelineWindow::RecordBody(std::chrono::milliseconds latency) noexcept
+size_t PipelineWindow::Target() const noexcept
 {
-	if (!m_baseline || latency < *m_baseline)
+	if (m_bodyMs == 0)
 	{
-		m_baseline = latency;
+		return m_minWindow;
 	}
-	const std::chrono::milliseconds base = *m_baseline;
-	const std::chrono::milliseconds flatLimit = base + std::max(base / 4, QUEUE_SLACK);
-	const std::chrono::milliseconds queuedLimit = std::max(base * 2, base + QUEUE_SLACK);
-	if (latency > queuedLimit)
+	const double wanted = std::ceil((1.0 - IDLE_TOLERANCE) * m_roundMs / m_bodyMs);
+	return std::clamp(static_cast<size_t>(std::min(wanted, static_cast<double>(m_limit))), m_minWindow, m_limit);
+}
+
+void PipelineWindow::RecordBody(std::chrono::milliseconds round, std::chrono::milliseconds body,
+								std::chrono::milliseconds ahead) noexcept
+{
+	const double bodyMs = std::max(1.0, static_cast<double>(body.count()));
+	m_bodyMs = m_bodyMs == 0 ? bodyMs : m_bodyMs + BODY_TIME_WEIGHT * (bodyMs - m_bodyMs);
+	// The round includes the measured body-busy time queued ahead of this body; without it, it is the bare round trip.
+	m_roundMs = std::max(m_bodyMs, static_cast<double>(round.count()) - static_cast<double>(ahead.count()));
+	// A clamp below the depth holds it: the samples are still valid, but the depth that produced them is not ours.
+	if (m_pinned || m_window < m_depth)
 	{
-		m_depth = std::max(m_minWindow, m_depth / 2);
 		return;
 	}
-	// A clamped window says nothing about the depth the server would take: only a full window grows it.
-	if (latency <= flatLimit && !m_pinned && m_window >= m_depth)
-	{
-		m_depth = std::min(m_depth + 1, m_maxWindow);
-	}
-}
-
-void PipelineWindow::RecordLoss() noexcept
-{
-	m_depth = std::max(m_minWindow, m_depth / 2);
+	const size_t target = Target();
+	// Up by a factor toward the target, down by half at most: queueing past the target only delays articles.
+	m_depth = target > m_depth ? std::min(target, m_depth * GROWTH_FACTOR) : std::max(target, m_depth / 2);
 }
 
 void PipelineWindow::SetPinned(bool pinned) noexcept { m_pinned = pinned; }
@@ -85,7 +92,8 @@ void PipelineWindow::Restart() noexcept
 {
 	m_depth = m_minWindow;
 	m_window = m_pinned ? size_t{1} : m_minWindow;
-	m_baseline.reset();
+	m_roundMs = 0;
+	m_bodyMs = 0;
 }
 
 } // namespace network::nntp

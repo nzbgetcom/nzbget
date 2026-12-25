@@ -339,8 +339,7 @@ struct AttemptFixture
 			.sinkFactory = sinkFactory,
 			.outages = outages,
 			.rateLimiter = rateLimiter,
-			.onBodyBytes = onBodyBytes,
-			.onServerBytes = onServerBytes,
+			.onReceivedBytes = onReceivedBytes,
 			.crcCheck = true,
 			.rawArticle = true,
 		};
@@ -351,8 +350,7 @@ struct AttemptFixture
 	SinkFactory sinkFactory;
 	ServerOutageLog outages;
 	RateLimiter rateLimiter{0};
-	std::function<void(size_t)> onBodyBytes;
-	std::function<void(int, size_t)> onServerBytes;
+	std::function<void(int, size_t)> onReceivedBytes;
 };
 
 ServerCheck TestServer()
@@ -525,7 +523,7 @@ BOOST_AUTO_TEST_CASE(ArticleAttempt_HostSeesRedialStartedAfterStaleProbeLoss)
 	RunBlocking(ctx,
 				[&]() -> Awaitable<void>
 				{
-					opened = co_await lease.slot.connection->Open(staleConnector, "", "", 5s);
+					opened = co_await lease.slot.connection->Open(staleConnector, "", "", 5s, {});
 				}());
 	BOOST_REQUIRE(opened.Ok());
 	lease.slot.idleSince = std::chrono::steady_clock::now() - 10s;
@@ -560,7 +558,7 @@ BOOST_AUTO_TEST_CASE(ArticleAttempt_HostSeesProbeEndedFalseForReusedProbingSessi
 	RunBlocking(ctx,
 				[&]() -> Awaitable<void>
 				{
-					opened = co_await lease.slot.connection->Open(connector, "", "", 5s);
+					opened = co_await lease.slot.connection->Open(connector, "", "", 5s, {});
 				}());
 	BOOST_REQUIRE(opened.Ok());
 

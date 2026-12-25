@@ -71,10 +71,10 @@ public:
 	{
 		const size_t added = std::min(count, CAPACITY - m_end);
 		m_end += added;
-		m_received += added;
+		m_totalReceived += added;
 	}
-	/// Bytes committed since the last call.
-	size_t TakeReceived() noexcept { return std::exchange(m_received, 0); }
+	/// Bytes committed over the buffer's lifetime.
+	size_t TotalReceived() const noexcept { return m_totalReceived; }
 
 	/// Output space for a decoder: it starts after the staged bytes and runs to end, so it overlaps Pending().
 	/// A decoder may write only behind the input it consumes.
@@ -101,7 +101,7 @@ private:
 	size_t m_begin{0};
 	size_t m_end{0};
 	size_t m_stagedEnd{0};
-	size_t m_received{0};
+	size_t m_totalReceived{0};
 };
 
 } // namespace network::nntp

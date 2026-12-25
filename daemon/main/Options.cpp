@@ -256,8 +256,8 @@ void Options::ConfigWarn(const char* msg, ...)
 	tmp2[1024-1] = '\0';
 	va_end(ap);
 
-	printf("%s(%i): %s\n", FileSystem::BaseFileName(m_configFilename), m_configLine, tmp2);
-	warn("%s(%i): %s", FileSystem::BaseFileName(m_configFilename), m_configLine, tmp2);
+	printf("%s(%i): %s\n", m_configFilename ? FileSystem::BaseFileName(m_configFilename) : "<noconfig>", m_configLine, tmp2);
+	warn("%s(%i): %s", m_configFilename ? FileSystem::BaseFileName(m_configFilename) : "<noconfig>", m_configLine, tmp2);
 }
 
 void Options::LocateOptionSrcPos(const char *optionName)
@@ -1708,7 +1708,7 @@ bool Options::ValidateOptionName(const char* optname, const char* optvalue)
 		if (optvalue && strlen(optvalue) > 0)
 		{
 			ConfigError("Option \"%s\" is obsolete, ignored, use \"%s\" and \"%s\" instead",
-				optname, SCRIPTDIR, EXTENSIONS);
+				optname, SCRIPTDIR.data(), EXTENSIONS.data());
 		}
 		return true;
 	}

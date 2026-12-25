@@ -158,8 +158,9 @@ struct OpenedSession
 /// Dials, reads the greeting, and runs the authentication sequence. On failure no
 /// session is returned and nothing stays open.
 /// budget bounds the greeting and authentication; connecting is bounded by the connector's own connect timeout.
+/// onReceived is set before the greeting is read, so it reports every byte the session reads.
 Awaitable<OpenedSession> OpenSession(Connector& connector, std::string_view username, std::string_view password,
-									 std::chrono::milliseconds budget);
+									 std::chrono::milliseconds budget, const std::function<void(size_t)>& onReceived);
 
 } // namespace network::nntp
 

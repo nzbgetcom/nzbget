@@ -34,11 +34,12 @@ namespace network::nntp
 namespace
 {
 
-void LogPipelineDepth(const std::string& serverName, size_t from, size_t to)
+void LogPipelineDepth(const std::string& serverName, const PipelineWindow& pipeline, size_t from)
 {
-	if (from != to)
+	if (from != pipeline.Depth())
 	{
-		detail("Pipeline depth on %s changed from %zu to %zu", serverName.c_str(), from, to);
+		detail("Pipeline depth on %s changed from %zu to %zu: target %zu (round %.0f ms, transfer %.0f ms)",
+			   serverName.c_str(), from, pipeline.Depth(), pipeline.Target(), pipeline.RoundMs(), pipeline.BodyMs());
 	}
 }
 
@@ -96,34 +97,11 @@ std::optional<NextArticle> ArticleAttempt::PullArticle(LeaseState& lease)
 					   member.sink.get()};
 }
 
-// Bytes read since the last call belong to the oldest article, as far as the article's own volume goes.
-void ArticleAttempt::CountReceived(LeaseState& lease)
-{
-	if (!lease.slot.connection->IsOpen())
-	{
-		return;
-	}
-	const size_t bytes = lease.slot.connection->Client().Buffer().TakeReceived();
-	if (bytes == 0)
-	{
-		return;
-	}
-	if (!lease.members.empty())
-	{
-		lease.members.front().pending.wireBytes += static_cast<int64_t>(bytes);
-	}
-	if (m_deps.onServerBytes)
-	{
-		m_deps.onServerBytes(lease.serverId, bytes);
-	}
-}
-
 // The server decided the oldest article. Its sink is closed before the article is published or requeued, so a
 // published result never precedes the output's close.
 Awaitable<void> ArticleAttempt::SettleFront(LeaseState& lease, ArticleReport report)
 {
 	lease.pipelineRefused = lease.pipelineRefused || report.error == network::Error::NntpUnknownCommand;
-	CountReceived(lease);
 	Member& member = lease.members.front();
 	const Outcome outcome = ClassifyReport(report);
 	const auto executor = co_await asio::this_coro::executor;
@@ -161,8 +139,14 @@ Awaitable<bool> ArticleAttempt::OpenSession(LeaseState& lease, bool& reused)
 			m_host.DialRefused(lease, SessionOutcome{Phase::Connect, connector.error()});
 			co_return false;
 		}
-		if (auto outcome =
-				co_await connection.Open(*connector.value(), server.username, server.password, DialBudget(server));
+		std::function<void(size_t)> onReceived;
+		if (m_deps.onReceivedBytes)
+		{
+			onReceived = [onBytes = m_deps.onReceivedBytes, serverId = lease.serverId](size_t bytes)
+			{ onBytes(serverId, bytes); };
+		}
+		if (auto outcome = co_await connection.Open(*connector.value(), server.username, server.password,
+													DialBudget(server), onReceived);
 			!outcome.Ok())
 		{
 			m_host.DialRefused(lease, outcome);
@@ -240,11 +224,10 @@ Awaitable<FetchResult> ArticleAttempt::Fetch(LeaseState& lease, bool reusedSessi
 	const ServerCheck& server = lease.connect;
 	const int serverId = lease.serverId;
 	ConnectionSlot& connection = *lease.slot.connection;
-	const size_t windowBefore = connection.Pipeline().Window();
+	const size_t depthBefore = connection.Pipeline().Depth();
 	FetchResult fetched = co_await FetchArticles(
 		connection.Client(), connection.Decoder(), connection.Pipeline(),
 		FetchOptions{.rateLimiter = &m_deps.rateLimiter,
-					 .onBodyBytes = m_deps.onBodyBytes,
 					 .next = [this, &lease] { return PullArticle(lease); },
 					 .settled = [this, &lease](ArticleReport&& report)
 					 { return SettleFront(lease, std::move(report)); },
@@ -253,7 +236,7 @@ Awaitable<FetchResult> ArticleAttempt::Fetch(LeaseState& lease, bool reusedSessi
 					 .useArticle = m_host.BodyUnsupported(serverId),
 					 .reusedSession = reusedSession});
 
-	LogPipelineDepth(server.name, windowBefore, connection.Pipeline().Window());
+	LogPipelineDepth(server.name, connection.Pipeline(), depthBefore);
 	// A refusal or rejection that cannot be recorded is recorded by the next one.
 	if (fetched.pipeliningRejected)
 	{
@@ -285,7 +268,6 @@ Awaitable<FetchResult> ArticleAttempt::Fetch(LeaseState& lease, bool reusedSessi
 		{
 		}
 	}
-	CountReceived(lease);
 	if (fetched.error != Error::None)
 	{
 		connection.Discard();
@@ -379,7 +361,6 @@ Awaitable<void> ArticleAttempt::Run(LeaseState& lease)
 	{
 		failure = std::current_exception();
 	}
-	CountReceived(lease);
 	// Cancellation is disabled from here: a cancel must not skip the sink closes. Nothing cancellable awaits after.
 	co_await asio::this_coro::reset_cancellation_state(asio::disable_cancellation());
 	const std::exception_ptr closeFailure = co_await CloseUnsettledSinks(lease);

@@ -110,16 +110,17 @@ void NntpComponent::FollowPipelineLocked(const LeaseState& lease, const Running*
 		pipeline.Follow(1);
 		return;
 	}
-	if (!m_servers.Find(serverId))
+	const ServerConfig* config = m_servers.Find(serverId);
+	if (!config)
 	{
 		return;
 	}
-	// The connections serving the server now: leases in progress plus idle sessions. An idle session holds no
-	// reservation, so the two do not overlap. At least one, so the division in the depth is defined.
-	const size_t connections =
-		std::max<size_t>(1, static_cast<size_t>(m_dispatcher.InUse(serverId)) + m_idle.Count(serverId));
-	// The depth never exceeds MAX_PIPELINE_DEPTH, so counting more than that many per connection cannot change it.
-	const size_t target = std::min(pipeline.Depth(), PipelineConnectionCap(connections));
+	// Configured connections, never fewer than the leases and warm idle sessions that can claim at once.
+	const size_t connections = PipelineConnections(static_cast<size_t>(config->maxConnections),
+												   static_cast<size_t>(m_dispatcher.InUse(serverId)),
+												   m_idle.Count(serverId));
+	pipeline.SetLimit(PipelineConnectionCap(connections));
+	const size_t target = pipeline.Depth();
 	const size_t maxQueued = target * connections;
 	// Claimed articles have left the queue but are still part of the server's tail; counting only waiting articles
 	// shrinks the share on every claim and drains the window instead of keeping the remaining tail in flight.
@@ -353,7 +354,6 @@ bool NntpComponent::FinishArticle(LeaseState& lease, Member member)
 		ArticleResult result = canceled ? CanceledArticleResult(member.pending, serverId)
 										: MakeArticleResult(member.pending, serverId, member.report);
 		result.attempts = std::move(member.pending.attempts);
-		result.wireBytes = member.pending.wireBytes;
 		// A network success is published once the disk has settled it: a write that fails later is a failure.
 		if (next == Step::Finished && member.settle)
 		{
@@ -507,8 +507,10 @@ bool NntpComponent::ClaimLocked(LeaseState& lease, std::vector<ArticleResult>& c
 }
 
 // A dial that was refused or timed out paces the server, and an owner's cancel says nothing about the server. The
-// article is not touched: a refused or unreachable server is not a verdict on it, so it stays queued for a server
-// that answers. Only the server's answer to the article itself fails it.
+// article is not charged: a refused or unreachable server is not a verdict on it, so it stays queued for a server
+// that answers. Only the server's answer to the article itself fails it, and a desired server that cannot be reached
+// fails its articles. A refused login hands them back uncharged instead, so they leave the queue until the server
+// accepts dials again.
 void NntpComponent::DialRefused(LeaseState& lease, const SessionOutcome& outcome)
 {
 	if (outcome.error == Error::Canceled)
@@ -522,17 +524,19 @@ void NntpComponent::DialRefused(LeaseState& lease, const SessionOutcome& outcome
 		m_dispatcher.DialFailed(lease.serverId, SteadyNowSeconds());
 		m_sessionStarts.Started(lease.serverId, SteadyNowMs());
 		lease.reservation.probing = false;
-		// A server test has no other server to wait for. A connection limit is no verdict: other sessions serve.
+		// A connection limit is no verdict: other sessions serve, and the article stays queued.
 		if (!IsConnectionLimitReply(OwnReply(outcome.code, outcome.text)))
 		{
+			const bool refusedLogin = outcome.phase == Phase::Authorize;
 			const auto wanted = [&lease](const Pending& pending)
 			{ return pending.job.desiredServerId == lease.serverId; };
 			for (const Pending& pending : m_queue)
 			{
 				if (wanted(pending))
 				{
-					failed.push_back(
-						MakeArticleResult(pending, lease.serverId, ReportOf(ArticleOutcome::Failed, outcome.error)));
+					failed.push_back(refusedLogin ? CanceledArticleResult(pending, lease.serverId)
+												  : MakeArticleResult(pending, lease.serverId,
+																	  ReportOf(ArticleOutcome::Failed, outcome.error)));
 				}
 			}
 			m_queue.EraseIf(wanted);
