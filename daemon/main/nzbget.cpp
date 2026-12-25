@@ -420,6 +420,13 @@ void NZBGet::Init(bool reload, AsyncRuntime& runtime)
 	m_articleCache = std::make_unique<ArticleCache>(diskComponent.Files());
 	g_ArticleCache = m_articleCache.get();
 	m_serverPool->NormalizeLevels();
+
+	if (!m_commandLineParser->GetRemoteClientMode())
+	{
+		// before the queue component is created: its executor runs right away and asks for the used quota
+		m_statMeter->Init();
+	}
+
 	m_controlPool = std::make_unique<async::ExecutorPool>(1);
 	network::nntp::NntpComponent& nntpComponent = runtime.AddComponent<network::nntp::NntpComponent>(
 		*m_networkPool, std::make_unique<network::nntp::DialConnectorFactory>(networkComponent.GetTlsContexts(), networkComponent.GetDnsCache(),
@@ -444,11 +451,6 @@ void NZBGet::Init(bool reload, AsyncRuntime& runtime)
 		detail("%s", line.c_str());
 	}
 #endif
-
-	if (!m_commandLineParser->GetRemoteClientMode())
-	{
-		m_statMeter->Init();
-	}
 
 	InstallErrorHandler();
 }
