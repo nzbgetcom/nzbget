@@ -180,6 +180,7 @@ private:
 	void DiscardDirectRename(NzbInfo* nzbInfo);
 	void DiscardDirectRenameIfDownloaded(NzbInfo* nzbInfo);
 	void DiscardDownloadedArticles(NzbInfo* nzbInfo, FileInfo* fileInfo);
+	void ReplaceMissingPar(DownloadQueue* downloadQueue, NzbInfo* nzbInfo, FileInfo* failedFile);
 	void CheckHealth(DownloadQueue* downloadQueue, FileInfo* fileInfo);
 	void Load();
 	void SaveQueueIfChanged();
