@@ -1327,7 +1327,7 @@ void FileSystem::FixExecPermission(const char* filename)
 bool FileSystem::RestoreFileOrDirPermissions(const char* filename) 
 {
 	struct stat buffer;
-	int ec = stat(filename, &buffer);
+	int ec = lstat(filename, &buffer);
 	if (ec != 0) 
 	{
 
@@ -1336,6 +1336,11 @@ bool FileSystem::RestoreFileOrDirPermissions(const char* filename)
 #endif
 
 		return false;
+	}
+
+	if (S_ISLNK(buffer.st_mode))
+	{
+		return true; // the permissions of its target are not ours, that can be any file
 	}
 
 	if (S_ISDIR(buffer.st_mode)) 
