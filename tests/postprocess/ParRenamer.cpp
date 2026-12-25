@@ -92,6 +92,25 @@ BOOST_AUTO_TEST_CASE(RenameSuccessfulTest)
 	BOOST_CHECK(parRenamer.HasMissedFiles() == false);
 }
 
+// "<id>.out.tmp" is a file that is not loaded completely, here a paused repair file. It is continued or removed under this name.
+BOOST_AUTO_TEST_CASE(UnfinishedFileKeepsItsNameTest)
+{
+	Options::CmdOptList cmdOpts;
+	cmdOpts.push_back("ParRename=yes");
+	Options options(&cmdOpts, nullptr);
+
+	const fs::path workingDir = CURR_DIR / "UnfinishedFileKeepsItsNameTest";
+	const fs::path unfinishedFile = workingDir / "17.out.tmp";
+	ParRenamerMock parRenamer(workingDir, TEST_DATA_DIR);
+
+	fs::rename(workingDir / "testfile.dat", unfinishedFile);
+
+	parRenamer.Execute();
+
+	BOOST_CHECK_EQUAL(parRenamer.GetRenamedCount(), 0);
+	BOOST_CHECK(fs::exists(unfinishedFile));
+}
+
 BOOST_AUTO_TEST_CASE(DetectingMissingTest)
 {
 	Options::CmdOptList cmdOpts;
