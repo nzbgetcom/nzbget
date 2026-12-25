@@ -238,7 +238,7 @@ Awaitable<Result<StatusLine>> NntpClient::Exchange(std::initializer_list<std::st
 bool NntpClient::LostBeforeReply(Error error) const noexcept
 {
 	// A reply is consumed only as whole lines, so an empty buffer means no byte of the pending reply arrived.
-	return error == Error::ConnectionLost && m_buffer.Empty();
+	return error == Error::ConnectionLost && m_buffer.InputEmpty();
 }
 
 Awaitable<Result<NntpClient::StatusReply>> NntpClient::ReadStatus()
