@@ -21,7 +21,7 @@
 #include "nzbget.h"
 
 #include <algorithm>
-#include <regex>
+#include <boost/regex.hpp>
 
 #include "Unpack.h"
 #include "FileTypes.h"
@@ -79,14 +79,14 @@ bool Unrar::IsSupported(const fs::path& path)
 		return false;
 	}
 
-	static const std::regex part1Rar("\\.part0*1\\.rar$", std::regex_constants::icase);
+	static const boost::regex part1Rar("\\.part0*1\\.rar$", boost::regex_constants::icase);
 
 	std::string lowerFilename = filename;
 	std::transform(lowerFilename.begin(), lowerFilename.end(), lowerFilename.begin(),
 		[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 	if (lowerFilename.find(".part") != std::string::npos)
 	{
-		return std::regex_search(filename, part1Rar);
+		return boost::regex_search(filename, part1Rar);
 	}
 
 	return true;

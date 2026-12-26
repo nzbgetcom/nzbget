@@ -154,6 +154,48 @@ BOOST_AUTO_TEST_CASE(RegExTest)
 	BOOST_CHECK(seasonEpisode.GetMatchLen(1) == 2);
 }
 
+BOOST_AUTO_TEST_CASE(RegExSyntaxTest)
+{
+	// patterns of users: RSS filters and the selection of downloads by name
+	const std::pair<const char*, const char*> matching[] = {
+		{"720p|1080p", "Show.1080P.x264"}, {"^the\\.", "The.Show"}, {"[[:digit:]]{4}", "Show 2024"}, {"\\d{4}$", "Show 2024"},
+		{"\\bfoo\\b", "a foo b"}, {"(.)\\1", "hello"}, {"a.b", "a\nb"}, {"\xC3\xA4", "K\xC3\xA4se"}, {"", "anything"}, {"^$", ""}};
+	for (const auto& [pattern, text] : matching)
+	{
+		RegEx regEx(pattern);
+		BOOST_CHECK_MESSAGE(regEx.IsValid() && regEx.Match(text), pattern);
+	}
+	const std::pair<const char*, const char*> notMatching[] = {
+		{"^b", "a\nb"}, {"a$", "a\nb"}, {"720p|1080p", "Show.480p"}, {"\\d", "Show"}};
+	for (const auto& [pattern, text] : notMatching)
+	{
+		RegEx regEx(pattern);
+		BOOST_CHECK_MESSAGE(regEx.IsValid() && !regEx.Match(text), pattern);
+	}
+	for (const char* pattern : {"(", "[", "a{2,1}", "*a"})
+	{
+		RegEx regEx(pattern);
+		BOOST_CHECK(!regEx.IsValid());
+		BOOST_CHECK(!regEx.Match("a"));
+		BOOST_CHECK_EQUAL(regEx.GetMatchCount(), 0);
+	}
+
+	RegEx groups("(a)(x)?(b)");
+	BOOST_CHECK_EQUAL(groups.GetMatchCount(), 0); // before the first search
+	BOOST_CHECK(groups.Match("-ab"));
+	BOOST_CHECK_EQUAL(groups.GetMatchCount(), 2); // up to the first group without a match
+	BOOST_CHECK_EQUAL(groups.GetMatchStart(1), 1);
+	BOOST_CHECK(!groups.Match("-"));
+	BOOST_CHECK_EQUAL(groups.GetMatchCount(), 0);
+	RegEx noGroups("(a)", 0);
+	BOOST_CHECK(noGroups.Match("a"));
+	BOOST_CHECK_EQUAL(noGroups.GetMatchCount(), 0);
+
+	// These would need an endless time or an enormous stack in other implementations.
+	BOOST_CHECK(!RegEx("(a+)+$").Match((std::string(5000, 'a') + "b").c_str()));
+	BOOST_CHECK(RegEx("^[a-z]+-(.*)$").Match((std::string(500000, 'a') + "-" + std::string(500000, 'b')).c_str()));
+}
+
 BOOST_AUTO_TEST_CASE(ParseContentLengthTest)
 {
 	constexpr long long MAX = 1000;
