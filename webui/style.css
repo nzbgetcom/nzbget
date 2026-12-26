@@ -2033,6 +2033,41 @@ ul.help > li {
     height: 100%;
 }
 
+.chart-grid {
+    stroke: #e0e0e0;
+    stroke-width: 1;
+}
+
+.chart-label {
+    fill: #3a87ad;
+    font-size: 13px;
+}
+
+.chart-line {
+    fill: none;
+    stroke: #5af;
+    stroke-width: 3;
+    stroke-linejoin: round;
+}
+
+.chart-area {
+    fill: #5af;
+    fill-opacity: 0.3;
+}
+
+.chart-dot {
+    fill: #5af;
+    stroke: #fff;
+    stroke-width: 1;
+}
+
+/* the current time */
+.chart-dot-marked {
+    fill: #f21860;
+    stroke: #f21860;
+    stroke-width: 2.5;
+}
+
 #StatDialog_Tooltip,
 .statistics__tooltip {
     float: right;
