@@ -248,6 +248,84 @@ BOOST_AUTO_TEST_CASE(NzbFileMetaCdataTest)
 	fs::remove(tempNzb);
 }
 
+namespace
+{
+	struct TestFile
+	{
+		std::string counter;    // end of the subject
+		std::vector<int> sizes; // of the listed segments, 0 for a gap
+	};
+
+	std::unique_ptr<NzbInfo> ParseFiles(const std::vector<TestFile>& files)
+	{
+		const fs::path tempNzb = fs::temp_directory_path() / "nzbget_test_unlisted.nzb";
+		{
+			std::ofstream out(tempNzb.string());
+			out << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<nzb xmlns=\"http://www.newzbin.com/DTD/2003/nzb\">\n";
+			for (size_t i = 0; i < files.size(); i++)
+			{
+				out << "<file poster=\"test\" date=\"1335508618\" subject=\"&quot;file" << i << ".rar&quot; yEnc " << files[i].counter
+				    << "\">\n<groups><group>alt.binaries.test</group></groups>\n<segments>\n";
+				for (size_t k = 0; k < files[i].sizes.size(); k++)
+				{
+					if (files[i].sizes[k] > 0)
+					{
+						out << "<segment bytes=\"" << files[i].sizes[k] << "\" number=\"" << k + 1 << "\">" << i << "-" << k << "@test</segment>\n";
+					}
+				}
+				out << "</segments>\n</file>\n";
+			}
+			out << "</nzb>\n";
+		}
+		NzbFile nzbFile(tempNzb.string().c_str(), "");
+		BOOST_REQUIRE(nzbFile.Parse());
+		fs::remove(tempNzb);
+		return nzbFile.DetachNzbInfo();
+	}
+}
+
+BOOST_AUTO_TEST_CASE(NzbFileUnlistedArticlesTest)
+{
+	const std::vector<int> full(10, 700000);
+	std::vector<int> complete = full;
+	complete.back() = 300000; // the last part of a file is smaller
+
+	struct Case { const char* name; std::vector<TestFile> files; int total; int missed; };
+	const std::vector<Case> cases = {
+		{ "complete", { { "(1/10)", complete }, { "(1/10)", complete } }, 20, 0 },
+		{ "cut off", { { "(1/100)", full }, { "(1/40)", full } }, 140, 120 },
+		{ "one of two is cut off", { { "(1/10)", complete }, { "(1/100)", full } }, 110, 90 },
+		{ "sizes differ a little", { { "(1/20)", { 700000, 703000, 698000 } } }, 20, 17 },
+		{ "cut off and with a gap", { { "(1/20)", { 700000, 0, 700000 } } }, 20, 18 },
+		{ "one part listed", { { "(1/100)", { 700000 } }, { "(1/10)", complete } }, 110, 99 },
+		{ "size after the counter", { { "(1/20) 13700000", full } }, 20, 10 },
+
+		// the number of parts is wrong: nothing may be counted as missing
+		{ "random number, complete file", { { "(1/5000)", complete } }, 10, 0 },
+		{ "one wrong number", { { "(1/5000)", full }, { "(1/77)", complete } }, 20, 0 },
+		{ "more parts than in the subject", { { "(1/100)", full }, { "(1/3)", complete } }, 20, 0 },
+		{ "small single part", { { "(1/50)", { 20000 } }, { "(1/10)", complete } }, 11, 0 },
+		{ "no number", { { "", full }, { "(1)", full }, { "(a/b)", full }, { "(1/100) more text", full } }, 40, 0 },
+		{ "nonsense", { { "(0/100)", full }, { "(200/100)", full }, { "(1/99999999999999)", full }, { "(1/-5)", full } }, 40, 0 },
+	};
+
+	for (const Case& c : cases)
+	{
+		std::unique_ptr<NzbInfo> nzbInfo = ParseFiles(c.files);
+		BOOST_REQUIRE(nzbInfo);
+		BOOST_CHECK_MESSAGE(nzbInfo->GetTotalArticles() == c.total, c.name << ": " << nzbInfo->GetTotalArticles() << " articles");
+		BOOST_CHECK_MESSAGE(nzbInfo->GetFailedArticles() == c.missed, c.name << ": " << nzbInfo->GetFailedArticles() << " missed");
+		BOOST_CHECK_MESSAGE((nzbInfo->CalcHealth() < 1000) == (c.missed > 0), c.name << ": health " << nzbInfo->CalcHealth());
+		for (FileInfo* fileInfo : nzbInfo->GetFileList())
+		{
+			BOOST_CHECK_EQUAL(fileInfo->GetSize() - fileInfo->GetMissedSize(), fileInfo->GetRemainingSize());
+		}
+	}
+
+	// 30 of 274 parts, as in a real case: about 11 %
+	BOOST_CHECK_EQUAL(ParseFiles({ { "(1/274)", std::vector<int>(30, 700000) } })->CalcHealth(), 109);
+}
+
 BOOST_AUTO_TEST_CASE(NzbFileEncodingTest)
 {
 	// libxml2 is built without iconv: UTF-8 and ISO-8859-1 must still be converted by the parser itself
