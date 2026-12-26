@@ -30,7 +30,6 @@
 #include "PipelineWindow.h"
 #include "Reply.h"
 #include "SessionProbe.h"
-#include "SteadyClock.h"
 
 namespace network::nntp
 {
@@ -107,7 +106,7 @@ void NntpComponent::FollowPipelineLocked(const LeaseState& lease, const Running*
 	pipeline.SetPinned(pinned);
 	if (pinned)
 	{
-		pipeline.Follow(1);
+		pipeline.Follow(PipelineDepth{1});
 		return;
 	}
 	const ServerConfig* config = m_servers.Find(serverId);
@@ -134,13 +133,13 @@ void NntpComponent::FollowPipelineLocked(const LeaseState& lease, const Running*
 	}
 	if (claimed >= maxQueued)
 	{
-		pipeline.Follow(target);
+		pipeline.Follow(PipelineDepth{target});
 		return;
 	}
 	// Only articles this lease may serve count toward its tail, and counting can stop once the window is filled.
 	const size_t queued = m_claims.CountFor(lease, running, SteadyNowSeconds(), maxQueued - claimed);
 	const size_t remaining = claimed + queued;
-	pipeline.Follow(remaining == 0 ? target : TailPipelineDepth(target, remaining, connections));
+	pipeline.Follow(PipelineDepth{remaining == 0 ? target : TailPipelineDepth(target, remaining, connections)});
 }
 
 // The connection is dropped with the failed lease, so it is not counted as a live session.

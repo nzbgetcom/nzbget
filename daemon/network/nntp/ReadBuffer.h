@@ -40,7 +40,7 @@ public:
 	static constexpr size_t COMPACT_THRESHOLD = size_t{16} * 1024;
 
 	std::span<char> Pending() noexcept { return {m_data.data() + m_begin, m_end - m_begin}; }
-	bool Empty() const noexcept { return m_begin == m_end; }
+	bool InputEmpty() const noexcept { return m_begin == m_end; }
 
 	/// Consuming more than Pending() holds is clamped: an over-report must not move begin past end.
 	void Consume(size_t count) noexcept { m_begin += std::min(count, m_end - m_begin); }
@@ -73,6 +73,7 @@ public:
 		m_end += added;
 		m_totalReceived += added;
 	}
+
 	/// Bytes committed over the buffer's lifetime.
 	size_t TotalReceived() const noexcept { return m_totalReceived; }
 
@@ -97,7 +98,7 @@ public:
 	size_t FreeTail() const noexcept { return CAPACITY - m_end; }
 
 private:
-	std::array<char, CAPACITY> m_data{};
+	alignas(64) std::array<char, CAPACITY> m_data;
 	size_t m_begin{0};
 	size_t m_end{0};
 	size_t m_stagedEnd{0};

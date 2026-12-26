@@ -42,7 +42,7 @@ ConnectionSlot::ConnectionSlot(size_t maxWindow) : ConnectionSlot(PipelineLimits
 {
 }
 
-ConnectionSlot::ConnectionSlot(PipelineLimits limits) : m_pipeline(limits.min, limits.max) {}
+ConnectionSlot::ConnectionSlot(PipelineLimits limits) : m_pipeline(WindowBounds{limits.min, limits.max}) {}
 
 Awaitable<SessionOutcome> ConnectionSlot::Open(Connector& connector, std::string_view username,
 											   std::string_view password, std::chrono::milliseconds budget,

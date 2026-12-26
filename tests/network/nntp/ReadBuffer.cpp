@@ -202,4 +202,14 @@ BOOST_AUTO_TEST_CASE(ReadBuffer_StagedFullBufferHasNoSpace)
 	BOOST_CHECK_EQUAL(buffer.Pending().size(), 10u);
 }
 
+BOOST_AUTO_TEST_CASE(ReadBuffer_ConsumeAdvancesWhenStagedEndsAtBegin)
+{
+	ReadBuffer buffer;
+	Append(buffer, "abcd");
+	buffer.Consume(2);
+	buffer.Stage(2);
+	buffer.Consume(1);
+	BOOST_CHECK(Pending(buffer) == "d");
+}
+
 BOOST_AUTO_TEST_SUITE_END()

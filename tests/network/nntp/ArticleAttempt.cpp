@@ -573,7 +573,7 @@ BOOST_AUTO_TEST_CASE(ArticleAttempt_IdleReuseRelearnsBodyTime)
 				}());
 
 	BOOST_CHECK_EQUAL(transport->Sent(), "DATE\r\nGROUP alt.binaries.test\r\nARTICLE <a1@test>\r\n");
-	BOOST_CHECK_LT(lease.slot.connection->Pipeline().BodyMs(), 1000.0);
+	BOOST_CHECK_LT(lease.slot.connection->Pipeline().BodyUs(), 1000000u);
 }
 
 // Ordinary reuse, inside the probe boundary, keeps the body times the session has learned.
@@ -603,7 +603,7 @@ BOOST_AUTO_TEST_CASE(ArticleAttempt_ReuseWithinBoundaryKeepsBodyTime)
 				}());
 
 	BOOST_CHECK_EQUAL(transport->Sent(), "GROUP alt.binaries.test\r\nARTICLE <a1@test>\r\n");
-	BOOST_CHECK_GE(lease.slot.connection->Pipeline().BodyMs(), 2500.0);
+	BOOST_CHECK_GE(lease.slot.connection->Pipeline().BodyUs(), 2500000u);
 }
 
 BOOST_AUTO_TEST_CASE(ArticleAttempt_HostSeesProbeEndedFalseForReusedProbingSession)

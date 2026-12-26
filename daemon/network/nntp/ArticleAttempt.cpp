@@ -38,8 +38,8 @@ void LogPipelineDepth(const std::string& serverName, const PipelineWindow& pipel
 {
 	if (from != pipeline.Depth())
 	{
-		detail("Pipeline depth on %s changed from %zu to %zu: target %zu (round %.0f ms, transfer %.0f ms)",
-			   serverName.c_str(), from, pipeline.Depth(), pipeline.Target(), pipeline.RoundMs(), pipeline.BodyMs());
+		detail("Pipeline depth on %s changed from %zu to %zu: target %zu (round %.0f µs, transfer %.0f µs)",
+			   serverName.c_str(), from, pipeline.Depth(), pipeline.Target(), static_cast<double>(pipeline.RoundUs()), static_cast<double>(pipeline.BodyUs()));
 	}
 }
 
