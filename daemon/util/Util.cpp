@@ -24,6 +24,7 @@
 #include <optional>
 #include <sstream>
 #include <array>
+#include <cctype>
 #include <charconv>
 #include <algorithm>
 #include "Util.h"
@@ -1870,6 +1871,137 @@ int64_t WebUtil::ParseContentLength(std::string_view value, int64_t maxValue)
 		return maxValue + 1;
 	}
 	return std::clamp(length, int64_t{0}, maxValue + 1);
+}
+
+namespace
+{
+// Plain ASCII checks: std::isalnum follows the LC_CTYPE locale set at startup, which may
+// treat 8-bit bytes as letters. Origins and header names are ASCII by definition.
+bool IsAsciiAlnum(char c)
+{
+	const auto uc = static_cast<unsigned char>(c);
+	return uc < 128 && std::isalnum(uc);
+}
+
+bool IsHeaderTokenChar(char c)
+{
+	constexpr std::string_view separators = "!#$%&'*+-.^_`|~";
+	return IsAsciiAlnum(c) || separators.find(c) != std::string_view::npos;
+}
+
+std::string_view TrimBlanks(std::string_view str)
+{
+	constexpr std::string_view blanks = " \t";
+	const size_t first = str.find_first_not_of(blanks);
+	if (first == std::string_view::npos)
+	{
+		return {};
+	}
+	return str.substr(first, str.find_last_not_of(blanks) - first + 1);
+}
+}
+
+bool WebUtil::IsExtensionOrigin(std::string_view origin)
+{
+	static constexpr std::array<std::string_view, 3> schemes =
+	{
+		"chrome-extension://", "moz-extension://", "safari-web-extension://"
+	};
+
+	for (std::string_view scheme : schemes)
+	{
+		if (origin.starts_with(scheme))
+		{
+			const std::string_view id = origin.substr(scheme.size());
+			return !id.empty() && id.size() <= 128 &&
+				std::ranges::all_of(id, [](char c) { return IsAsciiAlnum(c) || c == '-'; });
+		}
+	}
+
+	return false;
+}
+
+bool WebUtil::IsValidOrigin(std::string_view origin)
+{
+	if (origin.empty() || origin.size() > 256)
+	{
+		return false;
+	}
+
+	const size_t schemeEnd = origin.find("://");
+	if (schemeEnd == std::string_view::npos || schemeEnd == 0)
+	{
+		return false;
+	}
+
+	// RFC 3986 scheme: a lowercase letter, then lowercase letters, digits, "+", "-" or "."
+	const std::string_view scheme = origin.substr(0, schemeEnd);
+	const auto isLowerLetter = [](char c) { return IsAsciiAlnum(c) && std::islower(static_cast<unsigned char>(c)); };
+	const auto isSchemeChar = [](char c)
+	{
+		return (IsAsciiAlnum(c) && !std::isupper(static_cast<unsigned char>(c))) || c == '+' || c == '-' || c == '.';
+	};
+	if (!isLowerLetter(scheme.front()) || !std::ranges::all_of(scheme.substr(1), isSchemeChar))
+	{
+		return false;
+	}
+
+	constexpr std::string_view hostChars = ".-:[]";
+	const std::string_view authority = origin.substr(schemeEnd + 3);
+	return !authority.empty() && std::ranges::all_of(authority,
+		[hostChars](char c) { return IsAsciiAlnum(c) || hostChars.find(c) != std::string_view::npos; });
+}
+
+bool WebUtil::IsValidHeaderList(std::string_view headers)
+{
+	if (headers.empty() || headers.size() > 256)
+	{
+		return false;
+	}
+
+	// The list is echoed into Access-Control-Allow-Headers, so only token characters, commas and blanks may pass.
+	while (true)
+	{
+		const size_t comma = headers.find(',');
+		const std::string_view name = TrimBlanks(headers.substr(0, comma));
+		if (name.empty() || !std::ranges::all_of(name, IsHeaderTokenChar))
+		{
+			return false;
+		}
+		if (comma == std::string_view::npos)
+		{
+			return true;
+		}
+		headers.remove_prefix(comma + 1);
+	}
+}
+
+bool WebUtil::IsLocalControlIp(std::string_view ip)
+{
+	return ip == "127.0.0.1" || ip == "::1" || ip == "localhost" ||
+		(!ip.empty() && (ip[0] == '/' || ip[0] == '.'));
+}
+
+bool WebUtil::IsRpcPostAllowed(std::string_view contentType, std::string_view origin)
+{
+	if (Util::TrimView(origin).empty() || IsExtensionOrigin(origin))
+	{
+		return true;
+	}
+
+	const std::string_view ct = Util::TrimView(contentType);
+	const auto startsWith = [ct](std::string_view prefix)
+	{
+		return Util::StrCaseCmp(ct.substr(0, prefix.size()), prefix);
+	};
+
+	if (startsWith("application/x-www-form-urlencoded") || startsWith("multipart/form-data") ||
+		startsWith("text/plain"))
+	{
+		return false;
+	}
+
+	return !ct.empty();
 }
 
 /*

@@ -19,6 +19,7 @@
 
 #include "nzbget.h"
 
+#include <format>
 #include "Options.h"
 #include "Status.h"
 #include "SecurityValidator.h"
@@ -152,12 +153,26 @@ Status ControlUsernameValidator::Validate() const
 
 Status ControlPasswordValidator::Validate() const
 {
+	const bool local = WebUtil::IsLocalControlIp(m_options.GetControlIp());
+	std::string_view password = m_options.GetControlPassword();
+
+	if (password.empty())
+	{
+		const std::string message = std::format("'{}' is empty: any web page that can reach NZBGet can read its "
+			"configuration, including passwords, through the JSON-P API.",
+			Options::CONTROLPASSWORD);
+		return local ? Status::Info(message) : Status::Warning(message);
+	}
+
+	if (password == "tegbzn6789")
+	{
+		const std::string message = std::format("'{}' is the default value: anyone who knows it can control NZBGet.",
+			Options::CONTROLPASSWORD);
+		return local ? Status::Info(message) : Status::Warning(message);
+	}
+
 	std::string_view username = m_options.GetControlUsername();
 	if (username.empty()) return Status::Ok();
-
-	std::string_view password = m_options.GetControlPassword();
-	if (password == "tegbzn6789")
-		return Status::Info("Using default password is not recommended for security reasons");
 
 	Status s = CheckPassword(password);
 	if (!s.IsOk()) return s;
@@ -290,11 +305,7 @@ Status FormAuthValidator::Validate() const
 							"') can log in via web form and will not have administrative permissions");
 	}
 
-	std::string_view ip = m_options.GetControlIp();
-	const bool isLocal = (ip == "127.0.0.1" || ip == "::1" || ip == "localhost" ||
-						 (!ip.empty() && (ip[0] == '/' || ip[0] == '.')));
-
-	if (!m_options.GetSecureControl() && !isLocal)
+	if (!m_options.GetSecureControl() && !WebUtil::IsLocalControlIp(m_options.GetControlIp()))
 	{
 		return Status::Info("'" + std::string(Options::FORMAUTH) +
 							"' is enabled without '" + std::string(Options::SECURECONTROL) +

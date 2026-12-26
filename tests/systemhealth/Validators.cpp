@@ -386,6 +386,68 @@ namespace
 	}
 }
 
+namespace
+{
+	template <typename TValidator>
+	Status ValidateWith(std::vector<const char*> options)
+	{
+		Options::CmdOptList cmdOpts = std::move(options);
+		Options opts(&cmdOpts, nullptr);
+
+		Options* oldOptions = g_Options;
+		g_Options = &opts;
+		TValidator validator(opts);
+		Status status = validator.Validate();
+		g_Options = oldOptions;
+
+		return status;
+	}
+}
+
+BOOST_AUTO_TEST_CASE(TestEmptyControlPasswordWarns)
+{
+	Status s = ValidateWith<SystemHealth::Security::ControlPasswordValidator>({"ControlIP=0.0.0.0", "ControlUsername=", "ControlPassword="});
+	BOOST_CHECK(s.IsWarning());
+	BOOST_CHECK(s.GetMessage().find("JSON-P") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(TestEmptyControlPasswordLocalIsInfo)
+{
+	Status s = ValidateWith<SystemHealth::Security::ControlPasswordValidator>({"ControlIP=127.0.0.1", "ControlUsername=", "ControlPassword="});
+	BOOST_CHECK(s.IsInfo());
+}
+
+BOOST_AUTO_TEST_CASE(TestDefaultControlPasswordWarns)
+{
+	Status s = ValidateWith<SystemHealth::Security::ControlPasswordValidator>({"ControlIP=0.0.0.0", "ControlUsername=nzbget", "ControlPassword=tegbzn6789"});
+	BOOST_CHECK(s.IsWarning());
+	BOOST_CHECK(s.GetMessage().find("default") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(TestDefaultControlPasswordLocalIsInfo)
+{
+	Status s = ValidateWith<SystemHealth::Security::ControlPasswordValidator>({"ControlIP=127.0.0.1", "ControlUsername=nzbget", "ControlPassword=tegbzn6789"});
+	BOOST_CHECK(s.IsInfo());
+}
+
+BOOST_AUTO_TEST_CASE(TestControlPasswordSetIsOk)
+{
+	Status s = ValidateWith<SystemHealth::Security::ControlPasswordValidator>({"ControlUsername=admin", "ControlPassword=secret-password"});
+	BOOST_CHECK(s.IsOk());
+}
+
+BOOST_AUTO_TEST_CASE(TestAuthorizedIpLocalControlIpIsOk)
+{
+	Status s = ValidateWith<SystemHealth::Security::AuthorizedIPValidator>({"ControlIP=127.0.0.1", "AuthorizedIP=192.168.1.0/24"});
+	BOOST_CHECK(s.IsOk());
+}
+
+BOOST_AUTO_TEST_CASE(TestNoAuthorizedIpIsOk)
+{
+	Status s = ValidateWith<SystemHealth::Security::AuthorizedIPValidator>({"AuthorizedIP="});
+	BOOST_CHECK(s.IsOk());
+}
+
 BOOST_AUTO_TEST_CASE(TestFormAuthDisabledIsInfo)
 {
 	Status s = ValidateFormAuth({"FormAuth=no", "ControlUsername=nzbget", "ControlPassword=secret"});
