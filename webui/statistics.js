@@ -63,8 +63,7 @@ var Statistics = new (function ($) {
 			dataBits: null,
 			curPoint: null,
 			units: null,
-			labels: null,
-			mouseOverIndex: -1
+			labels: null
 		};
 
 		this.volumeChartData = {
@@ -76,8 +75,7 @@ var Statistics = new (function ($) {
 			curPoint: null,
 			sumMB: null,
 			sumLo: null,
-			labels: null,
-			mouseOverIndex: -1
+			labels: null
 		};
 
 		this.makeId = function(suffix) {
@@ -93,14 +91,10 @@ var Statistics = new (function ($) {
 
 		this.setChartData = function (data) {
 			if (this.activeChart === this.SPEED_CHART) {
-				var mouseOverIndex = this.speedChartData.mouseOverIndex;
 				this.speedChartData = data;
-				this.speedChartData.mouseOverIndex = mouseOverIndex;
 				return;
 			}
-			var mouseOverIndex = this.volumeChartData.mouseOverIndex;
 			this.volumeChartData = data;
-			this.volumeChartData.mouseOverIndex = mouseOverIndex;
 		};
 
 		this.showChart = function () {
@@ -630,7 +624,6 @@ var Statistics = new (function ($) {
 		if (!servervolumes || !servervolumes[serverNo]) return;
 		var serverData = server.getChartData();
 		var curRange = serverData.range;
-		var lineLabels = [];
 		var dataLabels = [];
 		var chartSpeedMB = [];
 		var chartSpeedB = [];
@@ -751,12 +744,6 @@ var Statistics = new (function ($) {
 					: effectiveMaxSize >= 1
 						? " M" + unitSuffix
 						: " K" + unitSuffix;
-		var curPointData = [];
-
-		for (var i = 0; i < serieData.length; ++i) {
-			curPointData.push(i === curPoint ? serieData[i] : null);
-		}
-
 		server.setChartData({
 			data: serieData,
 			dataMB: chartSpeedMB,
@@ -778,25 +765,13 @@ var Statistics = new (function ($) {
 			return;
 		}
 
-		$chart
-			.chart('clear')
-			.width(getChartWidth($chart))
-			.chart(
-				makeChart(serieData, curPointData, lineLabels, units, {
-					type: "axis",
-					onMouseOver: function onMouseOver(env, serie, index, mouseAreaData) {
-						speedChartMouseOver(server, env, serie, index, mouseAreaData);
-					},
-					onMouseExit: function onMouseExit(env, serie, index, mouseAreaData) {
-						speedChartMouseExit(server, env, serie, index, mouseAreaData);
-					},
-					onMouseOut: function onMouseOut(env, serie, index, mouseAreaData) {
-						speedChartMouseExit(server, env, serie, index, mouseAreaData);
-					}
-				})
-			);
-
-		simulateMouseEvent(server, speedChartMouseExit);
+		LineChart.draw($chart, {
+			values: serieData,
+			units: units,
+			marked: curPoint,
+			onHover: function(index) { speedChartMouseOver(server, index); },
+			onLeave: function() { speedChartMouseExit(server); }
+		});
 	}
 
 	function redrawVolumeChart(server) {
@@ -806,7 +781,6 @@ var Statistics = new (function ($) {
 		var startCustomDate = server.startCustomDate;
 		var endCustomDate = server.endCustomDate;
 		var curRange = serverData.range;
-		var lineLabels = [];
 		var dataLabels = [];
 		var chartDataTB = [];
 		var chartDataGB = [];
@@ -819,9 +793,8 @@ var Statistics = new (function ($) {
 		var maxSizeMB = 0;
 		var maxSizeLo = 0;
 
-		function addData(bytes, dataLab, lineLab) {
+		function addData(bytes, dataLab) {
 			dataLabels.push(dataLab);
-			lineLabels.push(lineLab);
 			if (bytes === null) {
 				chartDataTB.push(null);
 				chartDataGB.push(null);
@@ -858,13 +831,13 @@ var Statistics = new (function ($) {
 				if (slot >= firstDay) {
 					var idx = slot - firstDay;
 					if (idx <= daySlot) {
-						addData(bytesPerDays[idx], label, "");
+						addData(bytesPerDays[idx], label);
 					}
 					else {
-						addData({ SizeMB: 0, SizeLo: 0 }, label, "");
+						addData({ SizeMB: 0, SizeLo: 0 }, label);
 					}
 				} else {
-					addData({ SizeMB: 0, SizeLo: 0 }, label, "");
+					addData({ SizeMB: 0, SizeLo: 0 }, label);
 				}
 
 				if (currDaySlot == slot) {
@@ -878,7 +851,7 @@ var Statistics = new (function ($) {
 			var h = I18n.translate('time_hours_short');
 			var bytesPerHours = servervolumes[serverNo].BytesPerHours;
 			for (var i = 0; i < 24; ++i) {
-				addData(bytesPerHours[i], i + h, "");
+				addData(bytesPerHours[i], i + h);
 			}
 			curPoint = servervolumes[serverNo].HourSlot;
 		}
@@ -931,12 +904,6 @@ var Statistics = new (function ($) {
 							? " KB"
 							: " B";
 
-		var curPointData = [];
-
-		for (var i = 0; i < serieData.length; i++) {
-			curPointData.push(i === curPoint ? serieData[i] : null);
-		}
-
 		server.setChartData({
 			data: serieData,
 			dataMB: chartDataMB,
@@ -960,39 +927,17 @@ var Statistics = new (function ($) {
 			return;
 		}
 
-		$chart
-			.chart('clear')
-			.width(getChartWidth($chart))
-			.chart(
-				makeChart(serieData, curPointData, lineLabels, units, {
-					type: "axis",
-					onMouseOver: function onMouseOver(env, serie, index, mouseAreaData) {
-						volumeChartMouseOver(server, env, serie, index, mouseAreaData);
-					},
-					onMouseExit: function onMouseExit(env, serie, index, mouseAreaData) {
-						volumeChartMouseExit(server, env, serie, index, mouseAreaData);
-					},
-					onMouseOut: function onMouseOut(env, serie, index, mouseAreaData) {
-						volumeChartMouseExit(server, env, serie, index, mouseAreaData);
-					}
-				})
-			);
-
-		simulateMouseEvent(server, volumeChartMouseExit);
+		LineChart.draw($chart, {
+			values: serieData,
+			units: units,
+			marked: curPoint,
+			onHover: function(index) { volumeChartMouseOver(server, index); },
+			onLeave: function() { volumeChartMouseExit(server); }
+		});
 	}
 
 	function isParentContainerRendered($chart) {
 		return $chart.parent().width() > 0;
-	}
-
-	function getChartWidth($chart) {
-		var chartWidth = $chart.width();
-		var parentWidth = $chart.parent().width();
-		if (parentWidth !== 0 && chartWidth !== parentWidth) {
-			return parentWidth;
-		}
-
-		return chartWidth;
 	}
 
 	function redrawChart(server) {
@@ -1004,24 +949,10 @@ var Statistics = new (function ($) {
 		}
 	}
 
-	function speedChartMouseOver(server, env, serie, index, mouseAreaData) {
+	function speedChartMouseOver(server, index) {
 		var data = server.getChartData();
 		if (!data || !data.dataMB || !data.labels) return;
 
-		if (data.mouseOverIndex > -1) {
-			var $chart = $("#" + server.makeId(server.SPEED_CHART + "_CHART"));
-			if (!$chart) return;
-			var env = $chart.data("elycharts_env");
-			if (!env) return;
-
-			if (env.mouseAreas[data.mouseOverIndex])
-				$.elycharts.mousemanager.onMouseOutArea(
-					env,
-					false,
-					data.mouseOverIndex,
-					env.mouseAreas[data.mouseOverIndex]
-				);
-		}
 
 		var $tooltip = $("#" + server.makeId(server.SPEED_CHART + "_TOOLTIP"));
 		var $tooltipUnit = $("#" + server.makeId(server.SPEED_CHART + "_TOOLTIP_UNIT"));
@@ -1042,25 +973,10 @@ var Statistics = new (function ($) {
 		);
 	}
 
-	function volumeChartMouseOver(server, env, serie, index, mouseAreaData) {
+	function volumeChartMouseOver(server, index) {
 		var data = server.getChartData();
 		if (!data || !data.labels || !data.dataMB || !data.dataLo) return;
 
-		if (data.mouseOverIndex > -1) {
-			var $chart = $("#" + server.makeId(server.VOLUME_CHART + "_CHART"));
-			if (!$chart) return;
-			var env = $chart.data("elycharts_env");
-			if (!env) return;
-
-			if (env.mouseAreas[data.mouseOverIndex])
-				$.elycharts.mousemanager.onMouseOutArea(
-					env,
-					false,
-					data.mouseOverIndex,
-					env.mouseAreas[data.mouseOverIndex]
-				);
-		}
-		data.mouseOverIndex = index;
 		var $tooltip = $("#" + server.makeId(server.VOLUME_CHART + "_TOOLTIP"));
 
 		if (!$tooltip) return;
@@ -1074,7 +990,7 @@ var Statistics = new (function ($) {
 		);
 	}
 
-	function speedChartMouseExit(server, env, serie, index, mouseAreaData) {
+	function speedChartMouseExit(server) {
 		var $tooltip = $("#" + server.makeId(server.SPEED_CHART + "_TOOLTIP"));
 		var $tooltipUnit = $("#" + server.makeId(server.SPEED_CHART + "_TOOLTIP_UNIT"));
 		if (!$tooltip || !$tooltipUnit) return;
@@ -1095,13 +1011,12 @@ var Statistics = new (function ($) {
 		$tooltipUnit.html('<span class="stat-size">' + title + '</span>');
 	}
 
-	function volumeChartMouseExit(server, env, serie, index, mouseAreaData) {
+	function volumeChartMouseExit(server) {
 		var $tooltip = $("#" + server.makeId(server.VOLUME_CHART + "_TOOLTIP"));
 		if (!$tooltip) return;
 		var data = server.getChartData();
 		if (data.sumMB == null || data.sumLo == null || (data.sumMB === 0 && data.sumLo === 0)) return;
 
-		data.mouseOverIndex = -1;
 		var title = Util.formatSizeMB(data.sumMB, data.sumLo);
 		var selectedPeriodTxt = I18n.translate('label_selected_period');
 		$tooltip.html(
@@ -1109,31 +1024,10 @@ var Statistics = new (function ($) {
 		);
 	}
 
-	function simulateMouseEvent(server, onExitFn) {
-		var data = server.getChartData();
-		if (data.mouseOverIndex > -1) {
-			var $chart = $("#" + server.makeId(server.activeChart + "_CHART"));
-			if (!$chart) return;
-			var env = $chart.data("elycharts_env");
-			if (!env) return;
-
-			if (env.mouseAreas[data.mouseOverIndex])
-				$.elycharts.mousemanager.onMouseOverArea(
-					env,
-					false,
-					data.mouseOverIndex,
-					env.mouseAreas[data.mouseOverIndex]
-				);
-		} else {
-			onExitFn(server);
-		}
-	}
-
 	function chooseRange(server, range) {
 		var data = server.getChartData();
 		updateRangeButtons(server, range, data.range);
 		data.range = range;
-		data.mouseOverIndex = -1;
 		redrawChart(server);
 	}
 
@@ -1149,86 +1043,5 @@ var Statistics = new (function ($) {
 		);
 		prevTab.removeClass("btn-active");
 		newTab.addClass("btn-active");
-	}
-
-	function makeChart(serieData, curPointData, lineLabels, units, mousearea) {
-		return {
-			height: 250,
-			values: {
-				serie1: serieData,
-				serie2: curPointData
-			},
-			labels: lineLabels,
-			type: "line",
-			margins: [10, 15, 20, 70],
-			defaultSeries: {
-				rounded: 0.0,
-				fill: true,
-				plotProps: {
-					"stroke-width": 3.0
-				},
-				dot: true,
-				dotProps: {
-					stroke: "#FFF",
-					size: 3.0,
-					"stroke-width": 1.0,
-					fill: "#5AF"
-				},
-				highlight: {
-					scaleSpeed: 0,
-					scaleEasing: ">",
-					scale: 2.0
-				},
-				tooltip: {
-					active: false
-				},
-				color: "#5AF"
-			},
-			series: {
-				serie2: {
-					dotProps: {
-						stroke: "#F21860",
-						fill: "#F21860",
-						size: 3.5,
-						"stroke-width": 2.5
-					},
-					highlight: {
-						scale: 1.5
-					}
-				}
-			},
-			defaultAxis: {
-				labels: true,
-				labelsProps: {
-					"font-size": 13,
-					fill: "#3a87ad"
-				},
-				labelsDistance: 12
-			},
-			axis: {
-				l: {
-					labels: true,
-					suffix: units
-				}
-			},
-			features: {
-				grid: {
-					draw: [true, false],
-					forceBorder: true,
-					props: {
-						stroke: "#e0e0e0",
-						"stroke-width": 1
-					},
-					ticks: {
-						active: [true, false, false],
-						size: [6, 0],
-						props: {
-							stroke: "#e0e0e0"
-						}
-					}
-				},
-				mousearea: mousearea
-			}
-		};
 	}
 })(jQuery);
