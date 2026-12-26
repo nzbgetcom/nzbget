@@ -53,6 +53,23 @@ const std::string SCRIPTS_DIR_OPT = "ScriptDir=" + SCRIPTS_DIR.string();
 const std::string EXTENSIONS = std::string("Extensions=") + "Extension2, Extension1, email; Extension1; Extension1";
 const std::string ORDER = std::string("ScriptOrder=") + "Extension2, Extension1, email; Extension1; Extension1";
 
+// An empty ScriptDir turns extension scripts off: loading works and gives an empty list.
+BOOST_AUTO_TEST_CASE(LoadExtensionsWithEmptyScriptDirTest)
+{
+	Options::CmdOptList cmdOpts;
+	cmdOpts.push_back("ScriptDir=");
+	cmdOpts.push_back("NzbLog=no");
+	Options options(&cmdOpts, nullptr);
+	g_Options = &options;
+
+	ExtensionManager::Manager manager;
+	BOOST_CHECK(manager.LoadExtensions() == std::nullopt);
+
+	size_t count = 0;
+	manager.ForEach([&](auto) { ++count; });
+	BOOST_CHECK_EQUAL(count, 0);
+}
+
 BOOST_AUTO_TEST_CASE(LoadExtensionsTest)
 {
 	Options::CmdOptList cmdOpts;

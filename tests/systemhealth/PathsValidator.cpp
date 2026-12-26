@@ -111,9 +111,13 @@ BOOST_AUTO_TEST_CASE(TestInterDirValidator)
 	InterDirValidator validator(options);
 	fs::path dir = tempPath / "inter";
 
-	Status s = validator.Validate("");
-	BOOST_CHECK(s.IsWarning());
-	BOOST_CHECK(s.GetMessage().find("not recommended") != std::string::npos);
+	// Empty: the files are downloaded directly into DestDir. Nothing to report.
+	BOOST_CHECK(validator.Validate("").IsOk());
+	Options::CmdOptList cmdOpts;
+	cmdOpts.push_back("InterDir=");
+	Options withoutInterDir(&cmdOpts, nullptr);
+	BOOST_REQUIRE(withoutInterDir.GetInterDirPath().empty());
+	BOOST_CHECK(InterDirValidator(withoutInterDir).Validate().IsOk());
 
 	fs::create_directory(dir);
 	BOOST_CHECK(validator.Validate(dir).IsOk());
@@ -227,6 +231,13 @@ BOOST_AUTO_TEST_CASE(TestScriptDirValidator)
 	BOOST_CHECK(validator.Validate(dir).IsOk());
 
 	BOOST_CHECK(validator.Validate(tempPath / "missing_scripts").IsError());
+
+	// An empty ScriptDir turns extension scripts off: nothing to report.
+	Options::CmdOptList cmdOpts;
+	cmdOpts.push_back("ScriptDir=");
+	Options withoutScripts(&cmdOpts, nullptr);
+	BOOST_REQUIRE(withoutScripts.GetScriptDirPaths().empty());
+	BOOST_CHECK(ScriptDirValidator(withoutScripts).Validate().IsOk());
 }
 
 BOOST_AUTO_TEST_CASE(TestPathsValidatorComposite)

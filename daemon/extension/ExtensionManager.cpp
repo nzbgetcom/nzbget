@@ -182,14 +182,17 @@ namespace ExtensionManager
 	Manager::LoadExtensions()
 	{
 		const char* scriptDir = g_Options->GetScriptDir();
-		if (Util::EmptyStr(scriptDir))
-		{
-			return std::string("\"ScriptDir\" is not specified");
-		}
 
 		std::unique_lock<std::shared_mutex> lock{m_mutex};
 
 		m_extensions.clear();
+
+		// An empty ScriptDir turns extension scripts off: an empty list, not an error. With an error the settings page
+		// would not get the list at all.
+		if (Util::EmptyStr(scriptDir))
+		{
+			return std::nullopt;
+		}
 
 		Tokenizer tokDir(scriptDir, ",;");
 		while (const char* extensionDir = tokDir.Next())
