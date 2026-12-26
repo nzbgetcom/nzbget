@@ -276,8 +276,9 @@ private:
 	bool m_flushLocked = false;
 	std::string m_hardLinkPath;
 
-	static int m_idGen;
-	static int m_idMax;
+	// Downloads can be created by two threads at the same time, e.g. from the folder and from the API.
+	static std::atomic<int> m_idGen;
+	static std::atomic<int> m_idMax;
 
 	friend class CompletedFile;
 };
@@ -826,8 +827,9 @@ private:
 	bool m_skipDiskWrite = false;
 	bool m_autoCategory = false;
 
-	static int m_idGen;
-	static int m_idMax;
+	// Downloads can be created by two threads at the same time, e.g. from the folder and from the API.
+	static std::atomic<int> m_idGen;
+	static std::atomic<int> m_idMax;
 
 	void ClearMessages();
 
