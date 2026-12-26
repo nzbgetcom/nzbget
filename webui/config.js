@@ -2486,12 +2486,13 @@ var Config = (new function($)
 			$ConfigContent.fadeOut(function() { $('#ConfigSaved').fadeIn(); });
 			// The values are saved now: stop forcing a full save on every leave-tab check.
 			restored = false;
+			configSaved = true;
 		}
 		else
 		{
+			// Not "configSaved": leaving the page still asks, so the changes are not lost.
 			PopupNotification.show('#Notif_Config_Failed');
 		}
-		configSaved = true;
 	}
 
 	function saveWebSettings(values)
