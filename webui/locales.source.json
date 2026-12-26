@@ -1522,6 +1522,10 @@
     "message": "Logging",
     "description": "Configuration section name for system logging and debugging outputs."
   },
+  "config_section_windows_tray_icon": {
+    "message": "Windows tray icon",
+    "description": "Configuration section name for the icons in the Windows tray (near the clock)."
+  },
   "config_section_scheduler": {
     "message": "Scheduler",
     "description": "Configuration section name for scheduling tasks and automated activities."
@@ -4193,6 +4197,18 @@
   "config_desc_updateinterval": {
     "message": "Update interval for Frontend-output in console mode or remote client\nmode (milliseconds).\n\nMin value 25. Bigger values reduce CPU usage (especially in curses-outputmode)\nand network traffic in remote-client mode.",
     "description": "Description for the option UpdateInterval"
+  },
+  "config_desc_trayicons": {
+    "message": "Icons in the Windows tray, near the clock.\n\n nzbget - only the NZBGet icon;\n both   - the NZBGet icon and a second icon with the speed;\n speed  - only the icon with the speed;\n auto   - one icon: speed while downloading, otherwise NZBGet.\n\nThe options of this section are only used on Windows.",
+    "description": "Description for the option TrayIcons DO NOT translate configuration option values (auto, both, nzbget, speed) as they are fixed configuration values."
+  },
+  "config_desc_trayspeedstyle": {
+    "message": "How the speed is shown in the tray.\n\n graph        - the last seconds, one column for each second;\n graph-number - the same with the speed in MB/s on top;\n bar          - a bar that is full at the highest speed;\n number       - the speed in MB/s;\n arrow-bar    - the NZBGet arrow with a small bar next to it;\n arrow-fill   - the NZBGet arrow fills up with the speed.\n\nThe highest speed is the speed limit. If there is no limit, it is the\nhighest speed so far.",
+    "description": "Description for the option TraySpeedStyle DO NOT translate configuration option values (graph, graph-number, bar, number, arrow-bar, arrow-fill) as they are fixed configuration values."
+  },
+  "config_desc_trayspeedcolor": {
+    "message": "Color of the speed in the tray.\n\n auto - red if slow, then orange and yellow, green at full speed.",
+    "description": "Description for the option TraySpeedColor DO NOT translate configuration option values (auto, green, orange, blue, white) as they are fixed configuration values."
   },
   "config_desc_task_time": {
     "message": "Time to execute the command.\n\nMultiple comma-separated values are accepted.\nAn asterisk placed in the hours location will run task every hour (e. g. \"*:00\").\nAn asterisk without minutes will run task at program startup (e. g. \"*\").\n\nExamples: \"08:00\", \"00:00,06:00,12:00,18:00\", \"*:00\", \"*,*:00,*:30\".\n\nNOTE: Also see option <TimeCorrection>.",

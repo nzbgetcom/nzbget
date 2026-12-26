@@ -121,6 +121,23 @@ BOOST_AUTO_TEST_CASE(PassingCommandLineOptions)
 	BOOST_TEST(strcmp(options.GetControlUsername(), "my-user-name-2") == 0);
 }
 
+BOOST_AUTO_TEST_CASE(TrayOptionsAreParsed)
+{
+	const Options defaults(nullptr, nullptr);
+	BOOST_CHECK(defaults.GetTrayIcons() == Options::tiNzbget);
+	BOOST_CHECK(defaults.GetTraySpeed().style == SpeedIcon::Style::Graph);
+	BOOST_CHECK(defaults.GetTraySpeed().color == SpeedIcon::Color::BySpeed);
+
+	Options::CmdOptList cmdOpts;
+	cmdOpts.push_back("TrayIcons=Auto");
+	cmdOpts.push_back("TraySpeedStyle=arrow-fill");
+	cmdOpts.push_back("TraySpeedColor=white");
+	const Options options(&cmdOpts, nullptr);
+	BOOST_CHECK(options.GetTrayIcons() == Options::tiAuto);
+	BOOST_CHECK(options.GetTraySpeed().style == SpeedIcon::Style::ArrowFilling);
+	BOOST_CHECK(options.GetTraySpeed().color == SpeedIcon::Color::White);
+}
+
 // Very old configuration files have them. The message about it names other options and must not crash.
 BOOST_AUTO_TEST_CASE(ObsoleteScriptOptionsAreIgnored)
 {
