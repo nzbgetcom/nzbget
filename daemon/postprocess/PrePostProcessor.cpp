@@ -909,6 +909,10 @@ void PrePostProcessor::StartJob(DownloadQueue* downloadQueue, PostInfo* postInfo
 		!moveInter &&
 		(nzbInfo->GetMoveStatus() == NzbInfo::msSuccess || nzbInfo->GetMoveStatus() == NzbInfo::msNone);
 
+	// The repair is over. Repair files that were paused after some of their articles were loaded must go before the folder is
+	// moved: their unfinished files would land in the destination, and the article cache could not write the rest.
+	g_QueueCoordinator->DiscardPausedFiles(nzbInfo);
+
 	if (unpack)
 	{
 		EnterStage(downloadQueue, postInfo, PostInfo::ptUnpacking);
