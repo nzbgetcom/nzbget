@@ -570,3 +570,9 @@ tr.drag-source > td {
 	box-shadow: 0 6px 24px rgba(0, 0, 0, 0.15);
 	-webkit-box-shadow: 0 6px 24px rgba(0, 0, 0, 0.15);
 }
+
+/* stay visible while the list is scrolled */
+.list-head,
+.list-head ~ .datatable > thead {
+	background-color: #fff;
+}

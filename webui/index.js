@@ -345,6 +345,16 @@ var Frontend = (new function($)
 		$('li > a:has(table)').addClass('has-table');
 		$(document).on('keydown', keyDown);
 		$(window).scroll(windowScrolled);
+
+		// The header of a table stays below the buttons, which need more than one line in a narrow window.
+		var heads = new ResizeObserver(function(entries)
+		{
+			entries.forEach(function(entry)
+			{
+				entry.target.parentNode.style.setProperty('--list-head-height', entry.target.offsetHeight + 'px');
+			});
+		});
+		$('.list-head').each(function() { heads.observe(this); });
 	}
 
 	function error(message, source, lineno)
