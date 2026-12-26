@@ -95,6 +95,7 @@ private:
 	void SetStatus(EStatus status);
 	bool Write(void* buffer, int len);
 	bool PrepareFile();
+	void ReportWriteError();
 	void FreeConnection();
 	EStatus CheckResponse(const char* response);
 	EStatus CreateConnection(URL *url);
