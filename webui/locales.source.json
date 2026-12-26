@@ -4051,8 +4051,8 @@
     "description": "Description for the option DiskSpace DO NOT translate option names enclosed in angle brackets (e.g., <OptionName>). DO NOT translate technical values enclosed in quotes."
   },
   "config_desc_nzbcleanupdisk": {
-    "message": "Delete source nzb-file when it is not needed anymore.\n\nEnable this option for automatic deletion of source nzb-file from\nincoming directory when the program doesn't require it anymore (the\nnzb-file has been deleted from queue and history).",
-    "description": "Description for the option NzbCleanupDisk"
+    "message": "Delete source nzb-file when it is not needed anymore.\n\nEnable this option for automatic deletion of source nzb-file from\nincoming directory when the program doesn't require it anymore: after a\nsuccessful download, or when a failed or skipped download is deleted\nfrom queue and history.\n\nNOTE: \"Download again\" is not possible after a successful download then.",
+    "description": "Description for the option NzbCleanupDisk DO NOT translate technical values enclosed in quotes. DO NOT translate the exact uppercase keywords (NOTE:, WARNING:, INFO:, INFO FOR DEVELOPERS:, MORE INFO:) as they are used to render UI badges."
   },
   "config_desc_keephistory": {
     "message": "Keep the history of downloaded nzb-files.\n\nAfter download and post-processing the items are added to history where\ntheir status can be checked and they can be post-processed again if\nnecessary.\n\nAfter expiring of defined period:\n\nIf option <DupeCheck> is active the items become hidden and the amount\nof data kept is significantly reduced (for better performance), only\nfields necessary for duplicate check are kept. The item remains in the\nhidden history (forever);\n\nIf option <DupeCheck> is NOT active the items are removed from history.\n\nWhen a failed item is removed from history or become hidden all downloaded\nfiles of that item are deleted from disk.\n\nValue \"0\" disables history. Duplicate check will not work.",
