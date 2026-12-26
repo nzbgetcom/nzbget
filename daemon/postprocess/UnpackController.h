@@ -103,6 +103,7 @@ private:
 	void Completed();
 	void CreateUnpackDir();
 	bool Cleanup();
+	bool MoveUnpacked(const char* source, const char* destination, bool hidden);
 	void CheckArchiveFiles();
 	void SetProgressLabel(const char* progressLabel);
 #ifndef DISABLE_PARCHECK
