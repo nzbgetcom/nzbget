@@ -85,6 +85,8 @@ bool IsServerFault(Error error) noexcept
 		error == Error::NntpAuthRequired || error == Error::NntpAuthRejected || error == Error::NntpAuthOutOfSequence;
 }
 
+bool IsSessionDrop(Error error) noexcept { return error == Error::ConnectionLost || error == Error::Timeout; }
+
 bool IsConnectionLimitReply(const ServerReply& reply)
 {
 	if (reply.code != 400 && reply.code != 481 && reply.code != 482 && reply.code != 502)

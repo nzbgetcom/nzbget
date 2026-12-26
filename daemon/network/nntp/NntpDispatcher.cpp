@@ -303,6 +303,20 @@ Step NntpDispatcher::Settle(ArticleTask& task, int serverId, Outcome outcome, in
 	{
 		return task.desiredServerId ? Step::Failed : Step::Continue;
 	}
+	// Counted per article, not per server: servers of one level may take turns, and the article must come to an end.
+	if (outcome == Outcome::SessionDropped)
+	{
+		if (task.desiredServerId)
+		{
+			return Step::Failed;
+		}
+		if (++task.sessionDrops < MAX_SESSION_DROPS)
+		{
+			return Step::Continue;
+		}
+		task.wantServerId = 0;
+		return FailServer(task, serverId, now) ? Step::Continue : Step::Failed;
+	}
 	// A limit answer is not charged up to MAX_LIMIT_REFUSALS in a row; past that it is an ordinary failure.
 	if (outcome == Outcome::ConnectionLimited)
 	{
@@ -353,6 +367,7 @@ bool NntpDispatcher::Admits(const ArticleTask& task) const
 bool NntpDispatcher::FailServer(ArticleTask& task, int serverId, int64_t now)
 {
 	task.failedServers.push_back(serverId);
+	task.sessionDrops = 0; // the next server starts with a clean count
 	RouteQuery query;
 	query.now = now;
 	query.fileTime = task.fileTime;

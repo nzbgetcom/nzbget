@@ -45,6 +45,9 @@ enum class Outcome
 				  // only for Settle()
 	ServerFault,	  // the session failed before the article started: not charged, a desired-server article fails;
 					  // only for Settle()
+	SessionDropped,	  // the server was logged in, but dropped the connection or did not answer when it was asked for
+					  // this article: not charged up to MAX_SESSION_DROPS, then the server is given up for the
+					  // article; a desired-server article fails; only for Settle()
 	ConnectionLimited, // the server refused the session at the account's connection limit: not charged, up to
 					   // MAX_LIMIT_REFUSALS in a row per article; only for Settle()
 };
@@ -52,6 +55,12 @@ enum class Outcome
 // Connection-limit answers an article may get in a row before one counts as a failure: the limit is retried, but a
 // server that always answers it must not requeue the article forever.
 inline constexpr int MAX_LIMIT_REFUSALS = 3;
+
+// Dropped sessions an article may cause before the server is not asked again for it. Some articles always make a server
+// drop the connection or never answer: without a limit such an article is requested forever, its download never ends,
+// and no other server is asked for it. A server that cannot be reached or refuses the login is not counted, so an outage
+// does not fail any article.
+inline constexpr int MAX_SESSION_DROPS = 3;
 
 /// Next action for an article. Continue after Release means: acquire again.
 enum class Step
@@ -92,6 +101,7 @@ struct ArticleTask
 	int wantServerId{0}; // 0 = any server of the level
 	int remainedRetries{0};
 	int limitRefusals{0}; // consecutive ConnectionLimited answers for this article; any other outcome resets it
+	int sessionDrops{0}; // SessionDropped outcomes since the last server was given up; see MAX_SESSION_DROPS
 	bool force{false};
 	bool extraPriority{false};
 	// Kept when Acquire restarts the task on a new server list, as fileId is.

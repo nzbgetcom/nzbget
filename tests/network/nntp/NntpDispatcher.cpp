@@ -815,6 +815,88 @@ BOOST_AUTO_TEST_CASE(NntpDispatcher_NotAttemptedKeepsRetriesAndServer)
 	BOOST_CHECK(task.wantServerId == 1);
 }
 
+// Leases the server the dispatcher chooses and ends the attempt with the outcome. The time moves on far enough for the
+// pacing after a failed session never to hold the next one back.
+static Step Attempt(NntpDispatcher& dispatcher, ArticleTask& task, int64_t& now, Outcome outcome)
+{
+	now += RETRY_INTERVAL * ServerGate::MAX_BACKOFF;
+	const Acquired lease = dispatcher.Acquire(task, now);
+	BOOST_REQUIRE(lease.step == Step::Leased);
+	dispatcher.DialFailed(lease.serverId, now);
+	return ReleaseTask(dispatcher, task, lease, outcome, now);
+}
+
+// The article does not insist on a server that always drops the connection for it.
+BOOST_AUTO_TEST_CASE(NntpDispatcher_SessionDropsMoveTheArticleToTheBackup)
+{
+	NntpDispatcher dispatcher(RETRY_INTERVAL, 1);
+	dispatcher.SetServers({Server(1, 0, 1), Server(2, 1, 1)});
+	ArticleTask task = dispatcher.Begin(NOW, 0, false, false);
+	int64_t now = NOW;
+
+	for (int i = 0; i < MAX_SESSION_DROPS; ++i)
+	{
+		BOOST_CHECK(task.failedServers.empty());
+		BOOST_CHECK(Attempt(dispatcher, task, now, Outcome::SessionDropped) == Step::Continue);
+	}
+	BOOST_REQUIRE_EQUAL(task.failedServers.size(), 1U);
+	BOOST_CHECK_EQUAL(task.failedServers[0], 1);
+
+	// The count starts again on the backup.
+	for (int i = 1; i < MAX_SESSION_DROPS; ++i)
+	{
+		BOOST_CHECK(Attempt(dispatcher, task, now, Outcome::SessionDropped) == Step::Continue);
+	}
+	BOOST_CHECK(Attempt(dispatcher, task, now, Outcome::Finished) == Step::Finished);
+}
+
+BOOST_AUTO_TEST_CASE(NntpDispatcher_SessionDropsFailTheArticleWithoutAnotherServer)
+{
+	NntpDispatcher dispatcher(RETRY_INTERVAL, 1);
+	dispatcher.SetServers({Server(1, 0, 1)});
+	ArticleTask task = dispatcher.Begin(NOW, 0, false, false);
+	int64_t now = NOW;
+
+	for (int i = 1; i < MAX_SESSION_DROPS; ++i)
+	{
+		BOOST_CHECK(Attempt(dispatcher, task, now, Outcome::SessionDropped) == Step::Continue);
+	}
+	BOOST_CHECK(Attempt(dispatcher, task, now, Outcome::SessionDropped) == Step::Failed);
+}
+
+// A server that does not serve us right now is not the article's fault: it waits, however long that takes.
+BOOST_AUTO_TEST_CASE(NntpDispatcher_ServerFaultsNeverFailTheArticle)
+{
+	NntpDispatcher dispatcher(RETRY_INTERVAL, 1);
+	dispatcher.SetServers({Server(1, 0, 1)});
+	ArticleTask task = dispatcher.Begin(NOW, 0, false, false);
+	int64_t now = NOW;
+
+	for (int i = 0; i < 100; ++i)
+	{
+		BOOST_CHECK(Attempt(dispatcher, task, now, Outcome::ServerFault) == Step::Continue);
+	}
+	BOOST_CHECK(task.failedServers.empty());
+	BOOST_CHECK(Attempt(dispatcher, task, now, Outcome::Finished) == Step::Finished);
+}
+
+// Two servers of one level that both drop the connection: the article comes to an end, whichever server is asked.
+BOOST_AUTO_TEST_CASE(NntpDispatcher_SessionDropsOnAllServersEnd)
+{
+	NntpDispatcher dispatcher(RETRY_INTERVAL, 1);
+	dispatcher.SetServers({Server(1, 0, 1), Server(2, 0, 1)});
+	ArticleTask task = dispatcher.Begin(NOW, 0, false, false);
+	int64_t now = NOW;
+
+	int attempts = 1;
+	while (Attempt(dispatcher, task, now, Outcome::SessionDropped) == Step::Continue)
+	{
+		BOOST_REQUIRE_LT(++attempts, 100);
+	}
+	BOOST_CHECK_EQUAL(attempts, 2 * MAX_SESSION_DROPS);
+	BOOST_CHECK_EQUAL(task.failedServers.size(), 2U);
+}
+
 // A connection-limit answer keeps the article's retries up to MAX_LIMIT_REFUSALS in a row; the next one is charged.
 // A charged failure resets the run, so the next refusals are free again.
 BOOST_AUTO_TEST_CASE(NntpDispatcher_ConnectionLimitChargedAfterCap)

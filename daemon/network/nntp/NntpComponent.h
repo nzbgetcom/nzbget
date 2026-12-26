@@ -228,7 +228,7 @@ private:
 	// Returns the lease's connection to its server; the articles were settled by FinishArticle.
 	void Complete(int serverId, Slot slot, Reservation reservation);
 	// Takes the article by reference: it is moved only into the queue, so a failure before that leaves it to the caller.
-	void Requeue(Pending&& pending);
+	void Requeue(Pending&& pending, bool toEnd = false);
 	void ArmRetry(std::chrono::milliseconds delay);
 	/// Posts fn to m_control as a counted handler; dropped once Stop() has closed the gate.
 	/// @return true when fn was queued on m_control.
