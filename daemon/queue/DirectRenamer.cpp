@@ -304,7 +304,8 @@ void DirectRenamer::CheckState(DownloadQueue* downloadQueue, NzbInfo* nzbInfo)
 			nzbInfo->GetFileList()->begin(), nzbInfo->GetFileList()->end(),
 			[](std::unique_ptr<FileInfo>& fileInfo)
 		{
-			return fileInfo->GetExtraPriority();
+			// The file that has just been completed is still in the list, but already marked as deleted.
+			return fileInfo->GetExtraPriority() && !fileInfo->GetDeleted();
 		});
 
 		if (pos == nzbInfo->GetFileList()->end())
