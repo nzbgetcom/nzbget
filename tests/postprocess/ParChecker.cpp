@@ -189,6 +189,25 @@ BOOST_AUTO_TEST_CASE(RepairFailedTest)
 	BOOST_CHECK_EQUAL(parChecker.GetParFull(), true);
 }
 
+// The data is there, but the file has another name. With "ParScan=extended" the par-check has to look into all files.
+BOOST_AUTO_TEST_CASE(DataInFileWithOtherNameTest)
+{
+	Options::CmdOptList cmdOpts;
+	cmdOpts.push_back("ParRepair=yes");
+	cmdOpts.push_back("ParQuick=no");
+	cmdOpts.push_back("ParScan=extended");
+	Options options(&cmdOpts, nullptr);
+
+	const fs::path workingDir = CURR_DIR / "DataInFileWithOtherNameTest";
+	ParCheckerMock parChecker(workingDir);
+	parChecker.CorruptFile("testfile.dat", 20000); // the par-rename does not find a damaged one
+	fs::rename(workingDir / "testfile.dat", workingDir / "abc.01");
+	parChecker.Execute();
+
+	BOOST_CHECK_EQUAL(parChecker.GetStatus(), ParChecker::psRepaired);
+	BOOST_CHECK(fs::exists(workingDir / "testfile.dat"));
+}
+
 BOOST_AUTO_TEST_CASE(QuickVerificationRepairNotNeededTest)
 {
 	Options::CmdOptList cmdOpts;
