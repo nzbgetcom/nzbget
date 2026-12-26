@@ -369,6 +369,7 @@ void Options::InitDefaults()
 	SetOption(WRITEBUFFER.data(), "0");
 	SetOption(NZBDIRINTERVAL.data(), "5");
 	SetOption(NZBDIRFILEAGE.data(), "60");
+	SetOption(NZBDIRSUBDIRS.data(), "yes");
 	SetOption(NZBDIRARCHIVESCAN.data(), "yes");
 	SetOption(NZBDIRARCHIVEACTION.data(), "delete");
 	SetOption(DISKSPACE.data(), "250");
@@ -661,6 +662,7 @@ void Options::InitOptions()
 	m_writeBuffer			= ParseIntValue(WRITEBUFFER.data(), 10);
 	m_nzbDirInterval		= ParseIntValue(NZBDIRINTERVAL.data(), 10);
 	m_nzbDirFileAge			= ParseIntValue(NZBDIRFILEAGE.data(), 10);
+	m_nzbDirSubdirs			= (bool)ParseEnumValue(NZBDIRSUBDIRS.data(), BoolCount, BoolNames, BoolValues);
 	m_nzbDirArchiveScan		= (bool)ParseEnumValue(NZBDIRARCHIVESCAN.data(), BoolCount, BoolNames, BoolValues);
 	const char* ArchiveActions[] = { "move", "delete" };
 	const int ArchiveActionValues[] = { ENzbDirArchiveAction::Move, ENzbDirArchiveAction::Delete };
