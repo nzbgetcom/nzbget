@@ -78,20 +78,10 @@
 	<link id="ThemeStyleSheet" rel="stylesheet" type="text/css" href="light-theme.css"> 
 	<!-- %end% -->
 
-	<!-- fav and touch icons -->
-
-  <!-- favicons -->
-  <link rel="shortcut icon" href="img/favicon.ico">
-  <!-- apple ios -->
-  <script language="javascript" type="text/javascript">
-	// prevent Android browsers from using of icon designed for iOS
-	if (window.navigator.userAgent.match(/iPhone/i) || window.navigator.userAgent.match(/iPad/i))
-	{
-		document.write('<link rel="apple-touch-icon" href="img/favicon-256x256-opaque.png">');  // lgtm [js/eval-like-call]
-	}
-  </script>
-  <!-- android -->
-  <link rel="icon" type="image/png" sizes="256x256" href="img/favicon-256x256.png">
+	<!-- Icons for tabs (SVG, or ICO in older browsers) and for the home screen of phones, which needs a PNG -->
+	<link rel="icon" sizes="48x48" href="img/favicon.ico">
+	<link rel="icon" type="image/svg+xml" href="img/nzbget.svg">
+	<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
 
 	<script language="javascript" type="text/javascript">
 		// Hide the app-shell before rendering to avoid flashing unauthenticated content.
