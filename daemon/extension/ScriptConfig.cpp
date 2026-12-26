@@ -21,11 +21,12 @@
 
 #include "nzbget.h"
 
-#include "Util.h"
+#include "EmbeddedWebUi.h"
 #include "FileSystem.h"
-#include "Options.h"
 #include "Log.h"
+#include "Options.h"
 #include "ScriptConfig.h"
+#include "Util.h"
 
 void ScriptConfig::InitOptions()
 {
@@ -174,13 +175,30 @@ bool ScriptConfig::SaveConfig(Options::OptEntries* optEntries)
 bool ScriptConfig::LoadConfigTemplates(ConfigTemplates* configTemplates)
 {
 	CharBuffer buffer;
-	if (!FileSystem::LoadFileIntoBuffer(g_Options->GetConfigTemplate(), buffer, true))
+	if (FileSystem::LoadFileIntoBuffer(g_Options->GetConfigTemplate(), buffer, true))
 	{
-		return false;
+		configTemplates->emplace_back(ConfigTemplate(buffer));
+		return true;
 	}
-	configTemplates->emplace_back(ConfigTemplate(buffer));
 
-	return true;
+	// No template file (option ConfigTemplate empty, or the file is missing, e.g. when only the program file
+	// is installed): the settings page uses the template built into the program (EMBED_WEBUI).
+	if (const EmbeddedWebUi::Asset* builtIn = EmbeddedWebUi::GetConfigTemplate())
+	{
+		std::string content;
+		if (EmbeddedWebUi::Unpack(*builtIn, content))
+		{
+			if (!Util::EmptyStr(g_Options->GetConfigTemplate()))
+			{
+				warn("Could not read configuration template %s, using the template built into the program",
+					 g_Options->GetConfigTemplate());
+			}
+			configTemplates->emplace_back(ConfigTemplate(content.c_str()));
+			return true;
+		}
+	}
+
+	return false;
 }
 
 void ScriptConfig::InitConfigTemplates()

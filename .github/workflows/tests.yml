@@ -239,6 +239,8 @@ jobs:
       run: |
         mkdir build
         cmake -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DBUILD_BOOST_FROM_SOURCE=ON
+        # cppcheck stops if a source file of the project does not exist; this one is made by the build.
+        cmake --build build --target embedded_webui
         cppcheck --error-exitcode=1 \
           --project=build/compile_commands.json \
           --enable=warning,performance,portability,information \

@@ -3735,7 +3735,7 @@
     "description": "Description for the option TempDir"
   },
   "config_desc_webdir": {
-    "message": "Directory with web-interface files.\n\nExample: /usr/local/share/nzbget/webui.\n\nNOTE: To disable web-interface set the option to an empty value.\nThis however doesn't disable the built-in web-server completely because\nit is also used to serve JSON-/XML-RPC requests.",
+    "message": "Directory with web-interface files.\n\nExample: /usr/local/share/nzbget/webui.\n\nThe web-interface is also built into the program (unless it was built\nwith EMBED_WEBUI=OFF). Files found in this directory are served from\nhere, all other files from the built-in copy, so the web-interface works\neven if the directory is missing or incomplete. Files placed here replace\nthe built-in ones, e.g. to try changes to the web-interface.\n\nNOTE: An empty value serves only the built-in web-interface. A program\nbuilt without it has no web-interface then; the built-in web-server\nstill serves JSON-/XML-RPC requests.",
     "description": "Description for the option WebDir DO NOT translate the exact uppercase keywords (NOTE:, WARNING:, INFO:, INFO FOR DEVELOPERS:, MORE INFO:) as they are used to render UI badges."
   },
   "config_desc_scriptdir": {

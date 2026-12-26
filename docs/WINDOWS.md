@@ -172,6 +172,7 @@ Customize your build with `-D<OPTION>=<VALUE>`:
 | `BUILD_BOOST_FROM_SOURCE` | `OFF` | When `ON`, ignores system/vcpkg Boost and builds the pinned Boost 1.92 via FetchContent |
 | `DISABLE_PARCHECK` | `OFF` | Build without par2-turbo repair support |
 | `DISABLE_GZIP` | `OFF` | Build without zlib compression support |
+| `EMBED_WEBUI` | `ON` | Build the web-interface into `nzbget.exe`, used for files missing in `WebDir`; see [LINUX.md](LINUX.md#built-in-web-interface) |
 | `ENABLE_TESTS` | `OFF` | Build unit tests target (`nzbget_tests`) |
 | `ENABLE_LTO` | `OFF` | Enable Link-Time Optimization (`/GL`, `/LTCG`) |
 | `USE_SANITIZERS` | `""` | Enable sanitizers, e.g. `-DUSE_SANITIZERS=address` |
