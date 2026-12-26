@@ -155,6 +155,9 @@ public:
 	// Returns an empty string when basename is not a safe relative path.
 	static CString MakeUniqueFilename(const char* destDir, const char* rawBasename);
 	static bool MoveFile(const char* srcFilename, const char* dstFilename);
+	/// Renames a file over an existing one in the same directory in one step: afterwards the destination has either
+	/// the old or the new content, also if the program or the computer stops in between.
+	static bool MoveFileOver(const char* srcFilename, const char* dstFilename);
 	static bool CopyFile(const char* srcFilename, const char* dstFilename);
 	static bool DeleteFile(const char* filename);
 	static bool FileExists(const char* filename);

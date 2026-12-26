@@ -796,6 +796,23 @@ bool FileSystem::MoveFile(const char* srcFilename, const char* dstFilename)
 #endif
 }
 
+bool FileSystem::MoveFileOver(const char* srcFilename, const char* dstFilename)
+{
+#ifdef WIN32
+	const WString dstPath(UtfPathToWidePath(dstFilename));
+	SetFileAttributesW(dstPath, FILE_ATTRIBUTE_NORMAL); // a write-protected file cannot be replaced
+	const bool ok = MoveFileExW(UtfPathToWidePath(srcFilename), dstPath,
+		MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+	if (!ok)
+	{
+		errno = 0; // wanting error message from WinAPI instead of C-lib
+	}
+	return ok;
+#else
+	return rename(srcFilename, dstFilename) == 0;
+#endif
+}
+
 bool FileSystem::CopyFile(const char* srcFilename, const char* dstFilename)
 {
 	DiskFile infile;
