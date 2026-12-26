@@ -151,6 +151,12 @@
 				<div href="#" onclick="LimitDialog.clicked(event)" data-i18n-title="status_speed_title" data-i18n-title-arg-1="[Shift+L]"><i class="icon-plane" id="StatusSpeedIcon"></i> <span id="StatusSpeed">--- <span data-i18n="unit_kb_s">KB/s</span></span></div>
 				<div href="#" onclick="Status.statDialogClick()" data-i18n-title="status_time_title" data-i18n-title-arg-1="[Shift+A]"><i class="icon-time" id="StatusTimeIcon"></i> <span id="StatusTime">--h --m</span></div>
 			</div>
+
+			<!-- DOWNLOADED TODAY -->
+			<div id="TodayBlock" onclick="Status.statDialogClick()" data-i18n-title="status_today_title">
+				<div><span data-i18n="stat_dialog_today"></span> <span id="StatusToday"></span></div>
+				<div id="StatusQuotaLeft"></div>
+			</div>
 			
 			<!-- *** UI SETTINGS *** -->
 			<div id="RefreshBlockDesktop" class="pull-right phone-hide">
@@ -1188,6 +1194,8 @@
 						<tr><td data-i18n="stat_download_time"></td><td class="text-right" id="StatDialog_DataDownloadTime"></td></tr>
 						<tr><td><a href="#" id="StatDialog_Volumes" data-tab="StatDialog_VolumesTab" data-fullscreen1="true" data-i18n-title="tooltip_history_total_stats"><span data-i18n="stat_total_downloaded"></span> <i class="material-icon" style="opacity:0.6;"><svg aria-hidden="true"><use href="img/icons.svg#arrow_right_alt"></use></svg></i></a></td>
 							<td class="text-right" id="StatDialog_DataTotalDownloaded"></td></tr>
+						<tr><td><span data-i18n="stat_dialog_today"></span></td>
+							<td class="text-right" id="StatDialog_DataToday"></td></tr>
 						<tr><td data-i18n="stat_remaining"></td><td class="text-right" id="StatDialog_DataRemaining"></td></tr>
 						<tr><td data-i18n="stat_disk_space"></td><td class="text-right" id="StatDialog_DataFree"></td></tr>
 						<tr><td data-i18n="stat_average_speed"></td><td class="text-right" id="StatDialog_DataAverageSpeed"></td></tr>
