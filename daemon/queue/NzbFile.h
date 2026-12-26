@@ -31,7 +31,6 @@ class NzbFile
 public:
 	NzbFile(const char* fileName, const char* category);
 	bool Parse();
-	const char* GetFileName() const { return m_fileName.c_str(); }
 	const std::string& GetCategoryFromFile() const { return m_category; }
 	std::unique_ptr<NzbInfo> DetachNzbInfo() { return std::move(m_nzbInfo); }
 	const std::string& GetPassword() const { return m_password; }

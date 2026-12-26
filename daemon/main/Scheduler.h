@@ -68,7 +68,6 @@ public:
 		int GetMinutes() const { return m_minutes; }
 		int GetWeeDaysBits() const { return m_weekDaysBits; }
 		ECommand GetCommand() const { return m_command; }
-		const std::string& GetParam() const { return m_param; }
 
 	private:
 		const int m_id;

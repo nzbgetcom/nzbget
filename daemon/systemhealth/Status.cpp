@@ -25,7 +25,6 @@ namespace SystemHealth
 {
 namespace
 {
-const xmlChar* XmlLiteral(const char* literal) { return reinterpret_cast<const xmlChar*>(literal); }
 }  // namespace
 
 Json::JsonObject ToJson(const Status& status)

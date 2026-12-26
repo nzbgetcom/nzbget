@@ -70,7 +70,6 @@ public:
 	};
 
 	State GetState() const noexcept { return m_state.load(std::memory_order_acquire); }
-	bool IsConnected() const noexcept { return GetState() == State::Connected; }
 
 	Awaitable<Result<void>> Close() override { return CloseImpl(); }
 	Awaitable<Result<void>> Send(ConstBuffer buffer) override { return SendImpl(buffer); }

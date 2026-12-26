@@ -57,10 +57,6 @@ struct Running
 	bool finishing{false}; // the lease has returned its connection; it no longer counts as a dial without an article
 	int serverId{0};	  // configured server the lease was acquired for
 
-	bool HasFile(int64_t fileId) const noexcept
-	{
-		return std::ranges::find(fileIds, fileId) != fileIds.end();
-	}
 	void TrackFile(int64_t fileId) { fileIds.push_back(fileId); }
 	void UntrackFile(int64_t fileId) noexcept
 	{

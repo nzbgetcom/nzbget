@@ -1994,12 +1994,6 @@ bool DiskState::LoadAllFileInfos(DownloadQueue* downloadQueue)
 	return true;
 }
 
-void DiskState::DiscardQuickFileInfos()
-{
-	StateFile stateFile("files", DISKSTATE_FILE_VERSION, false);
-	stateFile.Discard();
-}
-
 bool DiskState::LoadAllFileStates(DownloadQueue* downloadQueue, Servers* servers)
 {
 	BString<1024> cacheFlagFilename("%s%c%s", g_Options->GetQueueDir(), PATH_SEPARATOR, "acache");

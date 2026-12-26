@@ -59,7 +59,6 @@ public:
 	void SetOutputFilename(const char* outputFilename) { m_outputFilename = outputFilename; }
 	time_t GetLastUpdateTime() { return m_lastUpdateTime; }
 	void SetLastUpdateTimeNow();
-	bool GetConfirmedLength() { return m_confirmedLength; }
 	const char* GetOriginalFilename() { return m_originalFilename; }
 	void SetForce(bool force) { m_force = force; }
 	void SetRetry(bool retry) { m_retry = retry; }

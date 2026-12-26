@@ -32,7 +32,6 @@ class RarFile
 public:
 	const char* GetFilename() const { return m_filename.c_str(); }
 	uint32 GetTime() { return m_time; }
-	uint32 GetAttr() { return m_attr; }
 	int64 GetSize() { return m_size; }
 	bool GetSplitBefore() { return m_splitBefore; }
 	bool GetSplitAfter() { return m_splitAfter; }
