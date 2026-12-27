@@ -349,8 +349,11 @@ namespace CollectionAnalyzer
 				// 3. Plan accompanying subtitles rename
 				for (const auto& sub : analysis.subtitles)
 				{
-					std::string subDstName = ResolveSubtitleName(videoBaseName, sub.stem, sub.ext);
-					PlanFileRename(sub, subDstName);
+					if (BelongsTo(sub.stem, videoBaseName))
+					{
+						continue;
+					}
+					PlanFileRename(sub, ResolveSubtitleName(videoBaseName, sub.stem, sub.ext));
 				}
 			}
 		}
@@ -402,29 +405,56 @@ namespace CollectionAnalyzer
 		return std::string(metaName);
 	}
 
-	std::string ResolveSubtitleName(std::string_view baseName, std::string_view subStem, std::string_view subExt)
+	// The parts at the end that say what a subtitle is for, with the dot: "12345.en" -> ".en", "x.pt-BR.forced" ->
+	// ".pt-BR.forced". Empty if there are none.
+	std::string_view SubtitleTags(std::string_view stem)
 	{
 		constexpr size_t MIN_LANG_TAG_LEN = 2; // ISO 639-1 codes
 		constexpr size_t MAX_LANG_TAG_LEN = 4; // ISO 639-2 codes plus margin
+		static constexpr std::string_view KINDS[] = { "forced", "foreign", "default", "sdh", "cc", "hi" };
 
-		// Detect language tag at end of stem: e.g. "12345.en" -> ".en", "sub.eng" -> ".eng"
-		size_t dotPos = subStem.rfind('.');
-		if (dotPos != std::string_view::npos && dotPos > 0)
+		const auto isLetter = [](unsigned char c) { return std::isalpha(c) != 0; };
+		size_t end = stem.size();
+		while (true)
 		{
-			std::string_view tag = subStem.substr(dotPos + 1);
-			if (tag.size() >= MIN_LANG_TAG_LEN && tag.size() <= MAX_LANG_TAG_LEN &&
-				std::all_of(tag.begin(), tag.end(), [](unsigned char c) { return std::isalpha(c); }))
+			const size_t dotPos = stem.substr(0, end).rfind('.');
+			if (dotPos == std::string_view::npos || dotPos == 0)
 			{
-				std::string result;
-				result.reserve(baseName.size() + 1 + tag.size() + subExt.size());
-				result.append(baseName).append(".").append(tag).append(subExt);
-				return result;
+				break;
 			}
+			const std::string_view tag = stem.substr(dotPos + 1, end - dotPos - 1);
+			if (std::any_of(std::begin(KINDS), std::end(KINDS), [&](std::string_view kind) { return Util::StrCaseCmp(tag, kind); }))
+			{
+				end = dotPos; // the language is before it
+				continue;
+			}
+			const std::string_view language = tag.substr(0, tag.find('-')); // the rest is the country, for example "pt-BR"
+			if (language.size() >= MIN_LANG_TAG_LEN && language.size() <= MAX_LANG_TAG_LEN &&
+				std::all_of(language.begin(), language.end(), isLetter) && tag.size() <= language.size() + 1 + MAX_LANG_TAG_LEN)
+			{
+				end = dotPos;
+			}
+			break;
 		}
-		std::string result;
-		result.reserve(baseName.size() + subExt.size());
-		result.append(baseName).append(subExt);
-		return result;
+		return stem.substr(end);
+	}
+
+	bool BelongsTo(std::string_view subStem, std::string_view baseName)
+	{
+		return subStem.size() >= baseName.size() && Util::StrCaseCmp(subStem.substr(0, baseName.size()), baseName) &&
+			(subStem.size() == baseName.size() || !std::isalnum(static_cast<unsigned char>(subStem[baseName.size()])));
+	}
+
+	std::string ResolveSubtitleName(std::string_view baseName, std::string_view subStem, std::string_view subExt)
+	{
+		std::string result(baseName);
+		const std::string_view tags = SubtitleTags(subStem);
+		if (tags.empty() && !Deobfuscation::IsExcessivelyObfuscated(subStem))
+		{
+			// The name can be the language, for example "2_English".
+			result.append(".").append(subStem);
+		}
+		return result.append(tags).append(subExt);
 	}
 
 	std::string ResolveSampleName(std::string_view baseName, std::string_view sampleExt)

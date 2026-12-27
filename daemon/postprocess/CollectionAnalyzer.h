@@ -82,6 +82,9 @@ namespace CollectionAnalyzer
 
 	std::string ResolveTargetName(std::string_view metaName, std::string_view nzbName);
 
+	/// Whether the subtitle has the name of the video already, with or without something behind it.
+	bool BelongsTo(std::string_view subStem, std::string_view baseName);
+
 	std::string ResolveSubtitleName(std::string_view baseName, std::string_view subStem, std::string_view subExt);
 	std::string ResolveSampleName(std::string_view baseName, std::string_view sampleExt);
 }
