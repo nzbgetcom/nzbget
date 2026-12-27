@@ -8,6 +8,7 @@ list(APPEND TESTS_SRC
 	${CMAKE_CURRENT_SOURCE_DIR}/queue/ArchiveProcessor.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/queue/CompletedFile.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/queue/DownloadInfo.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/queue/FileInfo.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/queue/PropagationDelay.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/queue/ArticleWriterFailure.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/queue/ProgressCommitGate.cpp

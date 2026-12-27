@@ -888,7 +888,20 @@ void FileInfo::SetExtraPriority(bool extraPriority)
 
 void FileInfo::MakeValidFilename()
 {
+	// No file system takes longer names than 255 bytes (Windows: 255 UTF-16 characters). The rest is for ".duplicate1" and
+	// ".tmp".
+	constexpr size_t MAX_LENGTH = 240;
+
 	m_filename = FileSystem::MakeValidFilename(m_filename.c_str()).Str();
+#ifdef WIN32
+	const size_t length = static_cast<size_t>(WString(m_filename.c_str()).Length());
+#else
+	const size_t length = m_filename.size();
+#endif
+	if (length > MAX_LENGTH)
+	{
+		m_filename = FileSystem::SanitizePathSegment(m_filename);
+	}
 }
 
 void FileInfo::SetActiveDownloads(int activeDownloads)
