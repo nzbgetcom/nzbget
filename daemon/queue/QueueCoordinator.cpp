@@ -2246,7 +2246,8 @@ void QueueCoordinator::DirectRenameCompleted(DownloadQueue* downloadQueue, NzbIn
 
 	if (g_Options->GetParCheck() != Options::pcForce)
 	{
-		downloadQueue->EditEntry(nzbInfo->GetId(), DownloadQueue::eaGroupResume, nullptr);
+		// Files that were paused because their name looked like a par2-file are resumed as soon as their content is known
+		// (DirectRenamer::ArticleDownloaded). The others that are paused now were paused by the user and stay it.
 		downloadQueue->EditEntry(nzbInfo->GetId(), DownloadQueue::eaGroupPauseAllPars, nullptr);
 	}
 
