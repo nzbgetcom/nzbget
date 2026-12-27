@@ -101,7 +101,8 @@ private:
 						std::string_view tempDestPath,
 						std::string_view finalOutputPath,
 						bool directWrite);
-	void CleanupOldData(bool directWrite,
+	/// False if the file could not get its final name.
+	bool CleanupOldData(bool directWrite,
 						std::string_view nzbDestDir,
 						std::string_view finalOutputPath);
 	bool GetSkipDiskWrite() const;

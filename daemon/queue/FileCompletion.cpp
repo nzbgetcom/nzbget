@@ -58,6 +58,22 @@ void FailAllArticles(FileInfo* fileInfo)
 	fileInfo->SetSuccessSize(0);
 }
 
+// Gives a file its final name. On Windows a virus scanner often opens a file as soon as it was written, and it cannot be
+// renamed until that is done. No lock is held here, so waiting only delays the next files on this disk thread.
+bool MoveWrittenFile(const char* from, const char* to)
+{
+	bool moved = FileSystem::MoveFile(from, to);
+#ifdef WIN32
+	constexpr int ATTEMPTS = 20;
+	for (int attempt = 0; !moved && errno == EACCES && attempt < ATTEMPTS; ++attempt)
+	{
+		Util::Sleep(150);
+		moved = FileSystem::MoveFile(from, to);
+	}
+#endif
+	return moved;
+}
+
 } // namespace
 
 CompletionJob::~CompletionJob() = default;
@@ -166,11 +182,12 @@ void CompletionJob::RunSteps(disk::OpenFiles& openFiles)
 	}
 
 	// 8. Cleanup (Delete parts or old dirs)
-	CleanupOldData(directWrite, nzbDestDir, finalOutputPath);
+	const bool renamed = CleanupOldData(directWrite, nzbDestDir, finalOutputPath);
 
 	// 9. Post Processing (Renames, Hardlinks, Moves) runs on the executor; a file that was not committed has nothing to process
 	m_result.committed = committed;
-	m_result.finalOutputPath = finalOutputPath;
+	// Without the final name the data is still complete. It must be known where it is, or the file would be missing later.
+	m_result.finalOutputPath = renamed ? finalOutputPath : outputFilename;
 	return;
 }
 
@@ -419,7 +436,7 @@ bool CompletionJob::CommitDiskFile(disk::OpenFiles& openFiles,
 		return false;
 	}
 
-	if (!directWrite && !FileSystem::MoveFile(tempDestPath.data(), finalOutputPath.data()))
+	if (!directWrite && !MoveWrittenFile(tempDestPath.data(), finalOutputPath.data()))
 	{
 		Report(Message::mkError, "Could not move file %s to %s: %s",
 			tempDestPath.data(), finalOutputPath.data(), *FileSystem::GetLastErrorMessage());
@@ -428,17 +445,19 @@ bool CompletionJob::CommitDiskFile(disk::OpenFiles& openFiles,
 	return true;
 }
 
-void CompletionJob::CleanupOldData(bool directWrite,
+bool CompletionJob::CleanupOldData(bool directWrite,
 						std::string_view nzbDestDir,
 						std::string_view finalOutputPath)
 {
+	bool renamed = true;
 	if (directWrite)
 	{
 		if (!finalOutputPath.empty())
 		{
 			bool sameFilename = FileSystem::SameFilename(outputFilename.c_str(), finalOutputPath.data());
-			if (!sameFilename && !FileSystem::MoveFile(outputFilename.c_str(), finalOutputPath.data()))
+			if (!sameFilename && !MoveWrittenFile(outputFilename.c_str(), finalOutputPath.data()))
 			{
+				renamed = false;
 				Report(Message::mkError, "Could not move file %s to %s: %s",
 					outputFilename.c_str(), finalOutputPath.data(), *FileSystem::GetLastErrorMessage());
 			}
@@ -485,6 +504,7 @@ void CompletionJob::CleanupOldData(bool directWrite,
 			m_result.clearOutputName = true;
 		}
 	}
+	return renamed;
 }
 
 FileCompletion::FileCompletion(ArticleWriter& writer)

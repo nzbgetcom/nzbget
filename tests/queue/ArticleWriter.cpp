@@ -1217,6 +1217,123 @@ BOOST_AUTO_TEST_CASE(ArticleWriter_ForcedDirectWriteCompletesInPlace)
 	fs::remove_all(root);
 }
 
+// If the finished file cannot get its name, the queue must know the name it really has.
+BOOST_AUTO_TEST_CASE(ArticleWriter_CompletionKeepsTheRealNameIfTheRenameFails)
+{
+	const fs::path root = fs::temp_directory_path() / "nzbget-article-writer-no-rename";
+	fs::remove_all(root);
+	const fs::path dir = root / "old";
+	fs::create_directories(dir);
+
+	const fs::path config = root / "nzbget.conf";
+	WriteRenameConfig(config, root, true);
+
+	OptionsGuard optionsGuard;
+	Options options("nzbget", config.string().c_str(), true, nullptr, nullptr);
+	g_Options = &options;
+	ArticleCacheGuard cacheGuard;
+	disk::OpenFiles openFiles;
+	ArticleCache cache(openFiles);
+	g_ArticleCache = &cache;
+	TestDownloadQueue queue;
+
+	NzbInfo nzbInfo;
+	nzbInfo.SetId(1);
+	nzbInfo.SetName("test");
+	nzbInfo.SetDestDir(dir.string().c_str());
+
+	FileInfo fileInfo;
+	fileInfo.SetNzbInfo(&nzbInfo);
+	fileInfo.SetId(1);
+	fileInfo.SetFilename(std::string(300, 'x')); // no file system takes such a name
+	fileInfo.SetSize(3);
+	fileInfo.SetSuccessArticles(1);
+	fileInfo.SetOutputInitialized(true);
+	fileInfo.GetArticles()->push_back(std::make_unique<ArticleInfo>());
+	ArticleInfo* article = fileInfo.GetArticles()->front().get();
+	article->SetPartNumber(1);
+	article->SetSize(3);
+	article->SetStatus(ArticleInfo::aiFinished);
+	std::ofstream(dir / "1.out.tmp") << "abc";
+	fileInfo.SetOutputFilename((dir / "1.out.tmp").string());
+
+	ArticleWriter writer(openFiles);
+	writer.SetFileInfo(&fileInfo);
+	writer.SetTarget(ArticleTargetSnapshot::Take(&fileInfo));
+	writer.SetInfoName("test/file");
+	FileCompletion(writer).Run();
+
+	BOOST_CHECK_EQUAL(fileInfo.GetOutputFilename(), (dir / "1.out.tmp").string());
+	BOOST_CHECK_EQUAL(ReadWholeFile(dir / "1.out.tmp"), "abc");
+	fs::remove_all(root);
+}
+
+#ifdef WIN32
+// Another program, e.g. a virus scanner, has the finished file open for a moment.
+BOOST_AUTO_TEST_CASE(ArticleWriter_CompletionWaitsForAFileInUse)
+{
+	const fs::path root = fs::temp_directory_path() / "nzbget-article-writer-in-use";
+	fs::remove_all(root);
+	const fs::path dir = root / "old";
+	fs::create_directories(dir);
+
+	const fs::path config = root / "nzbget.conf";
+	WriteRenameConfig(config, root, true);
+
+	OptionsGuard optionsGuard;
+	Options options("nzbget", config.string().c_str(), true, nullptr, nullptr);
+	g_Options = &options;
+	ArticleCacheGuard cacheGuard;
+	disk::OpenFiles openFiles;
+	ArticleCache cache(openFiles);
+	g_ArticleCache = &cache;
+	TestDownloadQueue queue;
+
+	NzbInfo nzbInfo;
+	nzbInfo.SetId(1);
+	nzbInfo.SetName("test");
+	nzbInfo.SetDestDir(dir.string().c_str());
+
+	FileInfo fileInfo;
+	fileInfo.SetNzbInfo(&nzbInfo);
+	fileInfo.SetId(1);
+	fileInfo.SetFilename("file.bin");
+	fileInfo.SetSize(3);
+	fileInfo.SetSuccessArticles(1);
+	fileInfo.SetOutputInitialized(true);
+	fileInfo.GetArticles()->push_back(std::make_unique<ArticleInfo>());
+	ArticleInfo* article = fileInfo.GetArticles()->front().get();
+	article->SetPartNumber(1);
+	article->SetSize(3);
+	article->SetStatus(ArticleInfo::aiFinished);
+	std::ofstream(dir / "1.out.tmp") << "abc";
+	fileInfo.SetOutputFilename((dir / "1.out.tmp").string());
+
+	std::promise<void> opened;
+	std::thread scanner([&]
+	{
+		// FILE_SHARE_READ only: the file cannot be renamed
+		const HANDLE handle = CreateFileW((dir / "1.out.tmp").wstring().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+			OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+		opened.set_value();
+		std::this_thread::sleep_for(std::chrono::milliseconds(500));
+		CloseHandle(handle);
+	});
+	opened.get_future().wait();
+
+	ArticleWriter writer(openFiles);
+	writer.SetFileInfo(&fileInfo);
+	writer.SetTarget(ArticleTargetSnapshot::Take(&fileInfo));
+	writer.SetInfoName("test/file.bin");
+	FileCompletion(writer).Run();
+	scanner.join();
+
+	BOOST_CHECK_EQUAL(fileInfo.GetOutputFilename(), (dir / "file.bin").string());
+	BOOST_CHECK_EQUAL(ReadWholeFile(dir / "file.bin"), "abc");
+	fs::remove_all(root);
+}
+#endif
+
 // The completion registration moves an output that was left behind when the NZB was renamed in between.
 BOOST_AUTO_TEST_CASE(ArticleWriter_MoveOutputToDestDirFollowsRenamedNzb)
 {
