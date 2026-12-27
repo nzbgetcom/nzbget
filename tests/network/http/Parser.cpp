@@ -84,6 +84,23 @@ BOOST_AUTO_TEST_CASE(HttpParser_HandlesByteByByteInput)
 	BOOST_CHECK(parser.Done());
 }
 
+// The end of the head is split between two packets, and the body has an empty line too.
+BOOST_AUTO_TEST_CASE(HttpParser_FindsTheEndOfTheHeadInTwoPackets)
+{
+	const std::string head = "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n";
+	const std::string body = "one\r\n\r\ntwo\n";
+	for (size_t split = 1; split < head.size() + body.size(); ++split)
+	{
+		http::Parser parser;
+		Collector sink;
+		const std::string text = head + body;
+		BOOST_REQUIRE(parser.Feed(text.substr(0, split), sink).has_value());
+		BOOST_REQUIRE_MESSAGE(parser.Feed(text.substr(split), sink).has_value(), "Split after " << split << " bytes");
+		BOOST_CHECK_EQUAL(sink.data, body);
+		BOOST_CHECK(parser.Done());
+	}
+}
+
 BOOST_AUTO_TEST_CASE(HttpParser_DecodesChunkedBodyWithExtensionsAndTrailers)
 {
 	const std::string text = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
