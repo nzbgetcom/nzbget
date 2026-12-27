@@ -106,8 +106,6 @@ struct FetchOptions
 {
 	/// Shared byte-rate limit for article bodies; nullptr means unlimited. Owned by the caller.
 	RateLimiter* rateLimiter{nullptr};
-	/// Receives the body bytes the decoder consumed. Runs on the network executor and must not block.
-	std::function<void(size_t)> onBodyBytes;
 	/// Supplies the next article to send, or nothing when there is none to send now. Runs on the network executor
 	/// between two sends and must not block. The request's strings must outlive the article's settlement.
 	std::function<std::optional<NextArticle>()> next;

@@ -407,7 +407,6 @@ BOOST_AUTO_TEST_CASE(ResultAttemptsCountForEveryServer)
 		network::nntp::ArticleResult result = MakeResult(network::nntp::ArticleOutcome::Ok, 19);
 		result.serverId = 2;
 		result.attempts = {{1, false}, {2, true}};
-		result.wireBytes = 140;
 
 		QueueCoordinatorTest::Complete(queueCoordinator, result);
 
@@ -418,7 +417,7 @@ BOOST_AUTO_TEST_CASE(ResultAttemptsCountForEveryServer)
 				std::to_string(stat.GetFailedArticles()) + " ";
 		}
 		BOOST_CHECK_EQUAL(counted, "1:0/1 2:1/0 ");
-		BOOST_CHECK_EQUAL(file.nzbInfo.GetDownloadedSize(), 140);
+		BOOST_CHECK_EQUAL(file.nzbInfo.GetDownloadedSize(), 100);
 	}
 	g_StatMeter = previousMeter;
 	g_ServerPool = previousPool;
@@ -562,6 +561,18 @@ BOOST_AUTO_TEST_CASE(GetNextArticleRanksExtraPriorityFileFirst)
 	int index = -1;
 	BOOST_CHECK(NextFile(fixture, downloadQueue, index) == extraFile);
 	BOOST_CHECK_EQUAL(index, 0);
+}
+
+BOOST_AUTO_TEST_CASE(GetNextArticleRanksForcePriorityNzbBeforeExtraPriorityFile)
+{
+	QueueFixture fixture;
+	TestDownloadQueue downloadQueue;
+	FileInfo* forcedFile = AddFile(AddNzb(downloadQueue, NzbInfo::FORCE_PRIORITY), 1);
+	FileInfo* extraFile = AddFile(AddNzb(downloadQueue, 0), 1);
+	extraFile->SetExtraPriority(true);
+
+	int index = -1;
+	BOOST_CHECK(NextFile(fixture, downloadQueue, index) == forcedFile);
 }
 
 BOOST_AUTO_TEST_CASE(GetNextArticleRanksNzbPriorityBeforeFileOrder)
@@ -737,8 +748,8 @@ BOOST_AUTO_TEST_CASE(StalledLeaderReleasesLowerFile)
 	BOOST_CHECK(NextFile(fixture, downloadQueue, index) != nullptr);
 }
 
-// An ExtraPriority file of a lower NZB is not held back: the NZB-level rule of the scan decides, as before.
-BOOST_AUTO_TEST_CASE(ExtraPriorityFileOfLowerNzbIsNotBlocked)
+// Force overrides ExtraPriority too: a lower NZB's extra-priority file waits for the forced batch in flight.
+BOOST_AUTO_TEST_CASE(ExtraPriorityFileOfLowerNzbWaitsForForcedBatch)
 {
 	QueueFixture fixture;
 	fixture.queue.Stop();
@@ -751,6 +762,10 @@ BOOST_AUTO_TEST_CASE(ExtraPriorityFileOfLowerNzbIsNotBlocked)
 	extraFile->SetExtraPriority(true);
 
 	int index = -1;
+	BOOST_CHECK(NextFile(fixture, downloadQueue, index) == nullptr);
+
+	forcedFile->GetArticles()->front()->SetStatus(ArticleInfo::aiFailed);
+	forcedFile->SetActiveDownloads(0);
 	BOOST_CHECK(NextFile(fixture, downloadQueue, index) == extraFile);
 }
 

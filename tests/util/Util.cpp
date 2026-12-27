@@ -169,6 +169,136 @@ BOOST_AUTO_TEST_CASE(ParseContentLengthTest)
 	BOOST_CHECK_EQUAL(WebUtil::ParseContentLength("", MAX), 0);
 }
 
+BOOST_AUTO_TEST_CASE(IsExtensionOriginTest)
+{
+	BOOST_CHECK(WebUtil::IsExtensionOrigin("chrome-extension://edkhpdceeinkcacjdgebjehipmnbomce"));
+	BOOST_CHECK(WebUtil::IsExtensionOrigin("moz-extension://12345678-1234-1234-1234-123456789abc"));
+	BOOST_CHECK(WebUtil::IsExtensionOrigin("safari-web-extension://12345678-1234-1234-1234-123456789abc"));
+
+	BOOST_CHECK(!WebUtil::IsExtensionOrigin(""));
+	BOOST_CHECK(!WebUtil::IsExtensionOrigin("https://example.com"));
+	BOOST_CHECK(!WebUtil::IsExtensionOrigin("http://localhost:6789"));
+	BOOST_CHECK(!WebUtil::IsExtensionOrigin("null"));
+	BOOST_CHECK(!WebUtil::IsExtensionOrigin("file://"));
+	BOOST_CHECK(!WebUtil::IsExtensionOrigin("chrome-extension://"));
+	BOOST_CHECK(!WebUtil::IsExtensionOrigin("chrome-extension://id/path"));
+	BOOST_CHECK(!WebUtil::IsExtensionOrigin("chrome-extension://id/"));
+	BOOST_CHECK(!WebUtil::IsExtensionOrigin("chrome-extension://id:1234"));
+	BOOST_CHECK(!WebUtil::IsExtensionOrigin("chrome-extension://id?query"));
+	BOOST_CHECK(!WebUtil::IsExtensionOrigin("chrome-extension://id\n"));
+	BOOST_CHECK(!WebUtil::IsExtensionOrigin("chrome-extension://id with-space"));
+	BOOST_CHECK(!WebUtil::IsExtensionOrigin("chrome-extension://id_with_underscore"));
+	BOOST_CHECK(!WebUtil::IsExtensionOrigin("Chrome-Extension://id"));
+	BOOST_CHECK(!WebUtil::IsExtensionOrigin("https://chrome-extension://id"));
+	BOOST_CHECK(!WebUtil::IsExtensionOrigin("chrome-extension://id, https://example.com"));
+	BOOST_CHECK(!WebUtil::IsExtensionOrigin(std::string("chrome-extension://") + std::string(129, 'a')));
+}
+
+BOOST_AUTO_TEST_CASE(IsValidOriginTest)
+{
+	BOOST_CHECK(WebUtil::IsValidOrigin("https://example.com"));
+	BOOST_CHECK(WebUtil::IsValidOrigin("http://localhost:6789"));
+	BOOST_CHECK(WebUtil::IsValidOrigin("http://127.0.0.1:6789"));
+	BOOST_CHECK(WebUtil::IsValidOrigin("http://[::1]:6789"));
+	BOOST_CHECK(WebUtil::IsValidOrigin("chrome-extension://edkhpdceeinkcacjdgebjehipmnbomce"));
+	BOOST_CHECK(WebUtil::IsValidOrigin("moz-extension://12345678-1234-1234-1234-123456789abc"));
+	BOOST_CHECK(WebUtil::IsValidOrigin("safari-web-extension://id"));
+	BOOST_CHECK(WebUtil::IsValidOrigin("http://sub.domain-test.example:80"));
+	BOOST_CHECK(WebUtil::IsValidOrigin("svn+ssh.v2-test://example.com"));
+
+	BOOST_CHECK(!WebUtil::IsValidOrigin(""));
+	BOOST_CHECK(!WebUtil::IsValidOrigin("null"));
+	BOOST_CHECK(!WebUtil::IsValidOrigin("file://"));
+	BOOST_CHECK(!WebUtil::IsValidOrigin("file:///path"));
+	BOOST_CHECK(!WebUtil::IsValidOrigin("https://"));
+	BOOST_CHECK(!WebUtil::IsValidOrigin("://example.com"));
+	BOOST_CHECK(!WebUtil::IsValidOrigin("https://example.com/"));
+	BOOST_CHECK(!WebUtil::IsValidOrigin("https://example.com/path"));
+	BOOST_CHECK(!WebUtil::IsValidOrigin("https://example.com?query"));
+	BOOST_CHECK(!WebUtil::IsValidOrigin("https://example.com#hash"));
+	BOOST_CHECK(!WebUtil::IsValidOrigin("https://user@example.com"));
+	BOOST_CHECK(!WebUtil::IsValidOrigin("https://example.com:80, https://evil.example"));
+	BOOST_CHECK(!WebUtil::IsValidOrigin("https://example.com "));
+	BOOST_CHECK(!WebUtil::IsValidOrigin(" https://example.com"));
+	BOOST_CHECK(!WebUtil::IsValidOrigin("https://example.com\n"));
+	BOOST_CHECK(!WebUtil::IsValidOrigin("https://exa mple.com"));
+	BOOST_CHECK(!WebUtil::IsValidOrigin("https://exa_mple.com"));
+	BOOST_CHECK(!WebUtil::IsValidOrigin("HTTPS://example.com"));
+	BOOST_CHECK(!WebUtil::IsValidOrigin("1https://example.com"));
+	BOOST_CHECK(!WebUtil::IsValidOrigin(std::string("https://example.com\0x", 21)));
+	BOOST_CHECK(!WebUtil::IsValidOrigin(std::string(257, 'a')));
+}
+
+BOOST_AUTO_TEST_CASE(IsValidHeaderListTest)
+{
+	BOOST_CHECK(WebUtil::IsValidHeaderList("authorization"));
+	BOOST_CHECK(WebUtil::IsValidHeaderList("authorization, content-type"));
+	BOOST_CHECK(WebUtil::IsValidHeaderList("Content-Type, X-NZBDonkey"));
+	BOOST_CHECK(WebUtil::IsValidHeaderList("\tAuthorization ,  x-foo_bar "));
+	BOOST_CHECK(WebUtil::IsValidHeaderList("!#$%&'*+-.^_`|~"));
+
+	BOOST_CHECK(!WebUtil::IsValidHeaderList(""));
+	BOOST_CHECK(!WebUtil::IsValidHeaderList(","));
+	BOOST_CHECK(!WebUtil::IsValidHeaderList("authorization,"));
+	BOOST_CHECK(!WebUtil::IsValidHeaderList(",authorization"));
+	BOOST_CHECK(!WebUtil::IsValidHeaderList("authorization,,content-type"));
+	BOOST_CHECK(!WebUtil::IsValidHeaderList("authorization content-type"));
+	BOOST_CHECK(!WebUtil::IsValidHeaderList("content-type: text/plain"));
+	BOOST_CHECK(!WebUtil::IsValidHeaderList("content-type\n"));
+	BOOST_CHECK(!WebUtil::IsValidHeaderList("content-type\r"));
+	BOOST_CHECK(!WebUtil::IsValidHeaderList("content-type\r\nX-Injected: 1"));
+	BOOST_CHECK(!WebUtil::IsValidHeaderList(std::string(257, 'a')));
+}
+
+BOOST_AUTO_TEST_CASE(IsLocalControlIpTest)
+{
+	BOOST_CHECK(WebUtil::IsLocalControlIp("127.0.0.1"));
+	BOOST_CHECK(WebUtil::IsLocalControlIp("::1"));
+	BOOST_CHECK(WebUtil::IsLocalControlIp("localhost"));
+	BOOST_CHECK(WebUtil::IsLocalControlIp("/var/run/nzbget.sock"));
+	BOOST_CHECK(WebUtil::IsLocalControlIp("./nzbget.sock"));
+
+	BOOST_CHECK(!WebUtil::IsLocalControlIp(""));
+	BOOST_CHECK(!WebUtil::IsLocalControlIp("0.0.0.0"));
+	BOOST_CHECK(!WebUtil::IsLocalControlIp("192.168.1.10"));
+	BOOST_CHECK(!WebUtil::IsLocalControlIp("127.0.0.2"));
+}
+
+BOOST_AUTO_TEST_CASE(IsRpcPostAllowedTest)
+{
+	const std::string extension = "chrome-extension://edkhpdceeinkcacjdgebjehipmnbomce";
+	const std::string web = "https://web.example";
+
+	BOOST_CHECK(WebUtil::IsRpcPostAllowed("application/json", ""));
+	BOOST_CHECK(WebUtil::IsRpcPostAllowed("application/json", web));
+	BOOST_CHECK(WebUtil::IsRpcPostAllowed("application/json", extension));
+	BOOST_CHECK(WebUtil::IsRpcPostAllowed("application/xml", web));
+
+	BOOST_CHECK(WebUtil::IsRpcPostAllowed("application/x-www-form-urlencoded", ""));
+	BOOST_CHECK(!WebUtil::IsRpcPostAllowed("application/x-www-form-urlencoded", web));
+	BOOST_CHECK(!WebUtil::IsRpcPostAllowed(" \tapplication/x-www-form-urlencoded; charset=UTF-8", web));
+	BOOST_CHECK(WebUtil::IsRpcPostAllowed("multipart/form-data; boundary=x", ""));
+	BOOST_CHECK(!WebUtil::IsRpcPostAllowed("multipart/form-data; boundary=x", web));
+	BOOST_CHECK(WebUtil::IsRpcPostAllowed("application/x-www-form-urlencoded", extension));
+	BOOST_CHECK(WebUtil::IsRpcPostAllowed("multipart/form-data", extension));
+
+	BOOST_CHECK(WebUtil::IsRpcPostAllowed("text/plain", extension));
+	BOOST_CHECK(WebUtil::IsRpcPostAllowed("text/plain;charset=UTF-8", extension));
+	BOOST_CHECK(WebUtil::IsRpcPostAllowed("TEXT/PLAIN;charset=UTF-8", "moz-extension://abcdef12-3456-7890"));
+	BOOST_CHECK(WebUtil::IsRpcPostAllowed("text/plain", ""));
+	BOOST_CHECK(!WebUtil::IsRpcPostAllowed("text/plain", web));
+	BOOST_CHECK(!WebUtil::IsRpcPostAllowed("text/plain", "null"));
+	BOOST_CHECK(!WebUtil::IsRpcPostAllowed("text/plain", "chrome-extension://id/path"));
+
+	BOOST_CHECK(WebUtil::IsRpcPostAllowed("", ""));
+	BOOST_CHECK(WebUtil::IsRpcPostAllowed(" \t", ""));
+	BOOST_CHECK(!WebUtil::IsRpcPostAllowed("", web));
+	BOOST_CHECK(!WebUtil::IsRpcPostAllowed(" \t", web));
+	BOOST_CHECK(WebUtil::IsRpcPostAllowed("", extension));
+	BOOST_CHECK(!WebUtil::IsRpcPostAllowed("", "null"));
+	BOOST_CHECK(WebUtil::IsRpcPostAllowed(" \t", extension));
+}
+
 BOOST_AUTO_TEST_CASE(StrToNumTest)
 {
 	BOOST_CHECK_LT(Util::StrToNum<float>("3.14").value() - 3.14f, std::numeric_limits<float>::epsilon());

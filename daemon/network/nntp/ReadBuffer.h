@@ -25,7 +25,6 @@
 #include <cstddef>
 #include <cstring>
 #include <span>
-#include <utility>
 
 namespace network::nntp
 {
@@ -36,17 +35,21 @@ namespace network::nntp
 class ReadBuffer final
 {
 public:
-	static constexpr size_t CAPACITY = size_t{256} * 1024;
-	static constexpr size_t COMPACT_THRESHOLD = size_t{64} * 1024;
+	static constexpr size_t CACHE_LINE_SIZE = 64;
+	static constexpr size_t CAPACITY = size_t{CACHE_LINE_SIZE} * 1024;
+	/// Free tail that holds one TLS record (the largest read); below it, compaction and staged writes happen.
+	static constexpr size_t RECORD_ROOM = size_t{16} * 1024;
+	// Half full of pending input, the free tail still holds one record: a smaller buffer would short-read.
+	static_assert(CAPACITY >= 2 * RECORD_ROOM);
 
 	std::span<char> Pending() noexcept { return {m_data.data() + m_begin, m_end - m_begin}; }
-	bool Empty() const noexcept { return m_begin == m_end; }
+	bool InputEmpty() const noexcept { return m_begin == m_end; }
 
 	/// Consuming more than Pending() holds is clamped: an over-report must not move begin past end.
 	void Consume(size_t count) noexcept { m_begin += std::min(count, m_end - m_begin); }
 
 	/// Free space to read into. Pending bytes move to the front first only when nothing is staged and the free tail
-	/// is below COMPACT_THRESHOLD; empty when full.
+	/// is below RECORD_ROOM; empty when full.
 	std::span<char> Prepare() noexcept
 	{
 		if (m_begin == m_end && m_stagedEnd == 0)
@@ -56,7 +59,7 @@ public:
 			return {m_data.data(), CAPACITY};
 		}
 
-		if (m_stagedEnd == 0 && m_begin > 0 && (CAPACITY - m_end) < COMPACT_THRESHOLD)
+		if (m_stagedEnd == 0 && m_begin > 0 && (CAPACITY - m_end) < RECORD_ROOM)
 		{
 			const size_t pending = m_end - m_begin;
 			std::memmove(m_data.data(), m_data.data() + m_begin, pending);
@@ -71,10 +74,11 @@ public:
 	{
 		const size_t added = std::min(count, CAPACITY - m_end);
 		m_end += added;
-		m_received += added;
+		m_totalReceived += added;
 	}
-	/// Bytes committed since the last call.
-	size_t TakeReceived() noexcept { return std::exchange(m_received, 0); }
+
+	/// Bytes committed over the buffer's lifetime.
+	size_t TotalReceived() const noexcept { return m_totalReceived; }
 
 	/// Output space for a decoder: it starts after the staged bytes and runs to end, so it overlaps Pending().
 	/// A decoder may write only behind the input it consumes.
@@ -97,11 +101,11 @@ public:
 	size_t FreeTail() const noexcept { return CAPACITY - m_end; }
 
 private:
-	std::array<char, CAPACITY> m_data{};
+	alignas(CACHE_LINE_SIZE) std::array<char, CAPACITY> m_data{};
 	size_t m_begin{0};
 	size_t m_end{0};
 	size_t m_stagedEnd{0};
-	size_t m_received{0};
+	size_t m_totalReceived{0};
 };
 
 } // namespace network::nntp

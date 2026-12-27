@@ -24,6 +24,7 @@
 #include <ranges>
 #include <vector>
 
+
 namespace network::nntp
 {
 
@@ -379,6 +380,8 @@ bool NntpDispatcher::HasUsableServer() const noexcept
 {
 	return std::ranges::any_of(m_servers, [](const ServerView& server) { return server.active; });
 }
+
+bool NntpDispatcher::MayDial(int serverId) const { return m_gate.MayDial(serverId, SteadyNowSeconds()); }
 
 void NntpDispatcher::ReleaseIdleSession(int serverId)
 {
