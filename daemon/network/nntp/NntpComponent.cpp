@@ -33,7 +33,6 @@
 #include "NntpComponent.h"
 #include "OutageReport.h"
 #include "SessionProbe.h"
-#include "SteadyClock.h"
 
 namespace network::nntp
 {

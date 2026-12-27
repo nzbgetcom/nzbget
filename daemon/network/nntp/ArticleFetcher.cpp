@@ -33,10 +33,13 @@
 #include "ArticleDecoder.h"
 #include "ArticleSink.h"
 #include "NntpClient.h"
+#include "ReadBuffer.h"
 #include "Reply.h"
 
 namespace network::nntp
 {
+
+static_assert(ReadBuffer::CAPACITY >= 4 * ArticleDecoder::MIN_BUFFER_SIZE, "ReadBuffer too small for in-place decoding");
 
 namespace
 {
@@ -215,9 +218,6 @@ struct BodyResult
 	Error sessionError{Error::None};
 };
 
-// Staged bytes are written in one call once free tail drops below one TLS record: smaller writes cost a sink call each.
-constexpr size_t FLUSH_TAIL = size_t{16} * 1024;
-
 // Writes all staged decoded bytes in one call and frees them; the span is valid only during the call.
 Awaitable<Error> FlushStaged(NntpClient& client, ArticleSink& sink)
 {
@@ -234,7 +234,7 @@ Awaitable<Error> FlushStaged(NntpClient& client, ArticleSink& sink)
 // Fill() reads into the free tail, and staged bytes keep their space: write them out first when the tail runs low.
 Awaitable<Error> ReserveReadRoom(NntpClient& client, ArticleSink& sink)
 {
-	if (client.Buffer().FreeTail() >= FLUSH_TAIL)
+	if (client.Buffer().FreeTail() >= ReadBuffer::RECORD_ROOM)
 	{
 		co_return Error::None;
 	}

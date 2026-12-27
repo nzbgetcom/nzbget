@@ -25,6 +25,7 @@
 #include <map>
 #include <random>
 #include <vector>
+#include "Network.h"
 
 #include "NntpTypes.h"
 #include "ServerGate.h"
