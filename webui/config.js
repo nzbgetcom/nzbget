@@ -1952,6 +1952,7 @@ var Config = (new function($)
 
 				// update name
 				option.name = option.name.replace(new RegExp(option.multiid), newMultiId);
+				option.caption = option.caption.replace(new RegExp(option.multiid), newMultiId);
 
 				option.multiid = newMultiId;
 			}
@@ -2049,6 +2050,11 @@ var Config = (new function($)
 		reformatSet(section, setname, id2, 10000 + id2);
 		reformatSet(section, setname, id1, id2);
 		reformatSet(section, setname, 10000 + id2, id1);
+
+		// The options have to be in the order of the numbers, "reformatSection" relies on it: after deleting a set, two others
+		// got the same number, and one of them was lost with the next save.
+		var order = function(option) { return option.template ? 0 : option.multiid; };
+		section.options.sort(function(option1, option2) { return order(option1) - order(option2); });
 
 		section.modified = true;
 	}
