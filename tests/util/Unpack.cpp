@@ -20,7 +20,9 @@
 #include "nzbget.h"
 
 #include <boost/test/unit_test.hpp>
+#include <fstream>
 #include "Unpack.h"
+#include "Options.h"
 #include "FileSystem.h"
 
 using namespace Unpack;
@@ -113,5 +115,31 @@ BOOST_AUTO_TEST_CASE(MakePasswordTest)
 	TestExtractor passWithSpaces("tool", "archive", "out", "pass with space", OverwriteMode::Skip);
 	BOOST_CHECK_EQUAL(passWithSpaces.TestPassword(), "-ppass with space");
 }
+
+#ifndef WIN32
+// A program that crashed or was killed, for example because the memory was full, was taken for a success. After that the
+// archive was deleted.
+BOOST_AUTO_TEST_CASE(KilledProgramIsNoSuccess)
+{
+	Options options(nullptr, nullptr);
+	g_Options = &options;
+
+	const fs::path dir = fs::temp_directory_path() / "nzbget-killed-program";
+	fs::create_directories(dir);
+	const fs::path tool = dir / "7z";
+	const auto extract = [&](const char* command)
+	{
+		std::ofstream(tool) << "#!/bin/sh\n" << command << "\n";
+		fs::permissions(tool, fs::perms::owner_all);
+		return Unpack::SevenZip(tool, dir / "test.7z", dir / "out", "", Unpack::OverwriteMode::Overwrite).Extract();
+	};
+
+	BOOST_CHECK(extract("exit 0"));
+	BOOST_CHECK(!extract("exit 2"));
+	BOOST_CHECK(!extract("kill -9 $$"));
+
+	fs::remove_all(dir);
+}
+#endif
 
 BOOST_AUTO_TEST_SUITE_END()
