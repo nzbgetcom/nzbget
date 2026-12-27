@@ -187,7 +187,7 @@ bool FileSystem::ForceDirectories(const char* path, CString& errmsg)
 	BString<1024> normPath = path;
 	NormalizePathSeparators(normPath);
 	int len = strlen(normPath);
-	if ((len > 0) && normPath[len - 1] == PATH_SEPARATOR)
+	if ((len > 1) && normPath[len - 1] == PATH_SEPARATOR) // "/" stays as it is
 	{
 		normPath[len - 1] = '\0';
 	}
@@ -211,7 +211,7 @@ bool FileSystem::ForceDirectories(const char* path, CString& errmsg)
 	{
 		BString<1024> parentPath = *normPath;
 		char* p = (char*)strrchr(parentPath, PATH_SEPARATOR);
-		if (p)
+		if (p && p != *parentPath) // otherwise the parent is "/", which always exists
 		{
 			*p = '\0';
 			if (strlen(parentPath) != strlen(path) && !ForceDirectories(parentPath, errmsg))
