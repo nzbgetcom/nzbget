@@ -30,6 +30,7 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <thread>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -355,6 +356,44 @@ BOOST_FIXTURE_TEST_CASE(NntpComponent_StoppedRejectsNewChecks, NntpFixture)
 
 	BOOST_REQUIRE(!result.Ok());
 	BOOST_CHECK(result.error == Error::Canceled);
+}
+
+BOOST_AUTO_TEST_CASE(NntpComponent_FileTimeKeepsItsAgeOnTheSteadyClock)
+{
+	constexpr int64_t DAY = 86400;
+	constexpr int64_t TODAY = 20000 * DAY;
+	constexpr int64_t UPTIME = 3 * DAY;
+	BOOST_CHECK_EQUAL(nntp::FileTimeOnSteadyClock(TODAY - 100 * DAY, TODAY, UPTIME), UPTIME - 100 * DAY);
+	BOOST_CHECK_EQUAL(nntp::FileTimeOnSteadyClock(TODAY, TODAY, UPTIME), UPTIME);
+	BOOST_CHECK_EQUAL(nntp::FileTimeOnSteadyClock(0, TODAY, UPTIME), UPTIME); // unknown: counts as new
+}
+
+// The only server keeps articles for 100 days. An older one fails at once, without a connection to the server.
+BOOST_FIXTURE_TEST_CASE(NntpComponent_ArticleOlderThanTheRetentionFails, NntpFixture)
+{
+	async::ExecutorPool control{1};
+	nntp::NntpComponentConfig config;
+	config.submitCapacity = 2;
+	config.sinkFactory = NullSinks();
+	config.servers = {Server(1, 1)};
+	config.servers.front().view.retention = 100;
+	nntp::NntpComponent component{pool, std::make_unique<nntp::DialConnectorFactory>(network.GetTlsContexts()),
+								  control.At(0), std::move(config)};
+
+	nntp::ArticleJob job = Job(1, "a@x");
+	job.fileTime = static_cast<int64_t>(time(nullptr)) - 200 * 86400;
+	BOOST_REQUIRE(component.Submit(std::move(job)));
+
+	std::vector<nntp::ArticleResult> results;
+	for (int i = 0; i < 100 && results.empty(); ++i)
+	{
+		std::this_thread::sleep_for(20ms);
+		results = component.Completions().Drain();
+	}
+	BOOST_REQUIRE_EQUAL(results.size(), 1U);
+	BOOST_CHECK(results[0].report.outcome == nntp::ArticleOutcome::Failed);
+	BOOST_CHECK_EQUAL(results[0].serverId, 0);
+	component.Stop();
 }
 
 // A pump that needs two wake-ups arms one timer for the sooner one: a second arm would otherwise replace the first.

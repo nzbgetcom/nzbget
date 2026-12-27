@@ -85,7 +85,7 @@ struct Acquired
 /// Retry state of one article. Begin() creates it; the dispatcher updates it under the component's mutex.
 struct ArticleTask
 {
-	int64_t fileTime{0};	// NZB file time, the retention reference
+	int64_t fileTime{0};	// NZB file time on the clock of "now", the retention reference
 	int64_t fileId{0}; // the file the article belongs to; a held file's articles are not admitted
 	std::vector<int> failedServers;
 	int desiredServerId{0}; // 0 = none

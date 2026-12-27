@@ -33,6 +33,7 @@
 #include "NntpComponent.h"
 #include "OutageReport.h"
 #include "SessionProbe.h"
+#include "Util.h"
 
 namespace network::nntp
 {
@@ -200,15 +201,23 @@ bool NntpComponent::ServerMayDial(int serverId) const
 	std::lock_guard<std::mutex> lock(m_mutex);
 	return m_dispatcher.MayDial(serverId);
 }
+
+int64_t FileTimeOnSteadyClock(int64_t fileTime, int64_t calendarNow, int64_t steadyNow) noexcept
+{
+	return fileTime > 0 ? steadyNow - (calendarNow - fileTime) : steadyNow;
+}
+
 bool NntpComponent::Submit(ArticleJob job)
 {
+	const int64_t fileTime =
+		FileTimeOnSteadyClock(job.fileTime, static_cast<int64_t>(Util::CurrentTime()), SteadyNowSeconds());
 	{
 		std::lock_guard<std::mutex> lock(m_mutex);
 		if (m_stopped || m_queue.size() >= m_submitCapacity)
 		{
 			return false;
 		}
-		ArticleTask task = m_dispatcher.Begin(job.fileTime, job.desiredServerId, job.force, job.extraPriority);
+		ArticleTask task = m_dispatcher.Begin(fileTime, job.desiredServerId, job.force, job.extraPriority);
 		task.fileId = job.fileId;
 		task.directRenameProbe = job.directRenameProbe;
 		task.failedServers = std::move(job.triedServers);
