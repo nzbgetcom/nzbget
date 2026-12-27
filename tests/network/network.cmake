@@ -10,6 +10,7 @@ list(APPEND TESTS_SRC
 	${CMAKE_CURRENT_SOURCE_DIR}/network/WinnerBook.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/network/EndpointSelector.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/network/http/Parser.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/network/http/HttpProxy.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/network/http/HttpClient.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/network/NetworkComponent.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/network/nntp/ArticleAttempt.cpp

@@ -21,17 +21,59 @@
 
 #include "nzbget.h"
 #include "WebDownloader.h"
-#include "Log.h"
-#include "Options.h"
-#include "WorkState.h"
-#include "Util.h"
+
+#include <algorithm>
+#include <format>
+#include <limits>
+#include <string>
+
+#include "AsyncRuntime.h"
 #include "FileSystem.h"
+#include "Log.h"
+#include "NetworkComponent.h"
+#include "Options.h"
+#include "Url.h"
+#include "Util.h"
+#include "WorkState.h"
+#include "http/HttpClient.h"
+
+namespace
+{
+
+network::CertVerification MapCertVerification(unsigned int level) noexcept
+{
+	switch (level)
+	{
+		case Options::ECertVerifLevel::cvNone:
+			return network::CertVerification::None;
+		case Options::ECertVerifLevel::cvMinimal:
+			return network::CertVerification::Minimal;
+		case Options::ECertVerifLevel::cvStrict:
+		default:
+			return network::CertVerification::Strict;
+	}
+}
+
+WebDownloader::EStatus MapNetworkError(network::Error err) noexcept
+{
+	switch (err)
+	{
+		case network::Error::DiskWriteFailed:
+			return WebDownloader::adFatalError;
+		case network::Error::ResolveFailed:
+		case network::Error::ConnectFailed:
+		case network::Error::TlsHandshakeFailed:
+		case network::Error::Timeout:
+		case network::Error::ConnectionLost:
+			return WebDownloader::adConnectError;
+		default:
+			return WebDownloader::adFailed;
+	}
+}
+
+} // namespace
 
 WebDownloader::WebDownloader()
-	: m_contentLen(0)
-	, m_redirecting(false)
-	, m_redirected(false)
-	, m_gzip(false)
 {
 	debug("Creating WebDownloader");
 
@@ -52,6 +94,21 @@ void WebDownloader::SetStatus(EStatus status)
 void WebDownloader::SetLastUpdateTimeNow()
 {
 	m_lastUpdateTime = Util::CurrentTime();
+}
+
+std::shared_ptr<network::http::HttpClient> WebDownloader::ResolveHttpClient() const
+{
+	if (m_httpClient)
+	{
+		return m_httpClient;
+	}
+
+	if (AsyncRuntime* runtime = g_App.load())
+	{
+		return runtime->GetComponent<network::NetworkComponent>().GetHttpClient();
+	}
+
+	return nullptr;
 }
 
 void WebDownloader::Run()
@@ -140,324 +197,185 @@ void WebDownloader::Run()
 
 WebDownloader::EStatus WebDownloader::Download()
 {
-	EStatus Status = adRunning;
+	return DownloadWithRedirects(0);
+}
 
-	URL url(m_url);
-
-	Status = CreateConnection(&url);
-	if (Status != adRunning)
+WebDownloader::EStatus WebDownloader::DownloadWithRedirects(int maxRedirects)
+{
+	const std::string_view urlView = m_url ? std::string_view{*m_url} : std::string_view{};
+	if (network::ParseUrl(urlView).has_error())
 	{
-		return Status;
+		error("URL is not valid: %s", m_url ? *m_url : "");
+		return adFatalError;
 	}
 
-	m_connection->SetTimeout(g_Options->GetUrlTimeout());
-	m_connection->SetSuppressErrors(false);
-
-	// connection
-	bool connected = m_connection->Connect();
-	if (!connected || IsStopped())
+	auto client = ResolveHttpClient();
+	if (!client)
 	{
-		FreeConnection();
+		warn("URL %s: HTTP client is not available", *m_infoName);
 		return adConnectError;
 	}
 
-	// Okay, we got a Connection. Now start downloading.
+	auto signal = std::make_shared<boost::asio::cancellation_signal>();
+	{
+		Guard guard(m_cancelMutex);
+		if (IsStopped())
+		{
+			return adFailed;
+		}
+		m_activeClient = client;
+		m_cancelSignal = signal;
+	}
+
+	m_outFile.Close();
+	m_contentLen = -1;
+	m_confirmedLength = false;
+	m_originalFilename.Clear();
+
 	detail("Downloading %s", *m_infoName);
 
-	SendHeaders(&url);
+	EStatus headStatus = adRunning;
+	int64_t writtenLen = 0;
 
-	Status = DownloadHeaders();
-
-	if (Status == adRunning)
+	struct FileBodySink final : network::http::BodySink
 	{
-		Status = DownloadBody();
+		WebDownloader& owner;
+		int64_t& written;
+
+		FileBodySink(WebDownloader& ownerRef, int64_t& writtenRef)
+			: owner{ownerRef}, written{writtenRef}
+		{
+		}
+
+		network::Result<void> OnBody(std::string_view data) override
+		{
+			owner.SetLastUpdateTimeNow();
+			size_t offset = 0;
+			while (offset < data.size())
+			{
+				const size_t step = std::min(data.size() - offset,
+					static_cast<size_t>(std::numeric_limits<int>::max()));
+				if (!owner.Write(data.data() + offset, static_cast<int>(step)))
+				{
+					return network::Error::DiskWriteFailed;
+				}
+				offset += step;
+				written += static_cast<int64_t>(step);
+			}
+			return {};
+		}
+	};
+
+	FileBodySink fileSink{*this, writtenLen};
+
+	network::http::RequestOptions requestOptions;
+	requestOptions.certVerification = MapCertVerification(m_certVerifLevel);
+#ifndef DISABLE_GZIP
+	requestOptions.acceptGzip = true;
+#else
+	requestOptions.acceptGzip = false;
+#endif
+	requestOptions.maxRedirects = std::max(0, maxRedirects);
+	requestOptions.userAgent = std::format("nzbget/{}", Util::VersionRevision());
+	requestOptions.bodySink = &fileSink;
+	requestOptions.onActivity = [this] { SetLastUpdateTimeNow(); };
+	requestOptions.onRedirect = [](const std::string& from, const std::string& to)
+	{
+		detail("URL %s redirected to %s", from.c_str(), to.c_str());
+	};
+	requestOptions.onHead = [this, &headStatus](const network::http::Response& head) -> bool
+	{
+		SetLastUpdateTimeNow();
+		if (head.status == 200)
+		{
+			for (const auto& [name, value] : head.headers)
+			{
+				const std::string line = name + ": " + value;
+				debug("Header: %s", line.c_str());
+				ProcessHeader(line.c_str());
+			}
+			return true;
+		}
+
+		if (head.status == 400 || head.status == 499)
+		{
+			warn("URL %s failed: HTTP %u", *m_infoName, head.status);
+			headStatus = adConnectError;
+		}
+		else if (head.status == 404)
+		{
+			warn("URL %s failed: HTTP 404", *m_infoName);
+			headStatus = adNotFound;
+		}
+		else if (head.status == 407)
+		{
+			warn("URL %s failed: HTTP 407 Proxy Authentication Required", *m_infoName);
+			headStatus = adFailed;
+		}
+		else
+		{
+			warn("URL %s failed: HTTP %u", *m_infoName, head.status);
+			headStatus = adFailed;
+		}
+		return false;
+	};
+
+	auto result = client->SyncGet(std::string{urlView}, std::chrono::milliseconds::zero(),
+		std::move(requestOptions), signal);
+
+	{
+		Guard guard(m_cancelMutex);
+		m_activeClient.reset();
+		m_cancelSignal.reset();
 	}
 
+	m_outFile.Close();
+
+	EStatus status = adRunning;
 	if (IsStopped())
 	{
-		Status = adFailed;
+		status = adFailed;
+	}
+	else if (result.has_error())
+	{
+		const network::Error err = result.error();
+		if (err != network::Error::DiskWriteFailed)
+		{
+			warn("URL %s failed: %s", *m_infoName, network::ToString(err).data());
+		}
+		status = MapNetworkError(err);
+	}
+	else if (headStatus != adRunning)
+	{
+		status = headStatus;
+	}
+	else
+	{
+		if (writtenLen == 0)
+		{
+			if (!PrepareFile())
+			{
+				status = adFatalError;
+			}
+			else
+			{
+				m_outFile.Close();
+				status = adFinished;
+			}
+		}
+		else
+		{
+			status = adFinished;
+		}
 	}
 
-	FreeConnection();
-
-	if (Status != adFinished)
+	if (status != adFinished)
 	{
 		// Download failed, delete broken output file
 		FileSystem::DeleteFile(m_outputFilename);
 	}
 
-	return Status;
-}
-
-WebDownloader::EStatus WebDownloader::DownloadWithRedirects(int maxRedirects)
-{
-	// do sync download, following redirects
-	EStatus status = adRedirect;
-	while (status == adRedirect && maxRedirects >= 0)
-	{
-		maxRedirects--;
-		status = Download();
-	}
-
-	if (status == adRedirect && maxRedirects < 0)
-	{
-		warn("Too many redirects for %s", *m_infoName);
-		status = adFailed;
-	}
-
 	return status;
-}
-
-WebDownloader::EStatus WebDownloader::CreateConnection(URL *url)
-{
-	if (!url->IsValid())
-	{
-		error("URL is not valid: %s", url->GetAddress());
-		return adFatalError;
-	}
-
-	int port = url->GetPort();
-	if (port == 0 && !strcasecmp(url->GetProtocol(), "http"))
-	{
-		port = 80;
-	}
-	if (port == 0 && !strcasecmp(url->GetProtocol(), "https"))
-	{
-		port = 443;
-	}
-
-	if (strcasecmp(url->GetProtocol(), "http") && strcasecmp(url->GetProtocol(), "https"))
-	{
-		error("Unsupported protocol in URL: %s", url->GetAddress());
-		return adFatalError;
-	}
-
-	bool tls = !strcasecmp(url->GetProtocol(), "https");
-
-	m_connection = std::make_unique<Connection>(url->GetHost(), port, tls);
-	m_connection->SetCertVerifLevel(m_certVerifLevel);
-
-	return adRunning;
-}
-
-void WebDownloader::SendHeaders(URL *url)
-{
-	// retrieve file
-	m_connection->WriteLine(BString<1024>("GET %s HTTP/1.0\r\n", url->GetResource()));
-	m_connection->WriteLine(BString<1024>("User-Agent: nzbget/%s\r\n", Util::VersionRevision()));
-
-	if ((!strcasecmp(url->GetProtocol(), "http") && (url->GetPort() == 80 || url->GetPort() == 0)) ||
-		(!strcasecmp(url->GetProtocol(), "https") && (url->GetPort() == 443 || url->GetPort() == 0)))
-	{
-		m_connection->WriteLine(BString<1024>("Host: %s\r\n", url->GetHost()));
-	}
-	else
-	{
-		m_connection->WriteLine(BString<1024>("Host: %s:%i\r\n", url->GetHost(), url->GetPort()));
-	}
-
-	m_connection->WriteLine("Accept: */*\r\n");
-#ifndef DISABLE_GZIP
-	m_connection->WriteLine("Accept-Encoding: gzip\r\n");
-#endif
-	m_connection->WriteLine("Connection: close\r\n");
-	m_connection->WriteLine("\r\n");
-}
-
-WebDownloader::EStatus WebDownloader::DownloadHeaders()
-{
-	EStatus Status = adRunning;
-
-	m_confirmedLength = false;
-	CharBuffer lineBuf(1024*10);
-	m_contentLen = -1;
-	bool firstLine = true;
-	m_gzip = false;
-	m_redirecting = false;
-	m_redirected = false;
-
-	// Headers
-	while (!IsStopped())
-	{
-		SetLastUpdateTimeNow();
-
-		int len = 0;
-		char* line = m_connection->ReadLine(lineBuf, lineBuf.Size(), &len);
-
-		if (firstLine)
-		{
-			Status = CheckResponse(lineBuf);
-			if (Status != adRunning)
-			{
-				break;
-			}
-			firstLine = false;
-		}
-
-		// Have we encountered a timeout?
-		if (!line)
-		{
-			if (!IsStopped())
-			{
-				warn("URL %s failed: Unexpected end of file", *m_infoName);
-			}
-			Status = adFailed;
-			break;
-		}
-
-		debug("Header: %s", line);
-
-		// detect body of response
-		if (*line == '\r' || *line == '\n')
-		{
-			break;
-		}
-
-		Util::TrimRight(line);
-		ProcessHeader(line);
-
-		if (m_redirected)
-		{
-			Status = adRedirect;
-			break;
-		}
-	}
-
-	return Status;
-}
-
-WebDownloader::EStatus WebDownloader::DownloadBody()
-{
-	EStatus Status = adRunning;
-
-	m_outFile.Close();
-	bool end = false;
-	CharBuffer lineBuf(1024*10);
-	int64 writtenLen = 0;
-
-#ifndef DISABLE_GZIP
-	m_gUnzipStream.reset();
-	if (m_gzip)
-	{
-		m_gUnzipStream = std::make_unique<GUnzipStream>(1024*10);
-	}
-#endif
-
-	// Body
-	while (!IsStopped())
-	{
-		SetLastUpdateTimeNow();
-
-		char* buffer;
-		int len;
-		m_connection->ReadBuffer(&buffer, &len);
-		if (len == 0)
-		{
-			len = m_connection->TryRecv(lineBuf, lineBuf.Size());
-			buffer = lineBuf;
-		}
-
-		// Connection closed or timeout?
-		if (len <= 0)
-		{
-			if (len == 0 && m_contentLen == -1 && writtenLen > 0)
-			{
-				end = true;
-				break;
-			}
-
-			if (!IsStopped())
-			{
-				warn("URL %s failed: Unexpected end of file", *m_infoName);
-			}
-			Status = adFailed;
-			break;
-		}
-
-		// write to output file
-		if (!Write(buffer, len))
-		{
-			Status = adFatalError;
-			break;
-		}
-		writtenLen += len;
-
-		//detect end of file
-		if (writtenLen == m_contentLen || (m_contentLen == -1 && m_gzip && m_confirmedLength))
-		{
-			end = true;
-			break;
-		}
-	}
-
-#ifndef DISABLE_GZIP
-	m_gUnzipStream.reset();
-#endif
-
-	m_outFile.Close();
-
-	if (!end && Status == adRunning && !IsStopped())
-	{
-		warn("URL %s failed: file incomplete", *m_infoName);
-		Status = adFailed;
-	}
-
-	if (end)
-	{
-		Status = adFinished;
-	}
-
-	return Status;
-}
-
-WebDownloader::EStatus WebDownloader::CheckResponse(const char* response)
-{
-	if (!response)
-	{
-		if (!IsStopped())
-		{
-			warn("URL %s: Connection closed by remote host", *m_infoName);
-		}
-		return adConnectError;
-	}
-
-	const char* hTTPResponse = strchr(response, ' ');
-	if (strncmp(response, "HTTP", 4) || !hTTPResponse)
-	{
-		warn("URL %s failed: %s", *m_infoName, response);
-		return adFailed;
-	}
-
-	hTTPResponse++;
-
-	if (!strncmp(hTTPResponse, "400", 3) || !strncmp(hTTPResponse, "499", 3))
-	{
-		warn("URL %s failed: %s", *m_infoName, hTTPResponse);
-		return adConnectError;
-	}
-	else if (!strncmp(hTTPResponse, "404", 3))
-	{
-		warn("URL %s failed: %s", *m_infoName, hTTPResponse);
-		return adNotFound;
-	}
-	else if (!strncmp(hTTPResponse, "301", 3) || !strncmp(hTTPResponse, "302", 3) ||
-		 !strncmp(hTTPResponse, "303", 3) || !strncmp(hTTPResponse, "307", 3) ||
-		 !strncmp(hTTPResponse, "308", 3))
-	{
-		m_redirecting = true;
-		return adRunning;
-	}
-	else if (!strncmp(hTTPResponse, "200", 3))
-	{
-		// OK
-		return adRunning;
-	}
-	else
-	{
-		// unknown error, no special handling
-		warn("URL %s failed: %s", *m_infoName, response);
-		return adFailed;
-	}
 }
 
 void WebDownloader::ProcessHeader(const char* line)
@@ -467,18 +385,9 @@ void WebDownloader::ProcessHeader(const char* line)
 		m_contentLen = WebUtil::ParseContentLength(line + 16, std::numeric_limits<int64>::max() - 1);
 		m_confirmedLength = true;
 	}
-	else if (!strncasecmp(line, "Content-Encoding: gzip", 22))
-	{
-		m_gzip = true;
-	}
 	else if (!strncasecmp(line, "Content-Disposition: ", 21))
 	{
 		ParseFilename(line);
-	}
-	else if (m_redirecting && !strncasecmp(line, "Location: ", 10))
-	{
-		ParseRedirect(line + 10);
-		m_redirected = true;
 	}
 }
 
@@ -495,110 +404,25 @@ void WebDownloader::ParseFilename(const char* contentDisposition)
 	debug("OriginalFilename: %s", *m_originalFilename);
 }
 
-void WebDownloader::ParseRedirect(const char* location)
-{
-	const char* newLocation = location;
-	BString<1024> urlBuf;
-	URL newUrl(newLocation);
-	if (!newUrl.IsValid())
-	{
-		// redirect within host
-
-		BString<1024> resource;
-		URL oldUrl(m_url);
-
-		if (*location == '/')
-		{
-			// absolute path within host
-			resource = location;
-		}
-		else
-		{
-			// relative path within host
-			resource = oldUrl.GetResource();
-
-			char* p = strchr(resource, '?');
-			if (p)
-			{
-				*p = '\0';
-			}
-
-			p = strrchr(resource, '/');
-			if (p)
-			{
-				p[1] = '\0';
-			}
-
-			resource.Append(location);
-		}
-
-		if (oldUrl.GetPort() > 0)
-		{
-			urlBuf.Format("%s://%s:%i%s", oldUrl.GetProtocol(), oldUrl.GetHost(), oldUrl.GetPort(), *resource);
-		}
-		else
-		{
-			urlBuf.Format("%s://%s%s", oldUrl.GetProtocol(), oldUrl.GetHost(), *resource);
-		}
-		newLocation = urlBuf;
-	}
-	detail("URL %s redirected to %s", *m_url, newLocation);
-	SetUrl(newLocation);
-}
-
-bool WebDownloader::Write(void* buffer, int len)
+bool WebDownloader::Write(const void* buffer, int len)
 {
 	if (!m_outFile.Active() && !PrepareFile())
 	{
 		return false;
 	}
 
-#ifndef DISABLE_GZIP
-	if (m_gzip)
-	{
-		m_gUnzipStream->Write(buffer, len);
-		const void *outBuf;
-		int outLen = 1;
-		while (outLen > 0)
-		{
-			GUnzipStream::EStatus gZStatus = m_gUnzipStream->Read(&outBuf, &outLen);
-
-			if (gZStatus == GUnzipStream::zlError)
-			{
-				error("URL %s: GUnzip failed", *m_infoName);
-				return false;
-			}
-
-			if (outLen > 0 && m_outFile.Write(outBuf, outLen) <= 0)
-			{
-				return false;
-			}
-
-			if (gZStatus == GUnzipStream::zlFinished)
-			{
-				m_confirmedLength = true;
-				return true;
-			}
-		}
-		return true;
-	}
-	else
-#endif
-
 	return m_outFile.Write(buffer, len) > 0;
 }
 
 bool WebDownloader::PrepareFile()
 {
-	// prepare file for writing
-
 	const char* filename = m_outputFilename;
 	if (!m_outFile.Open(filename, DiskFile::omWrite))
 	{
 		error("Could not %s file %s", "create", filename);
 		return false;
 	}
-	if (g_Options->GetWriteBuffer() > 0)
+	if (g_Options && g_Options->GetWriteBuffer() > 0)
 	{
 		m_outFile.SetWriteBuffer(g_Options->GetWriteBuffer() * 1024);
 	}
@@ -616,25 +440,19 @@ void WebDownloader::Stop()
 {
 	debug("Trying to stop WebDownloader");
 	Thread::Stop();
-	Guard guard(m_connectionMutex);
-	if (m_connection)
-	{
-		m_connection->SetSuppressErrors(true);
-		m_connection->Cancel();
-	}
-	debug("WebDownloader stopped successfully");
-}
 
-void WebDownloader::FreeConnection()
-{
-	if (m_connection)
+	std::shared_ptr<network::http::HttpClient> client;
+	std::shared_ptr<boost::asio::cancellation_signal> signal;
 	{
-		debug("Releasing connection");
-		Guard guard(m_connectionMutex);
-		if (m_connection->GetStatus() == Connection::csCancelled)
-		{
-			m_connection->Disconnect();
-		}
-		m_connection.reset();
+		Guard guard(m_cancelMutex);
+		client = m_activeClient;
+		signal = m_cancelSignal;
 	}
+
+	if (client && signal)
+	{
+		client->Cancel(std::move(signal));
+	}
+
+	debug("WebDownloader stopped successfully");
 }

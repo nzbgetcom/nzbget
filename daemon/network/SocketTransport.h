@@ -110,6 +110,18 @@ protected:
 	{
 	}
 
+	SocketTransport(Executor executor, Options options, tcp::socket socket)
+		requires std::is_same_v<Stream, tcp::socket>
+		: m_executor{executor}
+		, m_options{std::move(options)}
+		, m_sslCtx{}
+		, m_stream{std::move(socket)}
+		, m_connectTimer{m_executor}
+		, m_readWatch{m_executor}
+		, m_writeTimer{m_executor}
+	{
+	}
+
 	SocketTransport(Executor executor, Options options, std::shared_ptr<ssl::context> sslCtx, tcp::socket socket)
 		requires std::is_same_v<Stream, ssl::stream<tcp::socket>>
 		: m_executor{executor}

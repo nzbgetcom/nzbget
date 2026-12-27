@@ -36,7 +36,12 @@ namespace network
 class NetworkComponent final : public async::Component
 {
 public:
-	using Config = TlsContexts::Config;
+	struct Config
+	{
+		fs::path certStore;
+		bool certCheck{true};
+		http::HttpOptions http{};
+	};
 
 	NetworkComponent(Config config, async::Executor executor, http::Dialer dialer = {});
 

@@ -4094,6 +4094,26 @@
     "message": "Connection timeout for URL fetching.\n\nConnection timeout when fetching nzb-files via URLs and fetching RSS feeds.",
     "description": "Description for the option UrlTimeout"
   },
+  "config_desc_urlproxyhost": {
+    "message": "HTTP proxy host for URL fetching.\n\nWhen set, outbound HTTP and HTTPS requests made by the URL downloader are\nrouted through this HTTP proxy. This includes fetching nzb-files via URLs\nand fetching RSS feeds. Connections to Usenet news servers are not affected.\n\nHTTPS destinations are tunneled through the proxy using the HTTP CONNECT\nmethod. Leave empty to connect directly.",
+    "description": "Description for the option UrlProxyHost If 'News server' sounds like 'Newspaper' in your language, use 'Usenet server'."
+  },
+  "config_desc_urlproxyport": {
+    "message": "HTTP proxy port.\n\nThis option is used only when <UrlProxyHost> is set.",
+    "description": "Description for the option UrlProxyPort DO NOT translate option names enclosed in angle brackets (e.g., <OptionName>)."
+  },
+  "config_desc_urlproxyusername": {
+    "message": "User name for HTTP proxy authentication.\n\nLeave empty together with <UrlProxyPassword> if the proxy does not require\nauthentication. HTTP Basic proxy authentication is supported.",
+    "description": "Description for the option UrlProxyUsername DO NOT translate option names enclosed in angle brackets (e.g., <OptionName>)."
+  },
+  "config_desc_urlproxypassword": {
+    "message": "Password for HTTP proxy authentication.",
+    "description": "Description for the option UrlProxyPassword"
+  },
+  "config_desc_urlproxybypass": {
+    "message": "Hosts and networks that bypass the HTTP proxy for URL fetching.\n\nSeparate multiple rules with commas or semicolons. Rules may be exact host\nnames or IP addresses, domain suffixes beginning with a dot (for example\n\".example.com\"), wildcard domain suffixes (for example \"*.example.com\"),\nor IPv4/IPv6 networks in CIDR notation (for example \"192.168.0.0/16\" or\n\"fc00::/7\").\n\nCIDR rules are matched only against literal IP addresses in URLs. Host\nnames are not resolved while evaluating bypass rules, avoiding DNS lookups\nsolely for proxy selection. Leave empty to proxy all URL/RSS requests.",
+    "description": "Description for the option UrlProxyBypass DO NOT translate technical values enclosed in quotes."
+  },
   "config_desc_remotetimeout": {
     "message": "Timeout for incoming connections.\n\nSet timeout for connections from clients (web-browsers and API clients).",
     "description": "Description for the option RemoteTimeout"

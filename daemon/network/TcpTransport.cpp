@@ -31,6 +31,13 @@ TcpTransport::TcpTransport(Executor executor, Options options)
 {
 }
 
+TcpTransport::TcpTransport(Executor executor, Options options, tcp::socket connectedSocket)
+	: SocketTransport<tcp::socket>(executor, std::move(options), std::move(connectedSocket))
+	, m_connectStarted{true}
+{
+	m_state.store(m_stream.is_open() ? State::Connected : State::Disconnected, std::memory_order_release);
+}
+
 Awaitable<Result<void>> TcpTransport::Connect(tcp::endpoint endpoint)
 {
 	if (m_canceled.load(std::memory_order_acquire))

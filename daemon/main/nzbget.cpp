@@ -281,6 +281,24 @@ NZBGet::~NZBGet()
 namespace
 {
 
+network::http::HttpOptions MakeHttpOptions(const Options& options)
+{
+	network::http::HttpOptions httpOptions;
+	const int urlTimeout = options.GetUrlTimeout();
+	const auto timeout = urlTimeout > 0
+		? std::chrono::milliseconds{std::chrono::seconds{urlTimeout}}
+		: std::chrono::milliseconds::zero();
+	httpOptions.connectTimeout = timeout;
+	httpOptions.readTimeout = timeout;
+	httpOptions.writeTimeout = timeout;
+	httpOptions.proxy.host = options.GetUrlProxyHost() ? options.GetUrlProxyHost() : "";
+	httpOptions.proxy.port = options.GetUrlProxyPort();
+	httpOptions.proxy.username = options.GetUrlProxyUsername() ? options.GetUrlProxyUsername() : "";
+	httpOptions.proxy.password = options.GetUrlProxyPassword() ? options.GetUrlProxyPassword() : "";
+	httpOptions.proxy.bypass = options.GetUrlProxyBypass() ? options.GetUrlProxyBypass() : "";
+	return httpOptions;
+}
+
 network::nntp::NntpComponentConfig MakeNntpConfig(const Options& options, ServerPool& serverPool,
 												  disk::DiskComponent& disk)
 {
@@ -405,7 +423,8 @@ void NZBGet::Init(bool reload, AsyncRuntime& runtime)
 	m_networkPool = std::make_unique<async::ExecutorPool>(threads.network);
 	network::NetworkComponent& networkComponent = runtime.AddComponent<network::NetworkComponent>(
 		network::NetworkComponent::Config{.certStore = m_options->GetCertStorePath(),
-										  .certCheck = m_options->GetCertCheck()},
+										  .certCheck = m_options->GetCertCheck(),
+										  .http = MakeHttpOptions(*m_options)},
 		m_networkPool->Next());
 	auto certStore = networkComponent.GetCertStore();
 	if (!certStore && m_options->GetCertCheck())
