@@ -140,4 +140,48 @@ BOOST_AUTO_TEST_CASE(ArchiveSubdirEscapeTest)
 	RunArchiveTest(archivePath, nzbDir);
 }
 
+BOOST_AUTO_TEST_CASE(ArchivesWithTheSameNzbNameTest)
+{
+	if (!Util::ResolvePathFromEnv("7z"))
+	{
+		BOOST_TEST_MESSAGE("7z not available - skipping test");
+		BOOST_CHECK(true);
+		return;
+	}
+
+	fs::error_code ec;
+	const fs::path baseDir = fs::temp_directory_path(ec) / fs::make_unique_filename();
+	const fs::path nzbDir = baseDir / "nzbdir";
+	fs::create_directories(nzbDir, ec);
+	BOOST_REQUIRE_MESSAGE(!ec, "Failed to create subdirectories");
+
+	const Incoming::ArchiveProcessor processor(Incoming::Config{
+		baseDir / "unpack", baseDir / "_processed", baseDir / "_broken", Options::ENzbDirArchiveAction::Delete});
+
+	// The NZB of the first archive is still in the folder when the second archive is processed.
+	for (const std::string number : {"1", "2"})
+	{
+		{
+			std::ofstream ofs(fs::u8string(baseDir / "test.nzb"));
+			BOOST_REQUIRE(ofs);
+			ofs << number;
+		}
+		const fs::path archivePath = nzbDir / ("archive" + number + ".zip");
+		const std::string cmd = "cd \"" + fs::u8string(baseDir) + "\" && 7z a -tzip \"" + fs::u8string(archivePath) +
+			"\" \"test.nzb\" >/dev/null";
+		BOOST_REQUIRE_MESSAGE(std::system(cmd.c_str()) == 0, "Failed to create archive with 7z");
+
+		const auto result = processor.Process(archivePath, nzbDir);
+		BOOST_REQUIRE(result.has_value());
+		BOOST_REQUIRE_EQUAL(result->size(), 1);
+
+		std::ifstream ifs(fs::u8string(result->at(0)));
+		std::string content;
+		ifs >> content;
+		BOOST_CHECK_EQUAL(content, number);
+	}
+
+	fs::remove_all(baseDir, ec);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
