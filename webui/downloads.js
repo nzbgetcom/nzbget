@@ -690,7 +690,7 @@ var Downloads = (new function($)
 		$CategoryMenu.data('nzbids', editIds);
 		DownloadsUI.updateContextWarning($CategoryMenu, editIds);
 		$('i use', $CategoryMenu).attr('href', Util.iconUrl());
-		$('li[data="' + group.Category + '"] i use', $CategoryMenu).attr('href', Util.iconUrl('done'));
+		$('li', $CategoryMenu).filter(function() { return $(this).attr('data') === group.Category; }).find('i use').attr('href', Util.iconUrl('done'));
 
 		Frontend.showPopupMenu($CategoryMenu, 'left',
 			{ left: $(this).offset().left - 30, top: $(this).offset().top,

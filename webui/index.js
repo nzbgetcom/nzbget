@@ -1233,7 +1233,7 @@ var ConfirmDialog = (new function($)
 		}
 		var helpId = $('#' + id + '_Help').html();
 		$('#ConfirmDialog_Help').attr('href', '#' + helpId);
-		Util.show('#ConfirmDialog_Help', helpId !== null);
+		Util.show('#ConfirmDialog_Help', !!helpId);
 
         if (selCount > 1)
         {

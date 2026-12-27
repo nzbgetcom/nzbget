@@ -535,7 +535,7 @@ var History = (new function($)
 		$CategoryMenu.data('nzbids', editIds);
 		DownloadsUI.updateContextWarning($CategoryMenu, editIds);
 		$('i use', $CategoryMenu).attr('href', Util.iconUrl());
-		$('li[data="' + hist.Category + '"] i use', $CategoryMenu).attr('href', Util.iconUrl('done'));
+		$('li', $CategoryMenu).filter(function() { return $(this).attr('data') === hist.Category; }).find('i use').attr('href', Util.iconUrl('done'));
 
 		Frontend.showPopupMenu($CategoryMenu, 'bottom-left',
 			{ left: $(this).offset().left - 30, top: $(this).offset().top,
