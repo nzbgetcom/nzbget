@@ -58,6 +58,7 @@ namespace ExtensionLoader
 		GetSelectOptions(const std::vector<std::string>& opts, bool isDashDelim);
 		ManifestFile::SelectOption GetSelectOpt(const std::string& val, bool canBeNum);
 		void RemoveTailAndTrim(std::string& str, const char* tail);
+		std::string TextAfter(const std::string& line, size_t signatureLen);
 		void BuildDisplayName(Extension::Script& script);
 		std::pair<std::vector<std::string>, std::string>
 		ExtractElements(const std::string& str);

@@ -98,8 +98,7 @@ namespace ExtensionLoader
 				// if TASK TIME, e.g. ### TASK TIME: *;*:00;*:30	###
 				if (!strncmp(line.c_str(), TASK_TIME_SIGNATURE, TASK_TIME_SIGNATURE_LEN))
 				{
-					taskTime = line.substr(TASK_TIME_SIGNATURE_LEN + 1);
-					RemoveTailAndTrim(taskTime, "###");
+					taskTime = TextAfter(line, TASK_TIME_SIGNATURE_LEN);
 					continue;
 				}
 
@@ -118,8 +117,7 @@ namespace ExtensionLoader
 				// if QUEUE EVENTS, e.g. ### QUEUE EVENTS: NZB_ADDED, NZB_DOWNLOADED	###
 				if (!strncmp(line.c_str(), QUEUE_EVENTS_SIGNATURE, QUEUE_EVENTS_SIGNATURE_LEN))
 				{
-					queueEvents = line.substr(QUEUE_EVENTS_SIGNATURE_LEN + 1);
-					RemoveTailAndTrim(queueEvents, "###");
+					queueEvents = TextAfter(line, QUEUE_EVENTS_SIGNATURE_LEN);
 					continue;
 				}
 
@@ -196,6 +194,14 @@ namespace ExtensionLoader
 			Util::TrimRight(str);
 		}
 
+		// The line can end directly after the signature.
+		std::string TextAfter(const std::string& line, size_t signatureLen)
+		{
+			std::string text = line.substr(std::min(signatureLen + 1, line.size()));
+			RemoveTailAndTrim(text, "###");
+			return text;
+		}
+
 		void BuildDisplayName(Extension::Script& script)
 		{
 			BString<1024> shortName = script.GetName();
@@ -230,8 +236,7 @@ namespace ExtensionLoader
 
 				if (!strncmp(line.c_str(), DEFINITION_SIGNATURE, DEFINITION_SIGNATURE_LEN))
 				{
-					currSectionName = line.substr(DEFINITION_SIGNATURE_LEN + 1);
-					RemoveTailAndTrim(currSectionName, "###");
+					currSectionName = TextAfter(line, DEFINITION_SIGNATURE_LEN);
 					continue;
 				}
 
