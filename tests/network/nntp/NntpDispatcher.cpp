@@ -386,6 +386,24 @@ BOOST_AUTO_TEST_CASE(NntpDispatcher_PauseAndTempPauseHoldArticlesUnlessForced)
 	BOOST_CHECK(dispatcher.Acquire(extra, NOW).step == Step::Leased);
 }
 
+BOOST_AUTO_TEST_CASE(NntpDispatcher_NewGenerationKeepsFinishedArticles)
+{
+	NntpDispatcher dispatcher(RETRY_INTERVAL, 1);
+	dispatcher.SetServers({Server(1, 0, 1)});
+	ArticleTask task = dispatcher.Begin(NOW, 0, false, false);
+	const Acquired lease = dispatcher.Acquire(task, NOW);
+
+	// The article was loading when the servers changed. It is complete, so it is not loaded again.
+	dispatcher.SetServers({Server(1, 0, 1, false, 30)});
+	BOOST_CHECK(ReleaseTask(dispatcher, task, lease, Outcome::Finished, NOW) == Step::Finished);
+
+	// Also if its server does not exist anymore
+	ArticleTask other = dispatcher.Begin(NOW, 0, false, false);
+	const Acquired otherLease = dispatcher.Acquire(other, NOW);
+	dispatcher.SetServers({Server(2, 0, 1)});
+	BOOST_CHECK(ReleaseTask(dispatcher, other, otherLease, Outcome::Finished, NOW) == Step::Finished);
+}
+
 BOOST_AUTO_TEST_CASE(NntpDispatcher_NewGenerationRestartsOldArticles)
 {
 	NntpDispatcher dispatcher(RETRY_INTERVAL, 1);
@@ -395,7 +413,7 @@ BOOST_AUTO_TEST_CASE(NntpDispatcher_NewGenerationRestartsOldArticles)
 
 	// A changed retention is a changed routing: the old article starts over.
 	dispatcher.SetServers({Server(1, 0, 1, false, 30)});
-	BOOST_CHECK(ReleaseTask(dispatcher, oldTask, lease, Outcome::Finished, NOW) == Step::Retry);
+	BOOST_CHECK(ReleaseTask(dispatcher, oldTask, lease, Outcome::Failed, NOW) == Step::Retry);
 	// The old task starts over on the new list and takes the connection its release returned.
 	BOOST_CHECK(dispatcher.Acquire(oldTask, NOW).step == Step::Leased);
 	// The single connection is now held by oldTask, so a new task waits for it.

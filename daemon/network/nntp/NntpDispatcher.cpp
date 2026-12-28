@@ -278,16 +278,18 @@ void NntpDispatcher::DialAbandoned(int serverId) { m_gate.DialAbandoned(serverId
 
 Step NntpDispatcher::Settle(ArticleTask& task, int serverId, Outcome outcome, int64_t now)
 {
+	// The data is there, so it does not matter if the server list has changed in the meantime. Otherwise all articles that
+	// were loading at that moment would be loaded a second time.
+	if (outcome == Outcome::Finished)
+	{
+		return Step::Finished;
+	}
 	ServerView* server = Find(serverId);
 	if (task.generation != m_generation || !server)
 	{
 		return Step::Retry;
 	}
 
-	if (outcome == Outcome::Finished)
-	{
-		return Step::Finished;
-	}
 	if (!Admitted(task))
 	{
 		return Step::Retry;
