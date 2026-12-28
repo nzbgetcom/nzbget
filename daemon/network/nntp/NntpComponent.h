@@ -88,6 +88,11 @@ struct NntpComponentConfig
 std::optional<std::chrono::milliseconds> EarliestWake(std::optional<std::chrono::milliseconds> a,
 													   std::optional<std::chrono::milliseconds> b);
 
+/// The dispatcher only knows the monotonic clock, whose zero is e.g. the start of the computer. The date of a file is a
+/// calendar time, so it is moved by the difference of both clocks: the age of the file stays the same. Without that no
+/// file is ever older than the retention of a server. A file without a date counts as new.
+int64_t FileTimeOnSteadyClock(int64_t fileTime, int64_t calendarNow, int64_t steadyNow) noexcept;
+
 /// Owns the NNTP side of the daemon: the submit queue, the connections to the configured servers
 /// and the server checks. Stop() cancels running work, waits for it and reports queued jobs as Canceled.
 class NntpComponent final : public async::Component, public ArticleService, private AttemptHost
