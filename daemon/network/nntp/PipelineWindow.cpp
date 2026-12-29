@@ -25,67 +25,109 @@
 namespace network::nntp
 {
 
-namespace
+size_t PipelineWindow::ComputeTarget() const noexcept
 {
-
-// Jitter below this is not queuing: a fast link must not halve its depth over a few milliseconds.
-constexpr std::chrono::milliseconds QUEUE_SLACK{10};
-
-} // namespace
-
-size_t TailPipelineDepth(size_t target, size_t queued, size_t connections) noexcept
-{
-	const size_t count = std::max<size_t>(1, connections);
-	const size_t share = queued / count + (queued % count != 0 ? 1 : 0);
-	return std::min(target, std::max<size_t>(1, share));
-}
-
-PipelineWindow::PipelineWindow(size_t minWindow, size_t maxWindow) noexcept
-	: m_minWindow(std::max<size_t>(minWindow, 1)),
-	  m_maxWindow(std::max(m_minWindow, maxWindow)),
-	  m_window(m_minWindow),
-	  m_depth(m_minWindow)
-{
-}
-
-void PipelineWindow::Follow(size_t depth) noexcept
-{
-	m_window = m_pinned ? size_t{1} : std::clamp(depth, size_t{1}, m_maxWindow);
-}
-
-void PipelineWindow::RecordBody(std::chrono::milliseconds latency) noexcept
-{
-	if (!m_baseline || latency < *m_baseline)
+	if (m_bodyUs == 0)
 	{
-		m_baseline = latency;
+		return m_minWindow;
 	}
-	const std::chrono::milliseconds base = *m_baseline;
-	const std::chrono::milliseconds flatLimit = base + std::max(base / 4, QUEUE_SLACK);
-	const std::chrono::milliseconds queuedLimit = std::max(base * 2, base + QUEUE_SLACK);
-	if (latency > queuedLimit)
+	const size_t limit = m_limit;
+	const uint64_t num = IDLE_SCALE_NUM * m_roundUs;
+	const uint64_t den = IDLE_SCALE_DEN * m_bodyUs;
+	const uint64_t wanted = (num + den - 1) / den;
+	return std::clamp(static_cast<size_t>(std::min(wanted, static_cast<uint64_t>(limit))), m_minWindow, limit);
+}
+
+size_t PipelineWindow::Target() const noexcept
+{
+	return ComputeTarget();
+}
+
+void PipelineWindow::SetLimit(PipelineCap cap) noexcept
+{
+	const size_t limit = std::clamp(cap.value, m_minWindow, m_maxWindow);
+	m_limit = limit;
+	m_window = std::min<size_t>(m_window, limit);
+	m_depth = std::min<size_t>(m_depth, limit);
+}
+
+void PipelineWindow::Follow(PipelineDepth depth) noexcept
+{
+	const size_t limit = m_limit;
+	m_window = m_pinned ? size_t{1} : std::clamp(depth.value, size_t{1}, limit);
+}
+
+void PipelineWindow::RecordBody(std::chrono::milliseconds round, std::chrono::milliseconds body,
+								std::chrono::milliseconds ahead) noexcept
+{
+	const uint64_t bodyUs = std::max<uint64_t>(1000, static_cast<uint64_t>(body.count()) * 1000);
+	const bool warming = m_bodySamples < BODY_WARMUP_SAMPLES;
+	if (warming)
 	{
-		m_depth = std::max(m_minWindow, m_depth / 2);
+		m_bodyUs = (m_bodyUs * static_cast<uint64_t>(m_bodySamples) + bodyUs) / static_cast<uint64_t>(m_bodySamples + 1);
+		++m_bodySamples;
+	}
+	else
+	{
+		// Signed delta: a body faster than the average must move the average down, not wrap it.
+		const int64_t delta = static_cast<int64_t>(bodyUs) - static_cast<int64_t>(m_bodyUs);
+		m_bodyUs = static_cast<uint64_t>(static_cast<int64_t>(m_bodyUs) + delta / static_cast<int64_t>(BODY_TIME_DIV));
+	}
+	const uint64_t roundUs = static_cast<uint64_t>(round.count()) * 1000;
+	const uint64_t aheadUs = static_cast<uint64_t>(ahead.count()) * 1000;
+	m_roundUs = std::max(m_bodyUs, roundUs > aheadUs ? roundUs - aheadUs : uint64_t{0});
+
+	// A clamp below the depth holds it: the samples are valid, but the depth that produced them is not ours.
+	const size_t window = m_window;
+	const size_t depth = m_depth;
+	if (m_pinned || window < depth)
+	{
+		if (window != m_cachedAtWindow)
+		{
+			m_cachedTarget = 0;
+		}
 		return;
 	}
-	// A clamped window says nothing about the depth the server would take: only a full window grows it.
-	if (latency <= flatLimit && !m_pinned && m_window >= m_depth)
-	{
-		m_depth = std::min(m_depth + 1, m_maxWindow);
-	}
-}
 
-void PipelineWindow::RecordLoss() noexcept
-{
-	m_depth = std::max(m_minWindow, m_depth / 2);
+	const bool targetChanged = warming || (m_roundUs != m_lastTargetRound) || (m_bodyUs != m_lastTargetBody);
+	if (targetChanged || m_cachedTarget == 0)
+	{
+		m_cachedTarget = ComputeTarget();
+		m_lastTargetRound = m_roundUs;
+		m_lastTargetBody = m_bodyUs;
+		m_cachedAtWindow = window;
+	}
+	const size_t target = m_cachedTarget;
+
+	// No growth until a real body has landed: body 1's Target() is the sentinel floor, not evidence.
+	if (target > depth && m_bodySamples > 0)
+	{
+		m_depth = std::min(target, warming ? depth * GROWTH_FACTOR : depth + 1);
+	}
+	else if (target < depth)
+	{
+		m_depth = target;
+	}
 }
 
 void PipelineWindow::SetPinned(bool pinned) noexcept { m_pinned = pinned; }
 
 void PipelineWindow::Restart() noexcept
 {
-	m_depth = m_minWindow;
+	m_depth = std::min(m_minWindow, MIN_PIPELINE_DEPTH);
 	m_window = m_pinned ? size_t{1} : m_minWindow;
-	m_baseline.reset();
+	InvalidatePath();
+}
+
+void PipelineWindow::InvalidatePath() noexcept
+{
+	m_roundUs = 0;
+	m_bodyUs = 0;
+	m_bodySamples = 0;
+	m_cachedTarget = 0;
+	m_cachedAtWindow = 0;
+	m_lastTargetRound = 0;
+	m_lastTargetBody = 0;
 }
 
 } // namespace network::nntp

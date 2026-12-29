@@ -54,7 +54,6 @@ struct ArticleResult
 	std::vector<int> triedServers;
 	// Every attempt of this submission, in order.
 	std::vector<ServerAttempt> attempts{};
-	int64_t wireBytes{0}; // bytes received for the article over all its attempts
 };
 
 // A reserved Push relies on this: moving a result must not allocate.

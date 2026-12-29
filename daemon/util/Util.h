@@ -369,10 +369,40 @@ public:
 	static time_t ParseRfc822DateTime(const char* dateTimeStr);
 
 	/*
-	* Parses an HTTP Content-Length value; spaces and tabs before the number are skipped.
-	* Values above maxValue, including out-of-range ones, return maxValue + 1; negative and non-numeric values return 0.
+	* Parses an HTTP Content-Length value; leading and trailing spaces and tabs are ignored.
+	* Returns nullopt unless the remaining value is a non-empty decimal number fitting int64_t.
 	*/
-	static int64_t ParseContentLength(std::string_view value, int64_t maxValue);
+	static std::optional<int64_t> ParseContentLength(std::string_view value);
+
+	/*
+	* Returns true for a single browser-extension origin (scheme://id) such as
+	* chrome-extension://<id>, moz-extension://<id> or safari-web-extension://<id>.
+	*/
+	static bool IsExtensionOrigin(std::string_view origin);
+
+	/*
+	* Returns true for a single serialized origin: lowercase scheme, "://" and
+	* an authority without path, query, userinfo or whitespace.
+	*/
+	static bool IsValidOrigin(std::string_view origin);
+
+	/*
+	* Returns true for a comma-separated list of HTTP header names.
+	*/
+	static bool IsValidHeaderList(std::string_view headers);
+
+	/*
+	* Decides whether an RPC POST body may be accepted for the given content type and origin.
+	* Requests without an Origin header (non-browser clients) and browser-extension origins are always
+	* accepted. Form encodings, text/plain and a missing Content-Type are refused for other origins: browsers
+	* send such POSTs without a CORS preflight.
+	*/
+	static bool IsRpcPostAllowed(std::string_view contentType, std::string_view origin);
+
+	/*
+	* Returns true when ControlIP only accepts local clients: loopback, localhost or a Unix socket path.
+	*/
+	static bool IsLocalControlIp(std::string_view ip);
 };
 
 class URL

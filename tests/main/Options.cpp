@@ -121,6 +121,17 @@ BOOST_AUTO_TEST_CASE(PassingCommandLineOptions)
 	BOOST_TEST(strcmp(options.GetControlUsername(), "my-user-name-2") == 0);
 }
 
+// Very old configuration files have them. The message about it names other options and must not crash.
+BOOST_AUTO_TEST_CASE(ObsoleteScriptOptionsAreIgnored)
+{
+	for (const char* option : { "PostProcess=old.sh", "NZBProcess=old.sh", "NZBAddedProcess=old.sh", "RetryOnCrcError=yes" })
+	{
+		Options::CmdOptList cmdOpts;
+		cmdOpts.push_back(option);
+		BOOST_CHECK_NO_THROW(Options(&cmdOpts, nullptr));
+	}
+}
+
 BOOST_AUTO_TEST_CASE(ServerModeIsParsedPerServerAndDefaultsToAuto)
 {
 	Options::CmdOptList cmdOpts;

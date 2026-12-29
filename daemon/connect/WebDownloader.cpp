@@ -462,10 +462,13 @@ WebDownloader::EStatus WebDownloader::CheckResponse(const char* response)
 
 void WebDownloader::ProcessHeader(const char* line)
 {
-	if (!strncasecmp(line, "Content-Length: ", 16))
+	if (!strncasecmp(line, "Content-Length:", 15))
 	{
-		m_contentLen = WebUtil::ParseContentLength(line + 16, std::numeric_limits<int64>::max() - 1);
-		m_confirmedLength = true;
+		if (const auto contentLen = WebUtil::ParseContentLength(line + 15))
+		{
+			m_contentLen = *contentLen;
+			m_confirmedLength = true;
+		}
 	}
 	else if (!strncasecmp(line, "Content-Encoding: gzip", 22))
 	{

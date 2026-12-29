@@ -124,7 +124,7 @@ std::string SessionOutcome::Describe(std::string_view name, std::string_view hos
 }
 
 Awaitable<OpenedSession> OpenSession(Connector& connector, std::string_view username, std::string_view password,
-									 std::chrono::milliseconds budget)
+									 std::chrono::milliseconds budget, const std::function<void(size_t)>& onReceived)
 {
 	OpenedSession opened;
 
@@ -164,6 +164,7 @@ Awaitable<OpenedSession> OpenSession(Connector& connector, std::string_view user
 	const auto expiredAs = [&expired](Error error) { return *expired ? Error::Timeout : error; };
 
 	auto client = std::make_unique<NntpClient>(std::move(connection.value()));
+	client->SetReceivedListener(onReceived);
 	auto greeting = co_await client->ReadReply();
 	if (greeting.has_error())
 	{

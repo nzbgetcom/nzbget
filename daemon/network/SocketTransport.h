@@ -32,7 +32,6 @@
 
 #include <boost/asio/post.hpp>
 #include <boost/asio/this_coro.hpp>
-#include <boost/version.hpp>
 #include <openssl/ssl.h>
 
 #include "Transport.h"
@@ -130,13 +129,7 @@ protected:
 		{
 			throw std::invalid_argument("TLS context is required");
 		}
-#if BOOST_VERSION >= 109200
-		// Per-stream TLS input buffer; the size argument exists only since Boost 1.92.
-		constexpr size_t SSL_INPUT_BUFFER_SIZE = size_t{256} * 1024;
-		return Stream(std::move(socket), *sslCtx, SSL_INPUT_BUFFER_SIZE);
-#else
 		return Stream(std::move(socket), *sslCtx);
-#endif
 	}
 
 	SocketTransport(const SocketTransport&) = delete;

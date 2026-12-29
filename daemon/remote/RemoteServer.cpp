@@ -242,8 +242,15 @@ bool RequestProcessor::ServWebRequest(const char* signature)
 {
 	// HTTP request received
 	char buffer[1024];
-	if (!m_connection->ReadLine(buffer, sizeof(buffer), nullptr))
+	int lineLength = 0;
+	if (!m_connection->ReadLine(buffer, static_cast<int>(sizeof(buffer)), &lineLength))
 	{
+		return false;
+	}
+	if (buffer[lineLength - 1] != '\n')
+	{
+		// The rest of a line that did not fit must not be read as a header.
+		warn("Invalid-request: request line too long");
 		return false;
 	}
 
@@ -280,7 +287,6 @@ bool RequestProcessor::ServWebRequest(const char* signature)
 	if (processor.HasUnreadBody())
 	{
 		processor.DiscardUnreadBody();
-		return false;
 	}
 
 	return processor.GetKeepAlive();

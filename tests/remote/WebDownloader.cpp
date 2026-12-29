@@ -17,25 +17,38 @@
  *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#ifndef NETWORK_STEADY_CLOCK_H
-#define NETWORK_STEADY_CLOCK_H
 
-#include <chrono>
-#include <cstdint>
+#include "nzbget.h"
 
-namespace network
+#include <boost/test/unit_test.hpp>
+
+#include "WebDownloader.h"
+
+BOOST_AUTO_TEST_SUITE(RemoteTest)
+
+namespace
 {
 
-/// Monotonic milliseconds: session spacing must not be released or held by a wall-clock step.
-inline int64_t SteadyNowMs()
+class WebDownloaderHeaderTester final : public WebDownloader
 {
-	return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
-		.count();
-}
-
-/// Monotonic seconds for dial gates and retry timing. The epoch is arbitrary, so nothing persists it.
-inline int64_t SteadyNowSeconds() { return SteadyNowMs() / 1000; }
+public:
+	void ParseHeader(const char* line) { ProcessHeader(line); }
+};
 
 }
 
-#endif // NETWORK_STEADY_CLOCK_H
+BOOST_AUTO_TEST_CASE(DownloaderContentLength)
+{
+	WebDownloaderHeaderTester downloader;
+	downloader.ParseHeader("Content-Length:5");
+	BOOST_CHECK(downloader.GetConfirmedLength());
+}
+
+BOOST_AUTO_TEST_CASE(DownloaderMalformedLength)
+{
+	WebDownloaderHeaderTester downloader;
+	downloader.ParseHeader("Content-Length: abc");
+	BOOST_CHECK(!downloader.GetConfirmedLength());
+}
+
+BOOST_AUTO_TEST_SUITE_END()
