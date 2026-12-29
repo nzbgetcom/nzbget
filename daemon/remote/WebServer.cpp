@@ -43,6 +43,7 @@ static const char* ERR_HTTP_SERVICE_UNAVAILABLE = "503 Service Unavailable";
 
 static const int MAX_UNCOMPRESSED_SIZE = 500;
 static constexpr int MAX_REQUEST_BODY_SIZE = 64 * 1024 * 1024;
+static constexpr size_t MAX_COOKIE_SIZE = 64 * 1024;
 static constexpr std::string_view CONTENT_LENGTH_HEADER = "Content-Length";
 static constexpr std::string_view TRANSFER_ENCODING_HEADER = "Transfer-Encoding";
 char WebProcessor::m_serverAuthToken[3][TOKEN_SIZE];
@@ -242,7 +243,9 @@ void WebProcessor::ParseHeaders()
 			incomplete = p[lineLen - 1] != '\n';
 			continue;
 		}
-		if (p[lineLen - 1] != '\n')
+		// A cookie line can be longer than the buffer, it is read to its end below.
+		bool complete = p[lineLen - 1] == '\n';
+		if (!complete && strncasecmp(p, "Cookie: ", 8))
 		{
 			// A truncated header line can hide the real Content-Length.
 			incomplete = true;
@@ -252,6 +255,7 @@ void WebProcessor::ParseHeaders()
 		if (memchr(p, '\0', static_cast<size_t>(lineLen)) != nullptr)
 		{
 			// Embedded NUL makes a header ambiguous between parsers.
+			incomplete = !complete;
 			unclearLen = true;
 			continue;
 		}
@@ -315,8 +319,18 @@ void WebProcessor::ParseHeaders()
 		}
 		else if (!strncasecmp(p, "Cookie: ", 8))
 		{
-			// Kept whole: browsers may send several Auth-Token cookies for stale paths.
+			// Kept whole: browsers may send several Auth-Token cookies for stale paths. They also send the cookies of all
+			// other services on the same address, whatever their port is.
 			m_cookieHeader = p + 8;
+			while (!complete && m_connection->ReadLine(buffer, static_cast<int>(sizeof(buffer)), &lineLen))
+			{
+				complete = buffer[lineLen - 1] == '\n';
+				if (m_cookieHeader.size() < MAX_COOKIE_SIZE)
+				{
+					m_cookieHeader += buffer;
+				}
+			}
+			m_cookieHeader.erase(std::min(m_cookieHeader.find_first_of("\r\n"), m_cookieHeader.size()));
 		}
 		else if (!strncasecmp(p, "X-Forwarded-For: ", 17))
 		{

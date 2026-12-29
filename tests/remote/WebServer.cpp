@@ -132,6 +132,21 @@ BOOST_AUTO_TEST_CASE(OverlongHeader)
 	BOOST_CHECK(!result.hasUnreadBody);
 }
 
+BOOST_AUTO_TEST_CASE(LongCookies)
+{
+	// Each length, so that the end of the internal buffer is at each place of the line once.
+	for (size_t size = 900; size < 1100; ++size)
+	{
+		const std::string request = std::format(
+			"Connection: keep-alive\r\nCookie: other={}; last=1\r\nContent-Length: 48\r\n\r\n{}",
+			std::string(size, 'a'), BODY);
+		const WebRequestResult result = RunWebRequest(request);
+
+		BOOST_CHECK(result.keepAlive);
+		BOOST_CHECK(result.hasUnreadBody);
+	}
+}
+
 BOOST_AUTO_TEST_CASE(NulHeader)
 {
 	const std::string request =
