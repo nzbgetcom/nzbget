@@ -1862,15 +1862,28 @@ void WebUtil::DecodeName(std::string_view in, std::string& out)
 	Latin1ToUtf8(in, out);
 }
 
-int64_t WebUtil::ParseContentLength(std::string_view value, int64_t maxValue)
+std::optional<int64_t> WebUtil::ParseContentLength(std::string_view value)
 {
-	value.remove_prefix(std::min(value.find_first_not_of(" \t"), value.size()));
-	int64_t length = 0;
-	if (std::from_chars(value.data(), value.data() + value.size(), length).ec == std::errc::result_out_of_range)
+	const size_t first = value.find_first_not_of(" \t");
+	if (first == std::string_view::npos)
 	{
-		return maxValue + 1;
+		return std::nullopt;
 	}
-	return std::clamp(length, int64_t{0}, maxValue + 1);
+	const size_t last = value.find_last_not_of(" \t");
+	value = value.substr(first, last - first + 1);
+
+	if (!std::ranges::all_of(value, [](char c) { return c >= '0' && c <= '9'; }))
+	{
+		return std::nullopt;
+	}
+
+	int64_t length = 0;
+	const auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), length);
+	if (ec != std::errc{})
+	{
+		return std::nullopt;
+	}
+	return length;
 }
 
 namespace

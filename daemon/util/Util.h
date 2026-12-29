@@ -388,10 +388,10 @@ public:
 	static time_t ParseRfc822DateTime(const char* dateTimeStr);
 
 	/*
-	* Parses an HTTP Content-Length value; spaces and tabs before the number are skipped.
-	* Values above maxValue, including out-of-range ones, return maxValue + 1; negative and non-numeric values return 0.
+	* Parses an HTTP Content-Length value; leading and trailing spaces and tabs are ignored.
+	* Returns nullopt unless the remaining value is a non-empty decimal number fitting int64_t.
 	*/
-	static int64_t ParseContentLength(std::string_view value, int64_t maxValue);
+	static std::optional<int64_t> ParseContentLength(std::string_view value);
 
 	/*
 	* Returns true for a single browser-extension origin (scheme://id) such as

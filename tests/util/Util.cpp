@@ -156,17 +156,34 @@ BOOST_AUTO_TEST_CASE(RegExTest)
 
 BOOST_AUTO_TEST_CASE(ParseContentLengthTest)
 {
-	constexpr long long MAX = 1000;
-	BOOST_CHECK_EQUAL(WebUtil::ParseContentLength("5", MAX), 5);
-	BOOST_CHECK_EQUAL(WebUtil::ParseContentLength(" \t5", MAX), 5);
-	BOOST_CHECK_EQUAL(WebUtil::ParseContentLength("1000", MAX), MAX);
-	BOOST_CHECK_EQUAL(WebUtil::ParseContentLength("1001", MAX), MAX + 1);
-	BOOST_CHECK_EQUAL(WebUtil::ParseContentLength("2147483647", MAX), MAX + 1);
-	BOOST_CHECK_EQUAL(WebUtil::ParseContentLength("99999999999999999999999", MAX), MAX + 1);
-	BOOST_CHECK_EQUAL(WebUtil::ParseContentLength("-5", MAX), 0);
-	BOOST_CHECK_EQUAL(WebUtil::ParseContentLength("-99999999999999999999999", MAX), MAX + 1);
-	BOOST_CHECK_EQUAL(WebUtil::ParseContentLength("abc", MAX), 0);
-	BOOST_CHECK_EQUAL(WebUtil::ParseContentLength("", MAX), 0);
+	auto checkValue = [](std::string_view input, int64_t expected)
+	{
+		const auto parsed = WebUtil::ParseContentLength(input);
+		BOOST_REQUIRE(parsed.has_value());
+		BOOST_CHECK_EQUAL(*parsed, expected);
+	};
+	auto checkInvalid = [](std::string_view input)
+	{
+		BOOST_CHECK(!WebUtil::ParseContentLength(input).has_value());
+	};
+
+	checkValue("0", 0);
+	checkValue("5", 5);
+	checkValue(" \t5", 5);
+	checkValue("5 \t", 5);
+	checkValue(" \t5 \t", 5);
+	checkValue("2147483647", 2147483647);
+	checkValue("9223372036854775807", std::numeric_limits<int64_t>::max());
+	checkInvalid("-5");
+	checkInvalid("-99999999999999999999999");
+	checkInvalid("9223372036854775808");
+	checkInvalid("99999999999999999999999");
+	checkInvalid("abc");
+	checkInvalid("");
+	checkInvalid(" \t");
+	checkInvalid("5x");
+	checkInvalid("+5");
+	checkInvalid("5 5");
 }
 
 BOOST_AUTO_TEST_CASE(IsExtensionOriginTest)
