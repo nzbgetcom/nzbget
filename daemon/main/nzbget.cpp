@@ -296,10 +296,9 @@ network::nntp::NntpComponentConfig MakeNntpConfig(const Options& options, Server
 	config.crcCheck = options.GetCrcCheck();
 	config.rawArticle = options.GetRawArticle();
 	// Non-capturing: the component calls it on the network executor, where g_StatMeter is set.
-	config.onBodyBytes = [](size_t bytes) { g_StatMeter->AddSpeedReading(static_cast<int>(bytes)); };
-	// Volumes and quotas count every byte a server sent.
-	config.onServerBytes = [](int serverId, size_t bytes)
+	config.onReceivedBytes = [](int serverId, size_t bytes)
 	{
+		g_StatMeter->AddSpeedReading(static_cast<int>(bytes));
 		ServerVolume::Stats stats;
 		stats.bytes = static_cast<uint32>(bytes);
 		stats.articles = {};
@@ -421,6 +420,13 @@ void NZBGet::Init(bool reload, AsyncRuntime& runtime)
 	m_articleCache = std::make_unique<ArticleCache>(diskComponent.Files());
 	g_ArticleCache = m_articleCache.get();
 	m_serverPool->NormalizeLevels();
+
+	if (!m_commandLineParser->GetRemoteClientMode())
+	{
+		// before the queue component is created: its executor runs right away and asks for the used quota
+		m_statMeter->Init();
+	}
+
 	m_controlPool = std::make_unique<async::ExecutorPool>(1);
 	network::nntp::NntpComponent& nntpComponent = runtime.AddComponent<network::nntp::NntpComponent>(
 		*m_networkPool, std::make_unique<network::nntp::DialConnectorFactory>(networkComponent.GetTlsContexts(), networkComponent.GetDnsCache(),
@@ -445,11 +451,6 @@ void NZBGet::Init(bool reload, AsyncRuntime& runtime)
 		detail("%s", line.c_str());
 	}
 #endif
-
-	if (!m_commandLineParser->GetRemoteClientMode())
-	{
-		m_statMeter->Init();
-	}
 
 	InstallErrorHandler();
 }

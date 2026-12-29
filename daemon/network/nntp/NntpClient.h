@@ -20,11 +20,13 @@
 #ifndef NETWORK_NNTP_CLIENT_H
 #define NETWORK_NNTP_CLIENT_H
 
+#include <functional>
 #include <initializer_list>
 #include <memory>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "Transport.h"
 #include "ReadBuffer.h"
@@ -71,14 +73,15 @@ public:
 	Awaitable<Result<void>> SendBodyBatch(std::span<const std::string_view> messageIds,
 										  BodyCommand command = BodyCommand::Body);
 	/// Reads the status of the next pipelined response, which must echo @p expectedMessageId. Opens the body.
-	Awaitable<Result<void>> ReadBodyStatus(std::string_view expectedMessageId,
-										   BodyCommand command = BodyCommand::Body);
+	Awaitable<Result<void>> ReadBodyStatus(std::string_view expectedMessageId, BodyCommand command = BodyCommand::Body);
 	/// The answer that made the last ReadBodyStatus fail; empty when that failure carried no answer.
 	const ServerReply& LastReply() const noexcept { return m_lastReply; }
 	/// True when the connection was lost before the server sent any byte of the reply being read.
 	bool LostBeforeReply(Error error) const noexcept;
 	/// The read buffer the body loop decodes from. Spans from it are valid until the next Fill().
 	ReadBuffer& Buffer() noexcept { return m_buffer; }
+	/// Receives every wire byte read from the server from now on. Runs on the connection executor.
+	void SetReceivedListener(std::function<void(size_t)> listener) noexcept { m_onReceived = std::move(listener); }
 	/// Reads more input into the buffer. ProtocolViolation when the buffer is full; ConnectionLost on EOF.
 	Awaitable<Result<void>> Fill();
 	/// Ends the body. Call only after the decoder has consumed the terminator.
@@ -100,8 +103,10 @@ private:
 
 	Awaitable<Result<StatusLine>> Exchange(std::initializer_list<std::string_view> parts);
 	Awaitable<Result<StatusReply>> ReadStatus();
+	void NotifyReceived(size_t before);
 
 	std::shared_ptr<Transport> m_transport;
+	std::function<void(size_t)> m_onReceived;
 	ReadBuffer m_buffer;
 	std::string m_writeBuffer;
 	ServerReply m_lastReply;

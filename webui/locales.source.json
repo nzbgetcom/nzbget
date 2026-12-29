@@ -3815,7 +3815,7 @@
     "description": "Description for the option Server1.Connections"
   },
   "config_desc_server_mode": {
-    "message": "NNTP command pipelining mode.\n\n Auto       - Sends multiple article requests ahead on each connection,\n              adapting the pipeline depth to the server's response time\n              and transfer rate. If the server rejects pipelining\n              persistently, the server is limited to one request at a time\n              until the configuration is reloaded.\n\n Pipelined  - Uses the same adaptive pipelining behavior as Auto. If the\n              server rejects pipelining persistently, the server is\n              blocked for a short time.\n\n Sequential - Disables pipelining and waits for each response before\n              sending the next command.",
+    "message": "NNTP command pipelining mode.\n\n Auto       - Sends multiple article requests ahead on each connection,\n              adapting the pipeline depth to the server's response time\n              and transfer rate. If the server rejects pipelining\n              persistently, the server is limited to one request at a time.\n\n Pipelined  - Uses the same adaptive pipelining behavior as Auto. If the\n              server rejects pipelining persistently, the server is\n              blocked for a short time.\n\n Sequential - Disables pipelining and waits for each response before\n              sending the next command.",
     "description": "Description for the option Server1.Mode DO NOT translate configuration option values (Auto, Pipelined, Sequential) as they are fixed configuration values."
   },
   "config_desc_server_retention": {

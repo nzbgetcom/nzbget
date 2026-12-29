@@ -260,7 +260,7 @@ BOOST_AUTO_TEST_CASE(SessionOpener_ReportsConnectFailure)
 	asio::io_context ctx;
 	FailingConnector connector;
 
-	auto opened = RunBlocking(ctx, OpenSession(connector, "user", "pass", std::chrono::milliseconds{5000}));
+	auto opened = RunBlocking(ctx, OpenSession(connector, "user", "pass", std::chrono::milliseconds{5000}, {}));
 
 	BOOST_REQUIRE(!opened.Ok());
 	BOOST_CHECK(opened.client == nullptr);

@@ -41,7 +41,6 @@ inline ArticleResult CanceledArticleResult(const Pending& pending, int serverId 
 {
 	ArticleResult result = MakeArticleResult(pending, serverId, CanceledReport());
 	result.attempts = pending.attempts;
-	result.wireBytes = pending.wireBytes;
 	return result;
 }
 

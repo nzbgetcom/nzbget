@@ -39,7 +39,7 @@ namespace
 	constexpr size_t MAX_MOVIE_TITLE_LEN = 15;
 	constexpr size_t MIN_NUMERIC_HASH_LEN = 16;
 	constexpr size_t MIN_INTERIOR_CAPS_COUNT = 2;
-	constexpr size_t MAX_SEARCH_SUBJECT_LEN = 1024; // std::regex cost and stack depth grow with the input
+	constexpr size_t MAX_SEARCH_SUBJECT_LEN = 1024; // bounds the work of the filename search (FindFilename)
 	constexpr size_t MIN_CASE_TRANSITIONS_FOR_HASH = 3;
 	constexpr size_t MIN_ALNUM_ALTERNATIONS_FOR_HASH = 6;
 
@@ -47,17 +47,144 @@ namespace
 	static const std::regex EXCLUDED_MULTIPART_REGEX{ 
 		R"((part\d+\.(rar|par2)$)|(vol\d+\+\d+\.par2$))", std::regex::icase 
 	};
-	// A filename inside free text. Excluding ASCII delimiters instead of using \w keeps UTF-8 names whole,
-	// an extension closed by a quote may be of any length, and a match starts only after a delimiter, which
-	// spares a retry at every byte. An unquoted extension counts only where subjects end a filename.
-	static const std::regex FILENAME_REGEX = []
+	// The filename search below (FindFilename) used to be the std::regex
+	//
+	//   (?:^|[/D])( N+ (?: \[T*\] N* )* \.(?:[A-Za-z0-9]+(?=")|[A-Za-z0-9]{2,4}(?=$|\]|[ -]*(?:yEnc|\())) )
+	//
+	// with D = control characters and !"#$%&*:;<=>?@[\]^`{|}~, N = any byte but '/' and D, T = any byte but D.
+	// libstdc++ runs std::regex as a recursive backtracking matcher that uses stack space for every character
+	// it consumes. Worker threads of the static musl (Linux, Docker/Alpine) builds have a 128 KiB stack, so a
+	// subject of a few hundred characters crashed the whole daemon while an NZB was being added.
+	// The functions below implement the same match with plain loops and no recursion.
+
+	// Ends a filename: control characters and ASCII punctuation that filenames in subjects do not contain.
+	// Bytes of UTF-8 sequences (0x80 and up) are not delimiters, so non-ASCII names stay whole.
+	bool IsFilenameDelimiter(unsigned char ch)
 	{
-		const std::string delimiters = R"([:cntrl:]!"#$%&*:;<=>?@\[\\\]^`{|}~)"; // '/' is allowed inside [tags]
-		const std::string name = "[^/" + delimiters + "]";
-		const std::string tag = "\\[[^" + delimiters + "]*\\]";
-		const std::string extension = R"re(\.(?:[A-Za-z0-9]+(?=")|[A-Za-z0-9]{2,4}(?=$|\]|[ -]*(?:yEnc|\())))re";
-		return std::regex{ "(?:^|[/" + delimiters + "])(" + name + "+(?:" + tag + name + "*)*" + extension + ")" };
-	}();
+		if (ch < 0x20 || ch == 0x7F)
+		{
+			return true;
+		}
+		constexpr std::string_view DELIMITERS = "!\"#$%&*:;<=>?@[\\]^`{|}~";
+		return DELIMITERS.find(static_cast<char>(ch)) != std::string_view::npos;
+	}
+
+	// A character of the name itself ('/' separates path parts, so it is allowed only inside [tags]).
+	bool IsFilenameChar(unsigned char ch) { return ch != '/' && !IsFilenameDelimiter(ch); }
+
+	// A character inside a [tag]; '/' is allowed there, e.g. "[01/20]".
+	bool IsTagChar(unsigned char ch) { return !IsFilenameDelimiter(ch); }
+
+	// Extensions use ASCII letters and digits only, whatever the locale says.
+	bool IsExtensionChar(unsigned char ch)
+	{
+		return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9');
+	}
+
+	// Checks for an extension at subject[dot] == '.' and returns where it ends, or npos if there is none.
+	// Two forms are accepted, the first one is tried first (as the alternation in the regex did):
+	//  1. any number of extension characters closed by a quote: Name.longextension"
+	//  2. 2 to 4 extension characters at the end of the subject, before ']', or before optional spaces and
+	//     dashes followed by "yEnc" or '(' - the places where subjects end a filename. The longest of
+	//     4, 3 and 2 characters that fits is taken.
+	size_t MatchExtension(std::string_view subject, size_t dot)
+	{
+		size_t runEnd = dot + 1;
+		while (runEnd < subject.size() && IsExtensionChar(subject[runEnd]))
+		{
+			++runEnd;
+		}
+		const size_t runLen = runEnd - dot - 1;
+
+		// Form 1: only the whole run can be followed by the quote, a shorter part is followed by another
+		// extension character.
+		if (runLen >= 1 && runEnd < subject.size() && subject[runEnd] == '"')
+		{
+			return runEnd;
+		}
+
+		// Form 2
+		for (size_t len = std::min<size_t>(runLen, 4); len >= 2; --len)
+		{
+			const size_t end = dot + 1 + len;
+			if (end == subject.size() || subject[end] == ']')
+			{
+				return end;
+			}
+
+			// [ -]* is greedy and neither ' ' nor '-' starts "yEnc" or "(", so skipping all of them is the only
+			// way the marker can follow.
+			size_t marker = end;
+			while (marker < subject.size() && (subject[marker] == ' ' || subject[marker] == '-'))
+			{
+				++marker;
+			}
+			if (subject.substr(marker).starts_with("yEnc") || subject.substr(marker).starts_with("("))
+			{
+				return end;
+			}
+		}
+
+		return std::string_view::npos;
+	}
+
+	// Looks for a filename that starts at subject[start]: one or more name characters, then any number of
+	// [tags] each followed by name characters, then an extension (see MatchExtension). Like the greedy regex,
+	// the latest possible extension wins, so "a.b.mkv yEnc" gives "a.b.mkv" and not "a.b".
+	// Returns the end of the filename, or npos if none starts here.
+	size_t MatchFilenameAt(std::string_view subject, size_t start)
+	{
+		if (start >= subject.size() || !IsFilenameChar(subject[start]))
+		{
+			return std::string_view::npos;
+		}
+
+		// Collect every position where the part before the extension may end: after any name character, and
+		// right after the closing bracket of a tag. Positions inside a tag are not possible ends.
+		std::vector<size_t> ends;
+		size_t pos = start;
+		for (;;)
+		{
+			while (pos < subject.size() && IsFilenameChar(subject[pos]))
+			{
+				ends.push_back(++pos);
+			}
+
+			if (pos >= subject.size() || subject[pos] != '[')
+			{
+				break;
+			}
+
+			size_t close = pos + 1;
+			while (close < subject.size() && IsTagChar(subject[close]))
+			{
+				++close;
+			}
+			if (close >= subject.size() || subject[close] != ']')
+			{
+				break; // an unclosed tag cannot be part of the name
+			}
+
+			pos = close + 1;
+			ends.push_back(pos);
+		}
+
+		// The regex backtracked from the longest prefix to the shortest, so the latest end is tried first.
+		for (auto it = ends.rbegin(); it != ends.rend(); ++it)
+		{
+			const size_t dot = *it;
+			if (dot < subject.size() && subject[dot] == '.')
+			{
+				const size_t end = MatchExtension(subject, dot);
+				if (end != std::string_view::npos)
+				{
+					return end;
+				}
+			}
+		}
+
+		return std::string_view::npos;
+	}
 	static const std::array<std::regex, 11> HASHED_RELEASES_REGEXES{
 		std::regex{ "^[0-9a-zA-Z]{24,}" },
 		std::regex{ "^[a-z0-9]{16,256}$" },
@@ -520,24 +647,33 @@ namespace
 			[](unsigned char c) { return std::isalnum(c); });
 	}
 
+	// A filename inside free text. A filename starts at the beginning of the subject or right after a delimiter
+	// or '/', which spares a retry at every byte; the first start that gives a filename wins.
+	// Runs in loops only (no recursion), so its stack use does not grow with the subject.
 	std::string FindFilename(std::string_view subject)
 	{
+		// Bounds the work: every start scans at most the rest of the subject.
 		if (subject.size() > MAX_SEARCH_SUBJECT_LEN) return "";
 
-		std::cmatch match;
-		try
+		for (size_t start = 0; start < subject.size(); ++start)
 		{
-			if (!std::regex_search(subject.data(), subject.data() + subject.size(), match, FILENAME_REGEX))
-				return "";
-		}
-		catch (const std::regex_error&)
-		{
-			return ""; // the implementation gave up on the input; the caller keeps its own guess
+			// a filename starts at the beginning or after a delimiter (or '/'), which the match does not include
+			const bool startsHere = start == 0 || subject[start - 1] == '/' || IsFilenameDelimiter(subject[start - 1]);
+			if (!startsHere)
+			{
+				continue;
+			}
+
+			const size_t end = MatchFilenameAt(subject, start);
+			if (end != std::string_view::npos)
+			{
+				std::string name(subject.substr(start, end - start));
+				name.erase(0, name.find_first_not_of(" -.,+'"));
+				return name;
+			}
 		}
 
-		std::string name = match.str(1);
-		name.erase(0, name.find_first_not_of(" -.,+'"));
-		return name;
+		return "";
 	}
 
 	std::string GuessName(std::string_view str)

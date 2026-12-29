@@ -105,6 +105,25 @@ BOOST_AUTO_TEST_CASE(NntpClient_RunsCommandOnTransportPort)
 	BOOST_CHECK_EQUAL(transport->m_sent, "GROUP alt.test\r\n");
 }
 
+// The listener sees every byte read off the wire, the status line and headers included, not only the status.
+BOOST_AUTO_TEST_CASE(NntpClient_ReceivedListenerCountsEveryByteRead)
+{
+	asio::io_context ctx;
+	const std::string input = "200 ready\r\nSubject: test\r\n\r\n";
+	auto client = std::make_shared<NntpClient>(std::make_shared<FakeTransport>(input));
+	size_t received = 0;
+	client->SetReceivedListener([&received](size_t bytes) { received += bytes; });
+	const auto result = RunBlocking(ctx,
+									[client]() -> Awaitable<Result<void>>
+									{
+										if (auto greeted = co_await client->ReadReply(); greeted.has_error())
+											co_return greeted.error();
+										co_return Result<void>{};
+									}());
+	BOOST_REQUIRE(!result.has_error());
+	BOOST_CHECK_EQUAL(received, input.size());
+}
+
 BOOST_AUTO_TEST_CASE(NntpClient_AbortCancelsTransport)
 {
 	auto transport = std::make_shared<FakeTransport>("");

@@ -141,7 +141,7 @@ void SelectGroup(asio::io_context& ctx, LeaseState& lease, const std::string& gr
 	RunBlocking(ctx,
 				[&]() -> Awaitable<void>
 				{
-					opened = co_await lease.slot.connection->Open(connector, "", "", 5s);
+					opened = co_await lease.slot.connection->Open(connector, "", "", 5s, {});
 				}());
 	BOOST_REQUIRE(opened.Ok());
 

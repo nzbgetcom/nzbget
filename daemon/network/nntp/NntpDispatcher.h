@@ -25,6 +25,7 @@
 #include <map>
 #include <random>
 #include <vector>
+#include "Network.h"
 
 #include "NntpTypes.h"
 #include "ServerGate.h"
@@ -84,7 +85,7 @@ struct Acquired
 /// Retry state of one article. Begin() creates it; the dispatcher updates it under the component's mutex.
 struct ArticleTask
 {
-	int64_t fileTime{0};	// NZB file time, the retention reference
+	int64_t fileTime{0};	// NZB file time on the clock of "now", the retention reference
 	int64_t fileId{0}; // the file the article belongs to; a held file's articles are not admitted
 	std::vector<int> failedServers;
 	int desiredServerId{0}; // 0 = none
@@ -155,6 +156,8 @@ public:
 	bool HasFreeConnection() const noexcept;
 	/// True when any server is active (configured with connections and not quota-blocked).
 	bool HasUsableServer() const noexcept;
+	/// False while the gate paces dials to the server after refusals.
+	bool MayDial(int serverId) const;
 	/// True when @p generation is the current server snapshot generation.
 	bool IsCurrentGeneration(int generation) const noexcept;
 

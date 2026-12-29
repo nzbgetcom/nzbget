@@ -44,8 +44,12 @@ public:
 	virtual size_t Capacity() const = 0;
 	/// True when at least one configured server can take work: enabled, with connections, and not over its quota.
 	virtual bool HasUsableServer() const = 0;
+	/// False while the server refuses dials and is paced: work for it waits, and the other servers keep serving.
+	virtual bool ServerMayDial(int serverId) const = 0;
 	virtual void CancelFile(int64_t fileId) = 0;
 	virtual void CancelFiles(std::span<const int64_t> fileIds) = 0;
+	/// Returns the waiting jobs of the files to the owner; running articles are left to finish.
+	virtual void WithdrawFiles(std::span<const int64_t> fileIds) = 0;
 	/// Drops cancel markers of a finished file so the marker table does not grow with the session.
 	virtual void ForgetFile(int64_t fileId) = 0;
 	virtual void SetSpeedLimit(size_t bytesPerSecond) = 0;

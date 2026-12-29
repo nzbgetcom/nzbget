@@ -91,7 +91,7 @@ Awaitable<SessionOutcome> ServerChecker::Probe(ServerCheck check)
 	{
 		co_return SessionOutcome{Phase::Connect, connector.error(), 0, {}};
 	}
-	auto opened = co_await OpenSession(*connector.value(), check.username, check.password, DialBudget(check));
+	auto opened = co_await OpenSession(*connector.value(), check.username, check.password, DialBudget(check), {});
 	if (!opened.Ok())
 	{
 		co_return opened.outcome;

@@ -49,9 +49,10 @@ public:
 
 	/// Opens and authenticates a session through the connector. Success replaces the previous
 	/// session and clears the selected group; failure keeps the previous session and returns the
-	/// server's own answer. Must not run while a request is in flight on this slot.
+	/// server's own answer. Must not run while a request is in flight on this slot. onReceived reports every byte the
+	/// session reads, from the greeting on.
 	Awaitable<SessionOutcome> Open(Connector& connector, std::string_view username, std::string_view password,
-								   std::chrono::milliseconds budget);
+								   std::chrono::milliseconds budget, const std::function<void(size_t)>& onReceived);
 
 	/// Selects the group unless it is already selected. 411 (no such group) keeps the session;
 	/// any other failure discards it. lostBeforeReply means the join failed on a connection lost before the server

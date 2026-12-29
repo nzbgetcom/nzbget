@@ -76,6 +76,12 @@ CompletionResult FailureCompletion(FileInfo* fileInfo, const std::string& reason
 	return result;
 }
 
+// Forced downloads and ExtraPriority files keep going under a temporary pause; everything else waits for it.
+bool RunsDuringTempPause(FileInfo* fileInfo)
+{
+	return fileInfo->GetExtraPriority() || fileInfo->GetNzbInfo()->GetForcePriority();
+}
+
 } // namespace
 
 bool QueueCoordinator::CoordinatorDownloadQueue::EditEntry(
@@ -286,7 +292,7 @@ void QueueCoordinator::Pump()
 			GetNextArticle(downloadQueue, fileInfo, articleInfo, articleIndex);
 
 		started = false;
-		if (hasMoreArticles && canProceed && (!g_WorkState->GetTempPauseDownload() || fileInfo->GetExtraPriority()))
+		if (hasMoreArticles && canProceed && (!g_WorkState->GetTempPauseDownload() || RunsDuringTempPause(fileInfo)))
 		{
 			started = StartArticleDownload(fileInfo, articleInfo, articleIndex);
 		}
@@ -610,23 +616,36 @@ void QueueCoordinator::Stop() noexcept
 namespace
 {
 
+// A forced NZB overrides every other rule; the rest of the order is decided by ExtraPriority, then by priority.
 bool NzbOutranks(NzbInfo* nzbInfo, NzbInfo* other)
 {
+	if (nzbInfo->GetForcePriority() != other->GetForcePriority())
+	{
+		return nzbInfo->GetForcePriority();
+	}
 	return (nzbInfo->HasExtraPriority() == other->HasExtraPriority() && nzbInfo->GetPriority() > other->GetPriority()) ||
 		nzbInfo->HasExtraPriority() > other->HasExtraPriority();
 }
 
 bool FileOutranks(FileInfo* fileInfo, FileInfo* other)
 {
+	NzbInfo* nzbInfo = fileInfo->GetNzbInfo();
+	NzbInfo* otherNzb = other->GetNzbInfo();
+	if (nzbInfo->GetForcePriority() != otherNzb->GetForcePriority())
+	{
+		return nzbInfo->GetForcePriority();
+	}
 	return (fileInfo->GetExtraPriority() == other->GetExtraPriority() &&
-				fileInfo->GetNzbInfo()->GetPriority() > other->GetNzbInfo()->GetPriority()) ||
-		fileInfo->GetExtraPriority() > other->GetExtraPriority();
+			nzbInfo->GetPriority() > otherNzb->GetPriority()) ||
+		   fileInfo->GetExtraPriority() > other->GetExtraPriority();
 }
 
 } // namespace
 
 // The file the scan serves next, without moving any cursor. Files whose exhausted mark is this pass are skipped.
-// busyFile: the first file with downloads in flight in the highest-ranked eligible NZB; the caller weighs it against the pick.
+// busyFile: the first file with downloads in flight in the highest-ranked eligible forced NZB; the caller weighs it
+// against the pick. Only a forced NZB holds back the others: with any other priority, the connections its last articles
+// do not need would be idle, e.g. while a slow backup server delivers them.
 FileInfo* QueueCoordinator::PickNextFile(DownloadQueue* downloadQueue, uint64_t pass, time_t curDate,
 	FileInfo*& propagationWaitFile, FileInfo*& busyFile)
 {
@@ -641,7 +660,9 @@ FileInfo* QueueCoordinator::PickNextFile(DownloadQueue* downloadQueue, uint64_t 
 		bool nzbPaused = nzbInfo->GetFileList()->size() - nzbInfo->GetPausedFileCount() <= 0;
 
 		const bool heldByGate = (g_WorkState->GetPauseDownload() || g_WorkState->GetQuotaReached()) && !nzbInfo->GetForcePriority();
-		if (nzbPaused || heldByGate)
+		// Its desired server refuses dials for now: its articles wait, and the NZBs behind it are served.
+		const bool heldByServer = nzbInfo->HasDesiredServer() && !m_nntp.ServerMayDial(nzbInfo->GetDesiredServerId());
+		if (nzbPaused || heldByGate || heldByServer)
 		{
 			continue;
 		}
@@ -654,7 +675,7 @@ FileInfo* QueueCoordinator::PickNextFile(DownloadQueue* downloadQueue, uint64_t 
 			bool propagationWait = IsPropagationWait(fileInfo1->GetTime(), g_Options->GetPropagationDelay(), curDate);
 
 			bool startable = !fileInfo1->GetPaused() && !fileInfo1->GetDeleted() && !propagationWait;
-			if (startable && fileInfo1->GetActiveDownloads() > 0 &&
+			if (startable && nzbInfo->GetForcePriority() && fileInfo1->GetActiveDownloads() > 0 &&
 				(!busyFile || NzbOutranks(nzbInfo, busyFile->GetNzbInfo())))
 			{
 				busyFile = fileInfo1;
@@ -704,7 +725,7 @@ bool QueueCoordinator::GetNextArticle(DownloadQueue* downloadQueue, FileInfo*& f
 		FileInfo* propagationWaitFile = nullptr;
 		FileInfo* busyFile = nullptr;
 		fileInfo = PickNextFile(downloadQueue, pass, curDate, propagationWaitFile, busyFile);
-		// A higher-ranked NZB with downloads in flight keeps the connections: the pick waits for it.
+		// A forced NZB with downloads in flight keeps the connections: the pick waits for it.
 		if (fileInfo && busyFile && NzbOutranks(busyFile->GetNzbInfo(), fileInfo->GetNzbInfo()))
 		{
 			fileInfo = nullptr;
@@ -1025,6 +1046,7 @@ void LogArticleOutcome(const std::string& articleName, const std::string& server
 void CountSuccess(FileInfo* fileInfo, NzbInfo* nzbInfo, ArticleInfo* articleInfo)
 {
 	articleInfo->SetStatus(ArticleInfo::aiFinished);
+	nzbInfo->SetDownloadedSize(nzbInfo->GetDownloadedSize() + articleInfo->GetSize());
 	// Written outcome is reported after the article's lane ops settled, so no attempt can need the lane again.
 	articleInfo->SetDiskLane(nullptr);
 	articleInfo->SetTriedServers({});
@@ -1200,8 +1222,6 @@ void QueueCoordinator::OnArticleResult(const network::nntp::ArticleResult& resul
 		{
 			m_directRenamer.ArticleDownloaded(downloadQueue, fileInfo, articleInfo, analyzer.get());
 		}
-
-		nzbInfo->SetDownloadedSize(nzbInfo->GetDownloadedSize() + result.wireBytes);
 
 		CheckHealth(downloadQueue, fileInfo);
 
@@ -1860,7 +1880,7 @@ void QueueCoordinator::WithdrawWaitingArticles(DownloadQueue* downloadQueue)
 		}
 		candidate->SetExhaustedPass(pass);
 	}
-	// Within one NZB the waiting file leads (tail fill). An NZB with downloads in flight that outranks it leads instead,
+	// Within one NZB the waiting file leads (tail fill). A forced NZB with downloads in flight that outranks it leads instead,
 	// and then withdraws only the NZBs it outranks: its own files keep their batches.
 	const bool busyLeads = busyFile && (!leader || NzbOutranks(busyFile->GetNzbInfo(), leader->GetNzbInfo()));
 	if (busyLeads)
@@ -1887,10 +1907,12 @@ void QueueCoordinator::WithdrawWaitingArticles(DownloadQueue* downloadQueue)
 	}
 	const ScanRank leaderRank{leader, leaderPosition};
 
-	// Under a temporary pause the pump starts only ExtraPriority articles: withdrawing would free no slot for a leader without it.
-	const bool pumpStarts = leader && (!g_WorkState->GetTempPauseDownload() || leader->GetExtraPriority());
+	// Under a temporary pause the pump starts only forced or ExtraPriority articles: withdrawing would free no slot for
+	// a leader without them.
+	const bool pumpStarts = leader && (!g_WorkState->GetTempPauseDownload() || RunsDuringTempPause(leader));
 
 	std::vector<int64_t> withdrawnFiles;
+	std::vector<int64_t> canceledFiles;
 	size_t position = 0;
 	for (NzbInfo* nzbInfo : downloadQueue->GetQueue())
 	{
@@ -1901,26 +1923,36 @@ void QueueCoordinator::WithdrawWaitingArticles(DownloadQueue* downloadQueue)
 			const ScanRank rank{fileInfo, position++};
 			const bool servedAfterLeader = pumpStarts && !firstArticlesFirst &&
 				(busyLeads ? NzbOutranks(leader->GetNzbInfo(), nzbInfo) : ServedBefore(leaderRank, rank));
-			// A global pause holds everything but forced NZBs; a temporary pause holds everything but ExtraPriority
-			// files.
+			// A global pause holds everything but forced NZBs; a temporary pause holds everything but forced and
+			// ExtraPriority files.
 			const bool heldByPause = (globalPause && !nzbInfo->GetForcePriority()) ||
-									 (g_WorkState->GetTempPauseDownload() && !fileInfo->GetExtraPriority());
-			if (fileInfo->GetActiveDownloads() > 0 && (fileInfo->GetPaused() || heldByPause || servedAfterLeader))
+									 (g_WorkState->GetTempPauseDownload() && !RunsDuringTempPause(fileInfo));
+			if (fileInfo->GetActiveDownloads() > 0 && (fileInfo->GetPaused() || heldByPause))
+			{
+				canceledFiles.push_back(fileInfo->GetId());
+			}
+			else if (fileInfo->GetActiveDownloads() > 0 && servedAfterLeader)
 			{
 				withdrawnFiles.push_back(fileInfo->GetId());
 			}
 		}
 	}
-	// Aborts the batches in flight too: a batch the server keeps answering would download beside the leader.
-	m_nntp.CancelFiles(withdrawnFiles);
+	// A pause stops running batches; a reorder only returns waiting jobs, so connections keep their sessions and depth.
+	m_nntp.CancelFiles(canceledFiles);
+	m_nntp.WithdrawFiles(withdrawnFiles);
 
-	debug("Withdrawal: %zu file(s) canceled, leader %s, pump %s", withdrawnFiles.size(), leader ? "found" : "none",
-		   pumpStarts ? "starts an article" : "does not start");
-	if (!withdrawnFiles.empty() && leader)
+	debug("Withdrawal: %zu file(s) withdrawn, %zu canceled, leader %s, pump %s", withdrawnFiles.size(),
+		  canceledFiles.size(), leader ? "found" : "none", pumpStarts ? "starts an article" : "does not start");
+	if (!withdrawnFiles.empty() || !canceledFiles.empty())
 	{
-		leader->GetNzbInfo()->PrintMessage(
-			Message::mkDetail, "Stopped downloads of %i files held or behind so %s%c%s is served first",
-			(int)withdrawnFiles.size(), leader->GetNzbInfo()->GetName(), PATH_SEPARATOR, leader->GetFilename());
+		if (leader)
+		{
+			leader->GetNzbInfo()->PrintMessage(
+				Message::mkDetail,
+				"Stopped downloads of %i file(s) and withdrew %i queued file(s) so %s%c%s is served first",
+				(int)canceledFiles.size(), (int)withdrawnFiles.size(), leader->GetNzbInfo()->GetName(), PATH_SEPARATOR,
+				leader->GetFilename());
+		}
 	}
 	WakeUp();
 }

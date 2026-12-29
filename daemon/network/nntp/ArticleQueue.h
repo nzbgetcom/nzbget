@@ -74,7 +74,6 @@ struct Pending
 	ArticleTask task;
 	uint64_t submitSeq{0}; // submit position; a cancel of the file covers the positions up to its own
 	std::vector<ServerAttempt> attempts{};
-	int64_t wireBytes{0};
 };
 
 // Pendings move between the queue and a lease; a throwing move could drop an article in between.
@@ -91,7 +90,6 @@ inline ArticleResult TakeResult(Pending&& pending, int serverId, ArticleReport r
 	result.token = pending.job.token;
 	result.triedServers = std::move(pending.task.failedServers);
 	result.attempts = std::move(pending.attempts);
-	result.wireBytes = pending.wireBytes;
 	return result;
 }
 

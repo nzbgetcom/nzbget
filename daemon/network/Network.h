@@ -69,6 +69,16 @@ struct Options
 	IPVersion ipVersion{IPVersion::Auto};
 };
 
+/// Monotonic milliseconds: session spacing must not be released or held by a wall-clock step.
+inline int64_t SteadyNowMs()
+{
+	return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+		.count();
+}
+
+/// Monotonic seconds for dial gates and retry timing. The epoch is arbitrary, so nothing persists it.
+inline int64_t SteadyNowSeconds() { return SteadyNowMs() / 1000; }
+
 }
 
 #endif // NETWORK_NETWORK_H
