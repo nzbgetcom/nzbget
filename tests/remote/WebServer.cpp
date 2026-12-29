@@ -147,6 +147,21 @@ BOOST_AUTO_TEST_CASE(LongCookies)
 	}
 }
 
+BOOST_AUTO_TEST_CASE(TooLongCookies)
+{
+	// In one line, and in several lines that are too long together. The last one is not text.
+	for (const std::string& cookies : {"Cookie: " + std::string(1000000, 'a') + "\r\n",
+		"Cookie: " + std::string(40000, 'a') + "\r\nCookie: " + std::string(40000, 'a') + "\r\n",
+		"Cookie: " + std::string(2000, 'a') + std::string(1000000, '\0') + "\r\n"})
+	{
+		const WebRequestResult result = RunWebRequest("Connection: keep-alive\r\n" + cookies + "\r\n");
+
+		BOOST_CHECK(!result.keepAlive);
+		BOOST_CHECK(!result.hasUnreadBody);
+	}
+	BOOST_CHECK(RunWebRequest("Connection: keep-alive\r\nCookie: " + std::string(60000, 'a') + "\r\n\r\n").keepAlive);
+}
+
 BOOST_AUTO_TEST_CASE(NulHeader)
 {
 	const std::string request =

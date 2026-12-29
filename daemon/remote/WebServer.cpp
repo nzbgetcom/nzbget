@@ -115,7 +115,10 @@ void WebProcessor::Execute()
 	m_contentType.clear();
 	m_corsAllowed = false;
 
-	ParseHeaders();
+	if (!ParseHeaders())
+	{
+		return;
+	}
 	// Whatever the method is, an unread body would be taken for the next request of the connection.
 	m_bodyPending = m_contentLen > 0;
 
@@ -226,7 +229,8 @@ void WebProcessor::DiscardUnreadBody()
 	m_bodyPending = false;
 }
 
-void WebProcessor::ParseHeaders()
+// Returns false if the request must not be processed. The connection is closed then.
+bool WebProcessor::ParseHeaders()
 {
 	// reading http header
 	char buffer[1024];
@@ -234,6 +238,7 @@ void WebProcessor::ParseHeaders()
 	bool incomplete = false;
 	bool hasContentLen = false;
 	bool unclearLen = false;
+	size_t cookieBytes = 0;
 	int lineLen = 0;
 	while (char* p = m_connection->ReadLine(buffer, static_cast<int>(sizeof(buffer)), &lineLen))
 	{
@@ -322,13 +327,20 @@ void WebProcessor::ParseHeaders()
 			// Kept whole: browsers may send several Auth-Token cookies for stale paths. They also send the cookies of all
 			// other services on the same address, whatever their port is.
 			m_cookieHeader = p + 8;
+			cookieBytes += static_cast<size_t>(lineLen);
 			while (!complete && m_connection->ReadLine(buffer, static_cast<int>(sizeof(buffer)), &lineLen))
 			{
 				complete = buffer[lineLen - 1] == '\n';
-				if (m_cookieHeader.size() < MAX_COOKIE_SIZE)
+				// All bytes that were read count, not only the ones that are kept: a NUL ends the text in the buffer early.
+				cookieBytes += static_cast<size_t>(lineLen);
+				if (cookieBytes > MAX_COOKIE_SIZE)
 				{
-					m_cookieHeader += buffer;
+					// Otherwise a client that never ends the line would keep this thread busy for ever.
+					warn("Invalid-request: cookies too long");
+					m_keepAlive = false;
+					return false;
 				}
+				m_cookieHeader += buffer;
 			}
 			m_cookieHeader.erase(std::min(m_cookieHeader.find_first_of("\r\n"), m_cookieHeader.size()));
 		}
@@ -377,6 +389,7 @@ void WebProcessor::ParseHeaders()
 	}
 
 	debug("URL=%s", *m_url);
+	return true;
 }
 
 bool WebProcessor::ParseUrl()

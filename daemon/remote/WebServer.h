@@ -97,7 +97,7 @@ private:
 	bool IsAuthorizedIp(const char* remoteAddr);
 	bool HasAmbientAuth();
 	bool IsSecureConnection();
-	void ParseHeaders();
+	bool ParseHeaders();
 	bool ParseUrl();
 	bool CheckCredentials();
 	bool CheckAuthToken();
