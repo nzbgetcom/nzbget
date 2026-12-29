@@ -141,6 +141,10 @@ void WebProcessor::Execute()
 	if (m_httpMethod == hmPost && m_contentLen <= 0)
 	{
 		error("Invalid-request: content length is 0");
+		// Without an answer the client waits until its time limit. The connection is closed after it, because the content
+		// may still come: some clients do not tell its length ("Transfer-Encoding: chunked").
+		m_keepAlive = false;
+		SendErrorResponse(ERR_HTTP_BAD_REQUEST, false);
 		return;
 	}
 
