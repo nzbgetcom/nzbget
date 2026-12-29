@@ -27,8 +27,11 @@
 #include "Util.h"
 #include "FileSystem.h"
 
+#include <algorithm>
 #include <format>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <openssl/rand.h>
 
 static const char* ERR_HTTP_OK = "200 OK";
@@ -39,7 +42,9 @@ static const char* ERR_HTTP_PAYLOAD_TOO_LARGE = "413 Payload Too Large";
 static const char* ERR_HTTP_SERVICE_UNAVAILABLE = "503 Service Unavailable";
 
 static const int MAX_UNCOMPRESSED_SIZE = 500;
-static const int MAX_REQUEST_BODY_SIZE = 64 * 1024 * 1024;
+static constexpr int MAX_REQUEST_BODY_SIZE = 64 * 1024 * 1024;
+static constexpr std::string_view CONTENT_LENGTH_HEADER = "Content-Length";
+static constexpr std::string_view TRANSFER_ENCODING_HEADER = "Transfer-Encoding";
 char WebProcessor::m_serverAuthToken[3][TOKEN_SIZE];
 
 static void GenerateSecureToken(char* token)
@@ -110,7 +115,8 @@ void WebProcessor::Execute()
 	m_corsAllowed = false;
 
 	ParseHeaders();
-	m_bodyPending = m_httpMethod == hmPost && m_contentLen > 0;
+	// Whatever the method is, an unread body would be taken for the next request of the connection.
+	m_bodyPending = m_contentLen > 0;
 
 	if (!ParseUrl())
 	{
@@ -177,11 +183,13 @@ void WebProcessor::Execute()
 			return;
 		}
 
-		m_request.resize(m_contentLen);
+		m_request.resize(static_cast<size_t>(m_contentLen));
 
-		if (!m_connection->Recv(m_request.data(), m_contentLen))
+		if (!m_connection->Recv(m_request.data(), static_cast<int>(m_contentLen)))
 		{
 			error("Invalid-request: could not read data");
+			// Part of the body may be consumed, so draining the rest would lose the request boundary.
+			m_keepAlive = false;
 			return;
 		}
 		m_bodyPending = false;
@@ -195,14 +203,21 @@ void WebProcessor::Execute()
 
 void WebProcessor::DiscardUnreadBody()
 {
+	if (m_contentLen > MAX_REQUEST_BODY_SIZE)
+	{
+		// Too large to drain; keep-alive is already off and the graceful close discards what has arrived.
+		return;
+	}
+
 	// Closing a socket with unread input can reset the connection and discard the reply still queued for the client.
 	char buffer[4096];
-	int remaining = m_contentLen;
+	int64_t remaining = m_contentLen;
 	while (remaining > 0)
 	{
-		const int chunk = std::min(remaining, static_cast<int>(sizeof(buffer)));
+		const int chunk = static_cast<int>(std::min<int64_t>(remaining, sizeof(buffer)));
 		if (!m_connection->Recv(buffer, chunk))
 		{
+			m_keepAlive = false;
 			return;
 		}
 		remaining -= chunk;
@@ -215,13 +230,62 @@ void WebProcessor::ParseHeaders()
 	// reading http header
 	char buffer[1024];
 	m_contentLen = 0;
-	while (char* p = m_connection->ReadLine(buffer, sizeof(buffer), nullptr))
+	bool incomplete = false;
+	bool hasContentLen = false;
+	bool unclearLen = false;
+	int lineLen = 0;
+	while (char* p = m_connection->ReadLine(buffer, static_cast<int>(sizeof(buffer)), &lineLen))
 	{
+		// The rest of a line that did not fit must not be read as another header.
+		if (incomplete)
+		{
+			incomplete = p[lineLen - 1] != '\n';
+			continue;
+		}
+		if (p[lineLen - 1] != '\n')
+		{
+			// A truncated header line can hide the real Content-Length.
+			incomplete = true;
+			unclearLen = true;
+			continue;
+		}
+		if (memchr(p, '\0', static_cast<size_t>(lineLen)) != nullptr)
+		{
+			// Embedded NUL makes a header ambiguous between parsers.
+			unclearLen = true;
+			continue;
+		}
+		if (*p == ' ' || *p == '\t')
+		{
+			// Obsolete line folding or whitespace-padded header names are ambiguous.
+			unclearLen = true;
+			continue;
+		}
+
 		if (char* pe = strrchr(p, '\r')) *pe = '\0';
 		debug("header=%s", p);
-		if (!strncasecmp(p, "Content-Length: ", 16))
+		if (!strncasecmp(p, CONTENT_LENGTH_HEADER.data(), CONTENT_LENGTH_HEADER.size()))
 		{
-			m_contentLen = static_cast<int>(WebUtil::ParseContentLength(p + 16, MAX_REQUEST_BODY_SIZE));
+			if (p[CONTENT_LENGTH_HEADER.size()] != ':')
+			{
+				unclearLen = true;
+				continue;
+			}
+			const std::optional<int64_t> contentLen =
+				WebUtil::ParseContentLength(p + CONTENT_LENGTH_HEADER.size() + 1);
+			if (!contentLen)
+			{
+				unclearLen = true;
+				continue;
+			}
+			unclearLen = unclearLen || (hasContentLen && *contentLen != m_contentLen);
+			hasContentLen = true;
+			m_contentLen = *contentLen;
+		}
+		else if (!strncasecmp(p, TRANSFER_ENCODING_HEADER.data(), TRANSFER_ENCODING_HEADER.size()))
+		{
+			// Match by prefix on purpose: malformed names or whitespace before the colon are ambiguous too.
+			unclearLen = true; // not supported
 		}
 		else if (!strncasecmp(p, "X-Authorization: Basic ", 23) && !m_authInfoFromUi)
 		{
@@ -230,7 +294,7 @@ void WebProcessor::ParseHeaders()
 			if (strlen(authInfo64) > sizeof(m_authInfo))
 			{
 				error("Invalid-request: auth-info too big");
-				return;
+				continue;
 			}
 			m_authInfo[WebUtil::DecodeBase64(authInfo64, 0, m_authInfo)] = '\0';
 			m_authInfoFromUi = true;
@@ -241,7 +305,7 @@ void WebProcessor::ParseHeaders()
 			if (strlen(authInfo64) > sizeof(m_authInfo))
 			{
 				error("Invalid-request: auth-info too big");
-				return;
+				continue;
 			}
 			m_authInfo[WebUtil::DecodeBase64(authInfo64, 0, m_authInfo)] = '\0';
 		}
@@ -290,6 +354,12 @@ void WebProcessor::ParseHeaders()
 		{
 			break;
 		}
+	}
+
+	if (unclearLen || m_contentLen > MAX_REQUEST_BODY_SIZE)
+	{
+		// What follows may be a body, so it must not be read as the next request.
+		m_keepAlive = false;
 	}
 
 	debug("URL=%s", *m_url);

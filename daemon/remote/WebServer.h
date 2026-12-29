@@ -69,7 +69,7 @@ private:
 	std::hash<std::string> m_hasher;
 	EHttpMethod m_httpMethod;
 	EUserAccess m_userAccess;
-	int m_contentLen;
+	int64_t m_contentLen;
 	bool m_rpcRequest = false;
 	bool m_authorized;
 	bool m_corsAllowed = false;
