@@ -124,4 +124,21 @@ BOOST_AUTO_TEST_CASE(FeedFile2Test)
 	xmlCleanupParser();
 }
 
+BOOST_AUTO_TEST_CASE(FeedFileSizeAtEndOfDescriptionTest)
+{
+	const fs::path testFile = CURR_DIR / "feed/feed3.xml";
+	FeedFile file(fs::u8string(testFile).c_str(), "feedName");
+
+	BOOST_CHECK_EQUAL(file.Parse(), true);
+
+	std::unique_ptr<FeedItemList> items = file.DetachFeedItems();
+	BOOST_REQUIRE_EQUAL(items->size(), 4u);
+	BOOST_CHECK_EQUAL(items->at(0).GetSize(), static_cast<int64>(123));
+	BOOST_CHECK_EQUAL(items->at(1).GetSize(), static_cast<int64>(456));
+	BOOST_CHECK_EQUAL(items->at(2).GetSize(), static_cast<int64>(2));
+	BOOST_CHECK_EQUAL(items->at(3).GetSize(), static_cast<int64>(2 * 1024 * 1024));
+
+	xmlCleanupParser();
+}
+
 BOOST_AUTO_TEST_SUITE_END()
