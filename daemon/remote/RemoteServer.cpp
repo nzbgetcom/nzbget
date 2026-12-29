@@ -28,6 +28,8 @@
 #include "Options.h"
 #include "FileSystem.h"
 
+#include <string_view>
+
 //*****************************************************************
 // RemoteServer
 
@@ -251,6 +253,12 @@ bool RequestProcessor::ServWebRequest(const char* signature)
 	{
 		// The rest of a line that did not fit must not be read as a header.
 		warn("Invalid-request: request line too long");
+		static constexpr std::string_view RESPONSE =
+			"HTTP/1.1 414 URI Too Long\r\n"
+			"Connection: close\r\n"
+			"Content-Length: 0\r\n"
+			"\r\n";
+		m_connection->Send(RESPONSE.data(), static_cast<int>(RESPONSE.size()));
 		return false;
 	}
 

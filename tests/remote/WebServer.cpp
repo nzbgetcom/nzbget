@@ -24,11 +24,13 @@
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/read.hpp>
 #include <boost/asio/write.hpp>
 #include <format>
 #include <memory>
 #include <string>
 
+#include "RemoteServer.h"
 #include "WebServer.h"
 
 BOOST_AUTO_TEST_SUITE(RemoteTest)
@@ -75,6 +77,28 @@ WebRequestResult RunWebRequest(const std::string& requestData, bool discardBody 
 
 const char* const BODY = "GET /hidden HTTP/1.1\r\nConnection: keep-alive\r\n\r\n";
 
+}
+
+BOOST_AUTO_TEST_CASE(OverlongRequestLine)
+{
+	boost::asio::io_context ioContext;
+	boost::asio::ip::tcp::acceptor acceptor(ioContext,
+		boost::asio::ip::tcp::endpoint(boost::asio::ip::make_address("127.0.0.1"), 0));
+	boost::asio::ip::tcp::socket client(ioContext);
+	client.connect(acceptor.local_endpoint());
+	auto connection = std::make_unique<Connection>(acceptor.accept().release(), false);
+	connection->SetTimeout(1);
+	boost::asio::write(client, boost::asio::buffer("GET /" + std::string(2000, 'a') + " HTTP/1.1\r\n\r\n"));
+
+	RequestProcessor processor;
+	processor.SetTls(false);
+	processor.SetConnection(std::move(connection));
+	processor.Run();
+
+	boost::system::error_code ec;
+	std::string answer;
+	boost::asio::read(client, boost::asio::dynamic_buffer(answer), ec); // until the connection is closed
+	BOOST_CHECK(answer.starts_with("HTTP/1.1 414 "));
 }
 
 BOOST_AUTO_TEST_CASE(NonPostBodyPending)
