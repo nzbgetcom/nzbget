@@ -108,67 +108,40 @@ bool FeedFile::Parse()
 int64 FeedFile::ExtractSizeFromDescription(std::string_view description)
 {
 	size_t pos = description.find("Size");
-	if (pos == std::string::npos)
-	{
+	if (pos == std::string_view::npos)
 		pos = description.find("size");
-	}
-	if (pos == std::string::npos)
-	{
+	if (pos == std::string_view::npos)
 		return 0;
-	}
 
-	pos += 4;
+	auto skipSeparators = [](std::string_view text)
+	{
+		text = Util::TrimView(text);
+		while (text.starts_with(':'))
+			text = Util::TrimView(text.substr(1));
+		return text;
+	};
 
+	const std::string_view rest = skipSeparators(description.substr(pos + 4));
+	const char* begin = rest.data();
+	const char* end = begin + rest.size();
 	double size = 0;
-	bool foundSize = false;
-	std::string units;
+	const auto [numberEnd, ec] = std::from_chars(begin, end, size);
+	if (ec != std::errc{} || numberEnd == begin)
+		return 0;
 
-	for (; pos < description.size(); ++pos)
-	{
-		if (description[pos] == ':' || std::isspace(description[pos]))
-			continue;
-		
-		if (!foundSize)
-		{
-			auto res = Util::StrToNum<double>(description.data() + pos);
-			if (!res)
-			{
-				break;
-			}
-			else
-			{
-				foundSize = true;
-				size = res.value();
-				for(; !std::isspace(description[pos]); ++pos);
-				continue;
-			}
-		}
+	const std::string_view remainder(numberEnd, static_cast<size_t>(end - numberEnd));
+	const std::string_view units = skipSeparators(remainder).substr(0, 2);
 
-		if (pos + 2 <= description.size())
-		{
-			units = description.substr(pos, 2);
-			break;
-		}
-	}
-
-	if (units == "KB")
-	{
+	if (Util::StrCaseCmp(units, "KB"))
 		size *= 1024.0;
-	}	
-	else if (units == "MB")
-	{
+	else if (Util::StrCaseCmp(units, "MB"))
 		size *= 1024.0 * 1024.0;
-	}	
-	else if (units == "GB")
-	{
+	else if (Util::StrCaseCmp(units, "GB"))
 		size *= 1024.0 * 1024.0 * 1024.0;
-	}
-	else if (units == "TB")
-	{
+	else if (Util::StrCaseCmp(units, "TB"))
 		size *= 1024.0 * 1024.0 * 1024.0 * 1024.0;
-	}
 
-	return static_cast<int64>(std::round(size));
+	return static_cast<int64_t>(std::round(size));
 }
 
 void FeedFile::Parse_StartElement(const char* name, const char **atts)

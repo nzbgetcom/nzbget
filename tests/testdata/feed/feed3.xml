@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+ <channel>
+  <title>Size at end of description</title>
+  <link>https://indexer.com/</link>
+  <description>Test feed</description>
+  <item>
+   <title>Size.Ends.With.Integer</title>
+   <description><![CDATA[<b>Title:</b> Some.Long.Title.For.Testing <b>Total Size</b>: 123]]></description>
+   <enclosure url="https://indexer.com/getnzb/size1.nzb" length="0" type="application/x-nzb"/>
+  </item>
+  <item>
+   <title>Lowercase.Size.Ends.With.Integer</title>
+   <description><![CDATA[<b>Title:</b> Some.Long.Title.For.Testing <b>Total size</b>: 456]]></description>
+   <enclosure url="https://indexer.com/getnzb/size2.nzb" length="0" type="application/x-nzb"/>
+  </item>
+  <item>
+   <title>Size.Ends.With.Decimal</title>
+   <description><![CDATA[<b>Title:</b> Some.Long.Title.For.Testing <b>Total Size</b>: 1.5]]></description>
+   <enclosure url="https://indexer.com/getnzb/size3.nzb" length="0" type="application/x-nzb"/>
+  </item>
+  <item>
+   <title>Lowercase.Unit</title>
+   <description><![CDATA[<b>Title:</b> Some.Long.Title.For.Testing <b>Total Size</b>: 2 mb]]></description>
+   <enclosure url="https://indexer.com/getnzb/size4.nzb" length="0" type="application/x-nzb"/>
+  </item>
+ </channel>
+</rss>
