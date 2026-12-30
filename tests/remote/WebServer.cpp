@@ -132,7 +132,7 @@ const char* const BODY = "GET /hidden HTTP/1.1\r\nConnection: keep-alive\r\n\r\n
 constexpr size_t REQUEST_LINE_LIMIT = 8 * 1024;
 constexpr size_t HEADER_LIMIT = 8 * 1024;
 constexpr size_t COOKIE_LIMIT = 8 * 1024;
-constexpr int64_t BODY_LIMIT = 16 * 1024 * 1024;
+constexpr int64_t BODY_LIMIT = 64 * 1024 * 1024;
 
 }
 
