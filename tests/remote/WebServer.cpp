@@ -24,6 +24,7 @@
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/read.hpp>
 #include <boost/asio/write.hpp>
 #include <format>
 #include <memory>
@@ -110,6 +111,34 @@ BOOST_AUTO_TEST_CASE(TransferEncodingRejected)
 	const WebRequestResult result = RunWebRequest(request);
 
 	BOOST_CHECK(!result.keepAlive);
+}
+
+BOOST_AUTO_TEST_CASE(PostWithoutContent)
+{
+	for (const char* header : {"Content-Length: 0", "Transfer-Encoding: chunked"})
+	{
+		boost::asio::io_context ioContext;
+		boost::asio::ip::tcp::acceptor acceptor(ioContext,
+			boost::asio::ip::tcp::endpoint(boost::asio::ip::make_address("127.0.0.1"), 0));
+		boost::asio::ip::tcp::socket client(ioContext);
+		client.connect(acceptor.local_endpoint());
+		auto connection = std::make_unique<Connection>(acceptor.accept().release(), false);
+		connection->SetTimeout(1);
+		boost::asio::write(client, boost::asio::buffer(std::format("Connection: keep-alive\r\n{}\r\n\r\n", header)));
+
+		WebProcessor processor;
+		processor.SetConnection(connection.get());
+		processor.SetUrl("/jsonrpc");
+		processor.SetHttpMethod(WebProcessor::hmPost);
+		processor.Execute();
+		BOOST_CHECK(!processor.GetKeepAlive());
+		connection->Disconnect();
+
+		boost::system::error_code ec;
+		std::string answer;
+		boost::asio::read(client, boost::asio::dynamic_buffer(answer), ec); // until the connection is closed
+		BOOST_CHECK(answer.starts_with("HTTP/1.1 400 "));
+	}
 }
 
 BOOST_AUTO_TEST_CASE(MalformedContentLength)
