@@ -172,7 +172,7 @@ jobs:
       uses: cross-platform-actions/action@v1.7.0
       with:
         operating_system: openbsd
-        version: '7.9'
+        version: '8.0'
 
     - name: OpenBSD build and test
       shell: cpa.sh {0}
@@ -305,7 +305,7 @@ jobs:
       uses: cross-platform-actions/action@v1.7.0
       with:
         operating_system: openbsd
-        version: '7.9'
+        version: '8.0'
 
     - name: OpenBSD build
       shell: cpa.sh {0}
