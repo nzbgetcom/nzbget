@@ -3,7 +3,7 @@
  *
  *  Copyright (C) 2005 Bo Cordes Petersen <placebodk@sourceforge.net>
  *  Copyright (C) 2007-2017 Andrey Prygunkov <hugbug@users.sourceforge.net>
- *  Copyright (C) 2025 Denis <denis@nzbget.com>
+ *  Copyright (C) 2025-2026 Denis <denis@nzbget.com>
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License as published by
@@ -26,7 +26,32 @@
 #include "WebServer.h"
 #include "Log.h"
 #include "Options.h"
+#include "Util.h"
 #include "FileSystem.h"
+
+#include <string_view>
+
+static constexpr size_t MAX_REQUEST_LINE_SIZE = 8 * 1024;
+
+static bool HasControlCharacter(std::string_view line)
+{
+	if (!line.empty() && line.back() == '\n')
+	{
+		line.remove_suffix(1);
+	}
+	if (!line.empty() && line.back() == '\r')
+	{
+		line.remove_suffix(1);
+	}
+	for (const char ch : line)
+	{
+		if (Util::IsControlChar(ch))
+		{
+			return true;
+		}
+	}
+	return false;
+}
 
 //*****************************************************************
 // RemoteServer
@@ -241,16 +266,24 @@ void RequestProcessor::Execute()
 bool RequestProcessor::ServWebRequest(const char* signature)
 {
 	// HTTP request received
-	char buffer[1024];
+	char buffer[MAX_REQUEST_LINE_SIZE];
 	int lineLength = 0;
 	if (!m_connection->ReadLine(buffer, static_cast<int>(sizeof(buffer)), &lineLength))
 	{
 		return false;
 	}
-	if (buffer[lineLength - 1] != '\n')
+	const std::string_view line(buffer, static_cast<size_t>(lineLength));
+	if (!line.ends_with('\n'))
 	{
 		// The rest of a line that did not fit must not be read as a header.
 		warn("Invalid-request: request line too long");
+		WebProcessor::SendEarlyErrorResponse(*m_connection, "414 URI Too Long");
+		return false;
+	}
+	if (HasControlCharacter(line))
+	{
+		warn("Invalid-request: control character in request line");
+		WebProcessor::SendEarlyErrorResponse(*m_connection, "400 Bad Request");
 		return false;
 	}
 

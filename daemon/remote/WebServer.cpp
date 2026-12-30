@@ -32,6 +32,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <openssl/rand.h>
 
 static const char* ERR_HTTP_OK = "200 OK";
@@ -39,13 +40,107 @@ static const char* ERR_HTTP_NOT_MODIFIED = "304 Not Modified";
 static const char* ERR_HTTP_BAD_REQUEST = "400 Bad Request";
 static const char* ERR_HTTP_NOT_FOUND = "404 Not Found";
 static const char* ERR_HTTP_PAYLOAD_TOO_LARGE = "413 Payload Too Large";
+static const char* ERR_HTTP_REQUEST_HEADER_FIELDS_TOO_LARGE = "431 Request Header Fields Too Large";
 static const char* ERR_HTTP_SERVICE_UNAVAILABLE = "503 Service Unavailable";
 
 static const int MAX_UNCOMPRESSED_SIZE = 500;
-static constexpr int MAX_REQUEST_BODY_SIZE = 64 * 1024 * 1024;
+static constexpr int MAX_REQUEST_BODY_SIZE = 16 * 1024 * 1024;
+static constexpr size_t MAX_HEADER_LINE_SIZE = 8 * 1024;
+static constexpr size_t MAX_COOKIE_HEADER_SIZE = 8 * 1024;
 static constexpr std::string_view CONTENT_LENGTH_HEADER = "Content-Length";
 static constexpr std::string_view TRANSFER_ENCODING_HEADER = "Transfer-Encoding";
+static constexpr std::string_view COOKIE_HEADER_PREFIX = "Cookie:";
 char WebProcessor::m_serverAuthToken[3][TOKEN_SIZE];
+
+namespace
+{
+
+enum class CookieHeaderResult
+{
+	Ok,
+	Incomplete,
+	TooLarge,
+	Invalid
+};
+
+struct CookieHeaderRead
+{
+	CookieHeaderResult result;
+	size_t cookieBytes;
+	std::string cookie;
+};
+
+bool HasNul(std::string_view value)
+{
+	return value.find('\0') != std::string_view::npos;
+}
+
+CookieHeaderRead ReadCookieHeader(Connection& connection, std::string_view firstChunk,
+	bool complete, size_t cookieBytes)
+{
+	cookieBytes += firstChunk.size();
+	if (cookieBytes > MAX_COOKIE_HEADER_SIZE)
+	{
+		return {CookieHeaderResult::TooLarge, cookieBytes, {}};
+	}
+	if (HasNul(firstChunk))
+	{
+		return {CookieHeaderResult::Invalid, cookieBytes, {}};
+	}
+
+	std::string value(firstChunk.substr(COOKIE_HEADER_PREFIX.size()));
+	char buffer[1024];
+	while (!complete)
+	{
+		int lineLen = 0;
+		char* p = connection.ReadLine(buffer, static_cast<int>(sizeof(buffer)), &lineLen);
+		if (!p)
+		{
+			return {CookieHeaderResult::Incomplete, cookieBytes, {}};
+		}
+		const std::string_view chunk(p, static_cast<size_t>(lineLen));
+		cookieBytes += chunk.size();
+		if (cookieBytes > MAX_COOKIE_HEADER_SIZE)
+		{
+			return {CookieHeaderResult::TooLarge, cookieBytes, {}};
+		}
+		if (HasNul(chunk))
+		{
+			return {CookieHeaderResult::Invalid, cookieBytes, {}};
+		}
+		complete = chunk.ends_with('\n');
+		value.append(chunk);
+	}
+
+	const size_t lineEnd = value.find_first_of("\r\n");
+	if (lineEnd != std::string::npos)
+	{
+		value.resize(lineEnd);
+	}
+	value = Util::TrimView(value);
+	return {CookieHeaderResult::Ok, cookieBytes, std::move(value)};
+}
+
+void WriteErrorResponse(Connection& connection, const char* errCode, bool keepAlive, std::string_view corsHeaders)
+{
+	const std::string responseBody = std::format(
+		"<html><head><title>{0}</title></head><body>Error: {0}</body></html>", errCode);
+	const std::string responseHeader = std::format(
+		"HTTP/1.1 {}\r\n"
+		"Connection: {}\r\n"
+		"Content-Length: {}\r\n"
+		"Content-Type: text/html\r\n"
+		"{}"
+		"Server: nzbget-{}\r\n"
+		"\r\n",
+		errCode, keepAlive ? "keep-alive" : "close", responseBody.size(),
+		corsHeaders, Util::VersionRevision());
+
+	connection.Send(responseHeader.c_str(), static_cast<int>(responseHeader.size()));
+	connection.Send(responseBody.c_str(), static_cast<int>(responseBody.size()));
+}
+
+}
 
 static void GenerateSecureToken(char* token)
 {
@@ -113,8 +208,13 @@ void WebProcessor::Execute()
 	m_requestHeaders.clear();
 	m_contentType.clear();
 	m_corsAllowed = false;
+	m_bodyPending = false;
 
-	ParseHeaders();
+	if (const char* errCode = ParseHeaders())
+	{
+		SendErrorResponse(errCode, false);
+		return;
+	}
 	// Whatever the method is, an unread body would be taken for the next request of the connection.
 	m_bodyPending = m_contentLen > 0;
 
@@ -229,34 +329,70 @@ void WebProcessor::DiscardUnreadBody()
 	m_bodyPending = false;
 }
 
-void WebProcessor::ParseHeaders()
+const char* WebProcessor::ParseHeaders()
 {
 	// reading http header
-	char buffer[1024];
+	char buffer[MAX_HEADER_LINE_SIZE];
 	m_contentLen = 0;
 	bool incomplete = false;
 	bool hasContentLen = false;
 	bool unclearLen = false;
+	bool hasCookieHeader = false;
+	size_t cookieBytes = 0;
 	int lineLen = 0;
+	const auto fail = [this](const char* message, const char* status) -> const char*
+	{
+		warn("Invalid-request: %s", message);
+		m_keepAlive = false;
+		return status;
+	};
 	while (char* p = m_connection->ReadLine(buffer, static_cast<int>(sizeof(buffer)), &lineLen))
 	{
+		const std::string_view line(p, static_cast<size_t>(lineLen));
+		if (HasNul(line))
+		{
+			return fail("NUL in header", ERR_HTTP_BAD_REQUEST);
+		}
 		// The rest of a line that did not fit must not be read as another header.
 		if (incomplete)
 		{
-			incomplete = p[lineLen - 1] != '\n';
+			incomplete = !line.ends_with('\n');
 			continue;
 		}
-		if (p[lineLen - 1] != '\n')
+
+		const bool complete = line.ends_with('\n');
+		const bool cookie = !strncasecmp(p, COOKIE_HEADER_PREFIX.data(), COOKIE_HEADER_PREFIX.size());
+		// A cookie line can be longer than the buffer, it is read to its end below.
+		if (!complete && !cookie)
 		{
 			// A truncated header line can hide the real Content-Length.
 			incomplete = true;
 			unclearLen = true;
 			continue;
 		}
-		if (memchr(p, '\0', static_cast<size_t>(lineLen)) != nullptr)
+		if (cookie)
 		{
-			// Embedded NUL makes a header ambiguous between parsers.
-			unclearLen = true;
+			CookieHeaderRead read = ReadCookieHeader(*m_connection, line, complete, cookieBytes);
+			cookieBytes = read.cookieBytes;
+			if (read.result == CookieHeaderResult::TooLarge)
+			{
+				return fail("cookies too long", ERR_HTTP_REQUEST_HEADER_FIELDS_TOO_LARGE);
+			}
+			if (read.result == CookieHeaderResult::Invalid)
+			{
+				return fail("NUL in header", ERR_HTTP_BAD_REQUEST);
+			}
+			if (read.result == CookieHeaderResult::Incomplete)
+			{
+				unclearLen = true;
+				continue;
+			}
+			if (hasCookieHeader)
+			{
+				m_cookieHeader += "; ";
+			}
+			m_cookieHeader += read.cookie;
+			hasCookieHeader = true;
 			continue;
 		}
 		if (*p == ' ' || *p == '\t')
@@ -317,11 +453,6 @@ void WebProcessor::ParseHeaders()
 		{
 			m_gzip = strstr(p, "gzip");
 		}
-		else if (!strncasecmp(p, "Cookie: ", 8))
-		{
-			// Kept whole: browsers may send several Auth-Token cookies for stale paths.
-			m_cookieHeader = p + 8;
-		}
 		else if (!strncasecmp(p, "X-Forwarded-For: ", 17))
 		{
 			m_forwardedFor = p + 17;
@@ -367,6 +498,7 @@ void WebProcessor::ParseHeaders()
 	}
 
 	debug("URL=%s", *m_url);
+	return nullptr;
 }
 
 bool WebProcessor::ParseUrl()
@@ -753,32 +885,16 @@ void WebProcessor::SendOptionsResponse()
 
 void WebProcessor::SendErrorResponse(const char* errCode, bool printWarning)
 {
-	const char* RESPONSE_HEADER =
-		"HTTP/1.1 %s\r\n"
-		"Connection: %s\r\n"
-		"Content-Length: %i\r\n"
-		"Content-Type: text/html\r\n"
-		"%s"
-		"Server: nzbget-%s\r\n"
-		"\r\n";
-
 	if (printWarning)
 	{
 		warn("Web-Server: %s, Resource: %s", errCode, *m_url);
 	}
+	WriteErrorResponse(*m_connection, errCode, m_keepAlive, BuildCorsHeaders(false));
+}
 
-	BString<1024> responseBody("<html><head><title>%s</title></head><body>Error: %s</body></html>",
-		errCode, errCode);
-	int pageContentLen = responseBody.Length();
-
-	std::string corsHeaders = BuildCorsHeaders(false);
-	BString<1024> responseHeader(RESPONSE_HEADER, errCode,
-		m_keepAlive ? "keep-alive" : "close",
-		pageContentLen, corsHeaders.c_str(), Util::VersionRevision());
-
-	// Send the response answer
-	m_connection->Send(responseHeader, responseHeader.Length());
-	m_connection->Send(responseBody, pageContentLen);
+void WebProcessor::SendEarlyErrorResponse(Connection& connection, const char* errCode)
+{
+	WriteErrorResponse(connection, errCode, false, "");
 }
 
 void WebProcessor::SendRedirectResponse(const char* url)
