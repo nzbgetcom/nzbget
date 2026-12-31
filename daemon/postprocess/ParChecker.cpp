@@ -871,7 +871,7 @@ void ParChecker::SortExtraFiles(std::vector<std::string>& extrafiles)
 	);
 }
 
-void ParChecker::FindExtraFiles(std::vector<std::string> extrafiles, const char* directory, bool externalDir)
+void ParChecker::FindExtraFiles(std::vector<std::string>& extrafiles, const char* directory, bool externalDir)
 {
 	DirBrowser dir(directory);
 	while (const char* filename = dir.Next())
