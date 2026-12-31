@@ -19,7 +19,6 @@ include(${CMAKE_SOURCE_DIR}/cmake/libxml2.cmake)
 include(${CMAKE_SOURCE_DIR}/cmake/boost.cmake)
 include(${CMAKE_SOURCE_DIR}/cmake/rapidyenc.cmake)
 include(${CMAKE_SOURCE_DIR}/cmake/par2-turbo.cmake)
-include(${CMAKE_SOURCE_DIR}/lib/sources.cmake)
 
 find_package(Threads REQUIRED)
 
@@ -50,7 +49,6 @@ set(HAVE_CTIME_R_3 1)
 set(HAVE_VARIADIC_MACROS 1)
 set(HAVE_GETADDRINFO 1)
 set(SOCKLEN_T socklen_t)
-set(HAVE_REGEX_H 1)
 
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
 	set(_CRTDBG_MAP_ALLOC 1)

@@ -21,6 +21,7 @@
 
 #include <format>
 #include <fstream>
+#include <boost/regex.hpp>
 #include "Validators.h"
 
 namespace SystemHealth
@@ -304,11 +305,11 @@ Status ValidHost(std::string_view hostname, Connection::EIPVersion ipv)
 		return Status::Ok();
 	}
 
-	static const std::regex regex(
+	static const boost::regex regex(
 		R"(^([a-zA-Z0-9_]|[a-zA-Z0-9_][a-zA-Z0-9_\-]{0,61}[a-zA-Z0-9_])(\.([a-zA-Z0-9_]|[a-zA-Z0-9_][a-zA-Z0-9_\-]{0,61}[a-zA-Z0-9_]))*$)"
 	);
 
-	if (!hasBrackets && std::regex_match(hostname.begin(), hostname.end(), regex))
+	if (!hasBrackets && boost::regex_match(hostname.begin(), hostname.end(), regex))
 	{
 		return Status::Ok();
 	}

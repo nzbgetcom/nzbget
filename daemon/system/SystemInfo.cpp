@@ -19,7 +19,7 @@
 
 #include "nzbget.h"
 
-#include <regex>
+#include <boost/regex.hpp>
 #include <boost/version.hpp>
 
 #include "SystemInfo.h"
@@ -354,9 +354,9 @@ namespace System
 	{
 		// e.g. 7-Zip (a) 19.00 (x64) : Copyright (c) 1999-2018 Igor Pavlov : 2019-02-21
 		// e.g. UNRAR 5.70 x64 freeware      Copyright (c) 1993-2019 Alexander Roshal
-		static const std::regex pattern(R"([0-9]+\.[0-9]+)"); // float number
-		std::smatch match;
-		if (std::regex_search(line, match, pattern))
+		static const boost::regex pattern(R"([0-9]+\.[0-9]+)"); // float number
+		boost::smatch match;
+		if (boost::regex_search(line, match, pattern))
 		{
 			return match[0].str();
 		}

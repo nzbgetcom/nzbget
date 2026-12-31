@@ -20,6 +20,8 @@
 
 #include "nzbget.h"
 
+#include <boost/regex.hpp>
+
 #include "Deobfuscation.h"
 #include "FileTypes.h"
 #include "FileSystem.h"
@@ -43,11 +45,11 @@ namespace
 	constexpr size_t MIN_CASE_TRANSITIONS_FOR_HASH = 3;
 	constexpr size_t MIN_ALNUM_ALTERNATIONS_FOR_HASH = 6;
 
-	static const std::regex TOKEN_SPLIT_REGEX{ R"([^._\- \[\]()]+)" };
-	static const std::regex EXCLUDED_MULTIPART_REGEX{ 
-		R"((part\d+\.(rar|par2)$)|(vol\d+\+\d+\.par2$))", std::regex::icase 
+	static const boost::regex TOKEN_SPLIT_REGEX{ R"([^._\- \[\]()]+)" };
+	static const boost::regex EXCLUDED_MULTIPART_REGEX{ 
+		R"((part\d+\.(rar|par2)$)|(vol\d+\+\d+\.par2$))", boost::regex::icase 
 	};
-	// The filename search below (FindFilename) used to be the std::regex
+	// The filename search below (FindFilename) used to be the regular expression
 	//
 	//   (?:^|[/D])( N+ (?: \[T*\] N* )* \.(?:[A-Za-z0-9]+(?=")|[A-Za-z0-9]{2,4}(?=$|\]|[ -]*(?:yEnc|\())) )
 	//
@@ -185,18 +187,18 @@ namespace
 
 		return std::string_view::npos;
 	}
-	static const std::array<std::regex, 11> HASHED_RELEASES_REGEXES{
-		std::regex{ "^[0-9a-zA-Z]{24,}" },
-		std::regex{ "^[a-z0-9]{16,256}$" },
-		std::regex{ "^[0-9]{16,}$" },
-		std::regex{ "^abc$", std::regex::icase },
-		std::regex{ "^abc[-_. ]xyz", std::regex::icase },
-		std::regex{ "^123$" },
-		std::regex{ "^b00bs$", std::regex::icase },
-		std::regex{ "^Backup_[0-9]{5,256}S[0-9]{2}-[0-9]{2}$" },
-		std::regex{ "^[0-9]{6}_[0-9]{2}$" },
-		std::regex{ "^[A-Z]{11}[0-9]{3}$" },
-		std::regex{ "^[a-z]{12}[0-9]{3}$" },
+	static const std::array<boost::regex, 11> HASHED_RELEASES_REGEXES{
+		boost::regex{ "^[0-9a-zA-Z]{24,}" },
+		boost::regex{ "^[a-z0-9]{16,256}$" },
+		boost::regex{ "^[0-9]{16,}$" },
+		boost::regex{ "^abc$", boost::regex::icase },
+		boost::regex{ "^abc[-_. ]xyz", boost::regex::icase },
+		boost::regex{ "^123$" },
+		boost::regex{ "^b00bs$", boost::regex::icase },
+		boost::regex{ "^Backup_[0-9]{5,256}S[0-9]{2}-[0-9]{2}$" },
+		boost::regex{ "^[0-9]{6}_[0-9]{2}$" },
+		boost::regex{ "^[A-Z]{11}[0-9]{3}$" },
+		boost::regex{ "^[a-z]{12}[0-9]{3}$" },
 	};
 
 	std::string_view StripOneExtension(std::string_view str)
@@ -740,7 +742,7 @@ namespace Deobfuscation
 		}
 
 		// Preserve multipart archives (part01.rar, vol01.par2) so file sequences remain intact for extraction
-		if (std::regex_search(str.begin(), str.end(), EXCLUDED_MULTIPART_REGEX))
+		if (boost::regex_search(str.begin(), str.end(), EXCLUDED_MULTIPART_REGEX))
 		{
 			return false;
 		}
@@ -750,7 +752,7 @@ namespace Deobfuscation
 		// Check known hashed release patterns against the entire stem
 		for (const auto& rx : HASHED_RELEASES_REGEXES)
 		{
-			if (std::regex_search(stem, rx)) return true;
+			if (boost::regex_search(stem, rx)) return true;
 		}
 
 		auto isMixed = [](std::string_view tok)
@@ -769,8 +771,8 @@ namespace Deobfuscation
 			return true;
 		};
 
-		auto tokBegin = std::cregex_iterator(stem.data(), stem.data() + stem.size(), TOKEN_SPLIT_REGEX);
-		auto tokEnd = std::cregex_iterator();
+		auto tokBegin = boost::cregex_iterator(stem.data(), stem.data() + stem.size(), TOKEN_SPLIT_REGEX);
+		auto tokEnd = boost::cregex_iterator();
 		std::string_view prevTok{};
 
 		// Check individual tokens and split adjacent mixed-case tokens against hash heuristics

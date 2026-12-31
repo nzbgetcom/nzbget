@@ -182,15 +182,6 @@ endif()
 include(${CMAKE_SOURCE_DIR}/cmake/rapidyenc.cmake)
 target_link_libraries(libnzbget PUBLIC rapidyenc::rapidyenc)
 
-check_include_files(regex.h HAVE_SYSTEM_REGEX_H)
-set(HAVE_REGEX_H ${HAVE_SYSTEM_REGEX_H})
-
-if(NOT HAVE_SYSTEM_REGEX_H)
-	list(APPEND EXTERNAL_DEPS regex)
-endif()
-
-include(${CMAKE_SOURCE_DIR}/lib/sources.cmake)
-
 if(NOT DISABLE_PARCHECK)
 	include(${CMAKE_SOURCE_DIR}/cmake/par2-turbo.cmake)
 	target_link_libraries(libnzbget PUBLIC par2-turbo::par2-turbo)

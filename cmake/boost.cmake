@@ -66,4 +66,7 @@ endif()
 # Disable Boost auto-linking; dependencies are linked explicitly via CMake targets.
 add_compile_definitions(BOOST_ALL_NO_LIB)
 
+# Boost.Regex without the functions of Windows for upper and lower case, so that it does the same on all systems.
+add_compile_definitions(BOOST_REGEX_USE_CPP_LOCALE)
+
 target_link_libraries(libnzbget PUBLIC Boost::json)

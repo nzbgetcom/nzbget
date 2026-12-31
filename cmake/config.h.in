@@ -94,9 +94,6 @@
 /* Define to 1 if pthread_cancel is supported */
 #cmakedefine HAVE_PTHREAD_CANCEL @HAVE_PTHREAD_CANCEL@
 
-/* Define to 1 if you have the <regex.h> header file. */
-#cmakedefine HAVE_REGEX_H @HAVE_REGEX_H@
-
 /* Define to 1 if _SC_NPROCESSORS_ONLN is present in unistd.h */
 #cmakedefine HAVE_SC_NPROCESSORS_ONLN @HAVE_SC_NPROCESSORS_ONLN@
 
