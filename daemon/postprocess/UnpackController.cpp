@@ -719,6 +719,49 @@ bool UnpackController::FileHasRarSignature(const char* filename)
 	return rar;
 }
 
+// Moves a file or a directory out of the _unpack-dir. An existing file is replaced. An existing directory cannot be replaced:
+// there both contents are put together, for example when a download is post-processed again.
+bool UnpackController::MoveUnpacked(const char* source, const char* destination, bool hidden)
+{
+	// A link is not a directory here. Otherwise an archive could put files into the place where its link points to.
+	const auto isDirectory = [](const char* path)
+	{
+		fs::error_code ec;
+		return fs::is_directory(fs::symlink_status(fs::u8path(path), ec));
+	};
+
+	bool ok = true;
+	if (isDirectory(source) && isDirectory(destination))
+	{
+		DirBrowser dir(source);
+		while (const char* filename = dir.Next())
+		{
+			const CString from = CString::FormatStr("%s%c%s", source, PATH_SEPARATOR, filename);
+			const CString to = CString::FormatStr("%s%c%s", destination, PATH_SEPARATOR, filename);
+			ok = MoveUnpacked(from, to, hidden || filename[0] == '.') && ok;
+		}
+	}
+	else
+	{
+		// silently overwrite existing files
+		FileSystem::DeleteFile(destination);
+
+		if (!FileSystem::MoveFile(source, destination) && !hidden)
+		{
+			PrintMessage(Message::mkError, "Could not move file %s to %s: %s", source, destination,
+				*FileSystem::GetLastErrorMessage());
+			ok = false;
+		}
+	}
+
+#ifndef WIN32
+	// Fixing file or directory permissions overridden by the unpacker
+	FileSystem::RestoreFileOrDirPermissions(destination);
+#endif
+
+	return ok;
+}
+
 bool UnpackController::Cleanup()
 {
 	// By success:
@@ -742,23 +785,7 @@ bool UnpackController::Cleanup()
 			BString<1024> srcFile("%s%c%s", *m_unpackDir, PATH_SEPARATOR, filename);
 			BString<1024> dstFile("%s%c%s", destDir, PATH_SEPARATOR, *FileSystem::MakeValidFilename(filename));
 
-			// silently overwrite existing files
-			FileSystem::DeleteFile(dstFile);
-
-			bool hiddenFile = filename[0] == '.';
-
-			if (!FileSystem::MoveFile(srcFile, dstFile) && !hiddenFile)
-			{
-				PrintMessage(Message::mkError, "Could not move file %s to %s: %s", *srcFile, *dstFile,
-					*FileSystem::GetLastErrorMessage());
-				ok = false;
-			}
-
-#ifndef WIN32
-			// Fixing file or directory permissions overridden by the unpacker
-			FileSystem::RestoreFileOrDirPermissions(dstFile.Str());
-#endif
-
+			ok = MoveUnpacked(srcFile, dstFile, filename[0] == '.') && ok;
 			extractedFiles.push_back(filename);
 		}
 
