@@ -329,14 +329,8 @@ var Frontend = (new function($)
 
 	function initControls()
 	{
-		mobileSafari = $.browser.safari && navigator.userAgent.toLowerCase().match(/(iphone|ipod|ipad)/) != null;
+		mobileSafari = /iphone|ipod|ipad/i.test(navigator.userAgent);
 		scrollbarWidth = calcScrollbarWidth();
-
-		var FadeMainTabs = !$.browser.opera;
-		if (!FadeMainTabs)
-		{
-			$('#DownloadsTab').removeClass('fade').removeClass('in');
-		}
 
 		$('#Navbar a[data-toggle="tab"]').on('show', beforeTabShow);
 		$('#Navbar a[data-toggle="tab"]').on('shown', afterTabShow);
@@ -1239,7 +1233,7 @@ var ConfirmDialog = (new function($)
 		}
 		var helpId = $('#' + id + '_Help').html();
 		$('#ConfirmDialog_Help').attr('href', '#' + helpId);
-		Util.show('#ConfirmDialog_Help', helpId !== null);
+		Util.show('#ConfirmDialog_Help', !!helpId);
 
         if (selCount > 1)
         {

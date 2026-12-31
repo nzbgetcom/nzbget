@@ -189,9 +189,9 @@ var DownloadsEditDialog = (new function($)
 		$('#DownloadsEdit_Title').html(Util.textToHtml(Util.formatNZBName(group.NZBName)) +
 		    (group.Kind === 'URL' ? '&nbsp;<span class="label label-info text-uppercase">' + I18n.translate('label_kind_url') + '</span>' : ''));
 
-		$('#DownloadsEdit_NZBName').attr('value', group.NZBName);
+		$('#DownloadsEdit_NZBName').val(group.NZBName);
 		$('#DownloadsEdit_NZBName').attr('readonly', group.postprocess);
-		$('#DownloadsEdit_URL').attr('value', group.URL);
+		$('#DownloadsEdit_URL').val(group.URL);
 
 		// Priority
 		var v = $('#DownloadsEdit_Priority');
@@ -1532,7 +1532,7 @@ var DownloadsSplitDialog = (new function($)
 		Refresher.pause();
 		splitEditIDList = editIDList;
 		var groupName = group.NZBName + ' (' + editIDList[0] + (editIDList.length > 1 ? '-' + editIDList[editIDList.length-1] : '') + ')';
-		$('#DownloadsSplit_NZBName').attr('value', groupName);
+		$('#DownloadsSplit_NZBName').val(groupName);
 		$DownloadsSplitDialog.modal({backdrop: 'static'});
 	}
 
@@ -1757,7 +1757,7 @@ var HistoryEditDialog = (new function($)
 		$('#HistoryEdit_CategoryGroup').toggleClass('control-group-last', hist.Kind === 'URL');
 
 		Util.show('#HistoryEdit_URLGroup', hist.Kind === 'URL');
-		$('#HistoryEdit_URL').attr('value', hist.URL);
+		$('#HistoryEdit_URL').val(hist.URL);
 
 		var postParamConfig = ParamTab.createPostParamConfig();
 		var postParam = hist.Kind === 'NZB' && postParamConfig[0].options.length > 0;
