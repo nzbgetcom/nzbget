@@ -112,7 +112,7 @@ BOOST_AUTO_TEST_CASE(CollectionAnalyzerSidecarNamingTest)
 		"Movie.2026.fre.srt");
 
 	BOOST_CHECK_EQUAL(
-		CollectionAnalyzer::ResolveSubtitleName("Movie.2026", "obfuscated_sub", ".srt"),
+		CollectionAnalyzer::ResolveSubtitleName("Movie.2026", "33f5e57280cf9321825f9243daa1dcb0", ".srt"),
 		"Movie.2026.srt");
 
 	BOOST_CHECK_EQUAL(
@@ -685,6 +685,47 @@ BOOST_AUTO_TEST_CASE(CollectionAnalyzerDiscDescriptorKnownExtensionTest)
 	BOOST_CHECK(result.mainVideo.filename.empty());
 
 	fs::remove_all(tempDir);
+}
+
+// They say which language they are for, so only a part of the name must not get lost.
+BOOST_AUTO_TEST_CASE(SubtitlesKeepTheirMeaning)
+{
+	const auto plan = [](const std::vector<std::string>& files)
+	{
+		const fs::path dir = fs::temp_directory_path() / "nzbget-subtitles";
+		fs::remove_all(dir);
+		for (const std::string& file : files)
+		{
+			fs::create_directories((dir / file).parent_path());
+			std::ofstream(dir / file) << std::string(file.ends_with(".mkv") ? 1000 : 10, 'x');
+		}
+		std::map<std::string, std::string> renamed;
+		for (const auto& action : CollectionAnalyzer::BuildPlan(dir, "Release.Title", nullptr).actions)
+		{
+			renamed[action.oldFilename] = action.newFilename;
+		}
+		fs::remove_all(dir);
+		return renamed;
+	};
+	using Names = std::map<std::string, std::string>;
+
+	// They fit to the video already.
+	BOOST_CHECK(plan({ "Movie.2026.mkv", "Movie.2026.srt", "Movie.2026.en.srt", "Movie.2026.en.forced.srt", "movie.2026.pt-BR.srt",
+		"Movie.2026_German.srt" }) == Names());
+
+	// The language is the name of the file.
+	BOOST_CHECK(plan({ "Movie.2026.mkv", "Subs/2_English.srt", "Subs/3_English.srt", "Subs/German Forced.srt" }) == (Names{
+		{ "2_English.srt", "Movie.2026.2_English.srt" },
+		{ "3_English.srt", "Movie.2026.3_English.srt" },
+		{ "German Forced.srt", "Movie.2026.German Forced.srt" } }));
+
+	const std::string random = "33f5e57280cf9321825f9243daa1dcb0";
+	BOOST_CHECK(plan({ random + ".mkv", random + ".srt", random + ".en.srt", random + ".en.forced.srt", random + ".pt-BR.sdh.srt" }) == (Names{
+		{ random + ".mkv", "Release.Title.mkv" },
+		{ random + ".srt", "Release.Title.srt" },
+		{ random + ".en.srt", "Release.Title.en.srt" },
+		{ random + ".en.forced.srt", "Release.Title.en.forced.srt" },
+		{ random + ".pt-BR.sdh.srt", "Release.Title.pt-BR.sdh.srt" } }));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
