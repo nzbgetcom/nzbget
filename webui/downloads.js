@@ -1055,10 +1055,10 @@ var DownloadsUI = (new function($)
 		if (dupeCheck && dupeKey != '' && UISettings.dupeBadges)
 		{
 			return ' <span class="label' + (dupeMode === 'FORCE' ? ' label-important' : '') +
-				'" title="' + I18n.translate('desc_duplicate_key', dupeKey) +
+				'" title="' + Util.textToAttr(I18n.translate('desc_duplicate_key', dupeKey) +
 				(dupeScore !== 0 ? '; score: ' + dupeScore : '') +
-				(dupeMode !== 'SCORE' ? '; mode: ' + dupeMode.toLowerCase() : '') +
-				'">' + formatDupeText(dupeKey, dupeScore, dupeMode) + '</span> ';
+				(dupeMode !== 'SCORE' ? '; mode: ' + dupeMode.toLowerCase() : '')) +
+				'">' + Util.textToHtml(formatDupeText(dupeKey, dupeScore, dupeMode)) + '</span> ';
 		}
 		else
 		{
