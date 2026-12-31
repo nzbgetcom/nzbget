@@ -214,6 +214,62 @@
     "message": "System",
     "description": "Navigation link to System section"
   },
+  "nav_new_options": {
+    "message": "New options",
+    "description": "Navigation link to the page with the new options of each version"
+  },
+  "newopt_info": {
+    "message": "What has changed in the settings with each version. Click on an option to go to it.",
+    "description": "Text above the list of new options"
+  },
+  "newopt_version": {
+    "message": "Version $1",
+    "description": "Heading above the new options of a version. $1 is a number like 27.0"
+  },
+  "newopt_option": {
+    "message": "Option",
+    "description": "Column with the name of an option"
+  },
+  "newopt_change": {
+    "message": "Change",
+    "description": "Column with what has changed about an option"
+  },
+  "newopt_your_value": {
+    "message": "Your value",
+    "description": "Column with the current value of an option"
+  },
+  "newopt_added": {
+    "message": "New, default: $1",
+    "description": "An option that did not exist before. $1 is its default value"
+  },
+  "newopt_changed": {
+    "message": "Default changed: $1 → $2",
+    "description": "$1 is the old and $2 the new default value of an option"
+  },
+  "newopt_behavior": {
+    "message": "Works differently: $1",
+    "description": "Change of an option on the page \"New options\". $1 is a placeholder for a text about the difference"
+  },
+  "newopt_behavior_restrictedusername": {
+    "message": "this user can no longer manage extensions, start scripts or control the program",
+    "description": "What is different with the option RestrictedUsername. Follows \"Works differently:\""
+  },
+  "newopt_removed": {
+    "message": "Removed, no longer needed",
+    "description": "An option that does not exist anymore"
+  },
+  "newopt_not_set": {
+    "message": "Not set, the default applies",
+    "description": "The option is missing in the configuration file"
+  },
+  "newopt_still_old": {
+    "message": "This is still the old default",
+    "description": "Hint below a value of the user"
+  },
+  "newopt_empty": {
+    "message": "(empty)",
+    "description": "Shown instead of an empty value"
+  },
   "btn_save_all_changes": {
     "message": "Save all changes",
     "description": "Button to save configuration changes"

@@ -55,6 +55,7 @@
 	<script language="javascript" type="text/javascript" src="history.js"></script>
 	<script language="javascript" type="text/javascript" src="upload.js"></script>
 	<script language="javascript" type="text/javascript" src="config.js"></script>
+	<script language="javascript" type="text/javascript" src="newoptions.js"></script>
 	<script language="javascript" type="text/javascript" src="feed.js"></script>
 	<script language="javascript" type="text/javascript" src="system-info.js"></script>
 	<script language="javascript" type="text/javascript" src="statistics.js"></script>
@@ -63,7 +64,7 @@
 
 	<!-- Loading all javascript files from libraries and NZBGet in one request -->
 	<!-- %if-not-debug% -->
-	<script language="javascript" type="text/javascript" src="combined.js?lib/jquery.min.js+lib/bootstrap.min.js+lib/raphael.min.js+lib/elycharts.min.js+i18n.js+datetime.js+fasttable.js+index.js+util.js+downloads.js+edit.js+status.js+messages.js+history.js+upload.js+config.js+feed.js+system-info.js+statistics.js+system-health.js"></script>
+	<script language="javascript" type="text/javascript" src="combined.js?lib/jquery.min.js+lib/bootstrap.min.js+lib/raphael.min.js+lib/elycharts.min.js+i18n.js+datetime.js+fasttable.js+index.js+util.js+downloads.js+edit.js+status.js+messages.js+history.js+upload.js+config.js+newoptions.js+feed.js+system-info.js+statistics.js+system-health.js"></script>
 	<!-- %end% -->
 
 	<style>.hide{display:none;}</style>
@@ -634,6 +635,7 @@
 								</a>
 							</li>
 							<li class="config-static"><a class="text-uppercase" href="#Config-System" data-i18n="nav_system"></a></li>
+							<li class="config-static"><a class="text-uppercase" href="#Config-NewOptions" data-i18n="nav_new_options"></a></li>
 						</ul>
 						<div class="visible-desktop">
 							<div class="config-save-desktop">
@@ -1075,6 +1077,8 @@
 										</form>
 									</div>
 								</div>
+
+								<div id="ConfigNewOptions" class="config-static hide"></div>
 
 								<div id="ConfigLicenses" class="config-static">
 									<h4 data-i18n="license_title_copyright"></h4>
