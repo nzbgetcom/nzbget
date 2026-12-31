@@ -31,48 +31,6 @@
 	var initialized = false;
 	var readyCallbacks = [];
 
-	// Polyfill for Intl.DateTimeFormat for very old browsers
-	if (typeof window.Intl === 'undefined' || typeof window.Intl.DateTimeFormat === 'undefined') {
-		window.Intl = window.Intl || {};
-		window.Intl.DateTimeFormat = function(locale, options) {
-			this.options = options || {};
-			this.locale = locale || 'en-US';
-
-			this.format = function(date) {
-				if (!date || isNaN(date.getTime())) return '';
-
-				var datePart = date.toLocaleDateString(this.locale, {
-					year: this.options.year,
-					month: this.options.month,
-					day: this.options.day
-				});
-
-				if (this.options.hour && this.options.minute) {
-					var h = date.getHours();
-					var m = date.getMinutes();
-					var s = date.getSeconds();
-					var suffix = '';
-
-					if (this.options.hour12 === true) {
-						suffix = h >= 12 ? ' PM' : ' AM';
-						h = h % 12;
-						h = h ? h : 12; 
-					}
-
-					var timeStr = (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m;
-					
-					if (this.options.second) {
-						timeStr += ':' + (s < 10 ? '0' : '') + s;
-					}
-					
-					return datePart + ', ' + timeStr + suffix;
-				}
-				
-				return datePart;
-			};
-		};
-	}
-
 	this.init = function()
 	{
 		var self = this;

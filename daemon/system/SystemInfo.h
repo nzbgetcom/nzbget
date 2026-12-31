@@ -76,7 +76,6 @@ namespace System
 		Tool GetUnrar() const;
 		void InitLibsInfo();
 		std::string ParseUnpackerVersion(const std::string& line) const;
-		std::string ParseParVersion(const std::string& line) const;
 		std::string GetToolPath(const char* cmd) const;
 		std::string GetUnpackerVersion(const std::string& path, const char* marker) const;\
 		std::optional<std::string> FindPython() const;

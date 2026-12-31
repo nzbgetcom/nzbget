@@ -71,19 +71,14 @@ public:
 	int GetPort() { return m_port; }
 	bool GetTls() { return m_tls; }
 	const char* GetCipher() const { return m_cipher.c_str(); }
-	void SetCipher(const char* cipher) { m_cipher = cipher ? cipher : ""; }
 	void SetTimeout(int timeout) { m_timeout = timeout; }
-	void SetIPVersion(EIPVersion ipVersion) { m_ipVersion = ipVersion; }
 	EStatus GetStatus() { return m_status; }
 	void SetSuppressErrors(bool suppressErrors);
-	bool GetSuppressErrors() { return m_suppressErrors; }
 	const char* GetRemoteAddr();
-	bool GetGracefull() { return m_gracefull; }
 	void SetGracefull(bool gracefull) { m_gracefull = gracefull; }
 	void SetForceClose(bool forceClose) { m_forceClose = forceClose; }
 	bool StartTls(bool isClient, const char* certFile, const char* keyFile);
 	void SetCertVerifLevel(unsigned int level) { m_certVerifLevel = level; }
-	int FetchTotalBytesRead();
 
 protected:
 	std::string m_host;
@@ -99,7 +94,6 @@ protected:
 	int m_timeout = 60;
 	bool m_suppressErrors = true;
 	BString<100> m_remoteAddr;
-	int m_totalBytesRead = 0;
 	bool m_gracefull = false;
 	bool m_forceClose = false;
 	unsigned int m_certVerifLevel;

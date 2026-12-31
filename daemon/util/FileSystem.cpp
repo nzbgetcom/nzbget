@@ -257,15 +257,6 @@ CString FileSystem::GetCurrentDirectory()
 #endif
 }
 
-bool FileSystem::SetCurrentDirectory(const char* dirFilename)
-{
-#ifdef WIN32
-	return ::SetCurrentDirectoryW(UtfPathToWidePath(dirFilename));
-#else
-	return chdir(dirFilename) == 0;
-#endif
-}
-
 bool FileSystem::DirEmpty(const char* dirFilename)
 {
 	DirBrowser dir(dirFilename);

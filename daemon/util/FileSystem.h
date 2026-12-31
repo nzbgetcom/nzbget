@@ -173,7 +173,6 @@ public:
 	static bool DeleteDirectoryWithContent(const char* dirFilename, CString& errmsg);
 	static bool ForceDirectories(const char* path, CString& errmsg);
 	static CString GetCurrentDirectory();
-	static bool SetCurrentDirectory(const char* dirFilename);
 	static int64 FileSize(const char* filename);
 	static std::optional<DiskState> GetDiskState(const char* path);
 	static bool DirEmpty(const char* dirFilename);

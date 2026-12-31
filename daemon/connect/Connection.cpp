@@ -412,7 +412,6 @@ char* Connection::ReadLine(char* buffer, int size, int* bytesReadOut)
 			}
 			else
 			{
-				m_totalBytesRead += bufAvail;
 			}
 			bufPtr = m_readBuf;
 			m_readBuf[bufAvail] = '\0';
@@ -509,7 +508,6 @@ int Connection::TryRecv(char* buffer, int size)
 	}
 	else
 	{
-		m_totalBytesRead += received;
 	}
 
 	return received;
@@ -546,7 +544,6 @@ bool Connection::Recv(char * buffer, int size)
 		}
 		bufPtr += received;
 		NeedBytes -= received;
-		m_totalBytesRead += received;
 	}
 	return true;
 }
@@ -1143,13 +1140,6 @@ const char* Connection::GetRemoteAddr()
 	}
 
 	return m_remoteAddr;
-}
-
-int Connection::FetchTotalBytesRead()
-{
-	int total = m_totalBytesRead;
-	m_totalBytesRead = 0;
-	return total;
 }
 
 

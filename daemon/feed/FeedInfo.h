@@ -95,9 +95,7 @@ public:
 	bool GetForce() { return m_force; }
 	void SetForce(bool force) { m_force = force; }
 	bool GetBacklog() { return m_backlog; }
-	void SetBacklog(bool backlog) { m_backlog = backlog; }
 	CategorySource GetCategorySource() const { return m_categorySource; }
-	void SetCategorySource(CategorySource categorySource) { m_categorySource = categorySource; }
 
 private:
 	int m_id;

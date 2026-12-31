@@ -122,7 +122,6 @@ public:
 	static std::vector<CString> SplitStr(const char* str, const char* separators);
 	static bool EndsWith(std::string_view str, std::string_view suffix, bool caseSensitive);
 	static bool EndsWith(const char* str, const char* suffix, bool caseSensitive);
-	static bool AlphaNum(const char* str);
 
 	template<typename T, typename U>
 	static constexpr bool CmpEqual(T t, U u) noexcept
@@ -139,12 +138,6 @@ public:
 		{
 			return u >= 0 && std::make_unsigned_t<U>(u) == t;
 		}
-	}
-	
-	template<typename T, typename U>
-	static constexpr bool CmpNotEqual(T t, U u) noexcept
-	{
-		return !CmpEqual(t, u);
 	}
 	
 	template<typename T, typename U>
@@ -168,18 +161,6 @@ public:
 	static constexpr bool CmpGreater(T t, U u) noexcept
 	{
 		return CmpLess(u, t);
-	}
-	
-	template<typename T, typename U>
-	static constexpr bool CmpLessEqual(T t, U u) noexcept
-	{
-		return !CmpLess(u, t);
-	}
-	
-	template<typename T, typename U>
-	static constexpr bool CmpGreaterEqual(T t, U u) noexcept
-	{
-		return !CmpLess(t, u);
 	}
 	
 	template <typename From, typename To,

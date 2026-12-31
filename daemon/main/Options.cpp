@@ -179,7 +179,6 @@ void Options::Init(const char* exeName, const char* configFilename, bool noConfi
 	if (end) *end = '\0';
 	SetOption(APPDIR.data(), filename);
 	m_appDir = *filename;
-	m_appDirPath = fs::u8path(*m_appDir);
 
 	SetOption(APPVERSION.data(), Util::VersionRevision());
 
@@ -629,8 +628,6 @@ void Options::InitOptions()
 	m_unpackIgnoreExt		= GetOption(UNPACKIGNOREEXT.data());
 
 	m_configTemplatePath = fs::u8path(*m_configTemplate);
-	m_secureCertPath = fs::u8path(*m_secureCert);
-	m_secureKeyPath = fs::u8path(*m_secureKey);
 	m_certStorePath = fs::u8path(*m_certStore);
 	m_lockFilePath = fs::u8path(*m_lockFile);
 	m_logFilePath = fs::u8path(*m_logFile);
