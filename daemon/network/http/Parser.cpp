@@ -79,7 +79,6 @@ void Parser::Reset() noexcept
 	m_response = Response{};
 	m_line.clear();
 	m_partial.clear();
-	m_pending.clear();
 	m_trailerSize = 0;
 	m_bodySize = 0;
 	m_remaining = 0;
@@ -98,7 +97,6 @@ Result<void> Parser::Feed(std::string_view data, BodySink& sink)
 		return Error::ProtocolViolation;
 	}
 
-	m_pending.clear();
 	std::string_view input = data;
 	while (!input.empty())
 	{
@@ -109,35 +107,23 @@ Result<void> Parser::Feed(std::string_view data, BodySink& sink)
 
 			case State::Head:
 			{
-				const auto end = input.find("\r\n\r\n");
-				if (end != std::string_view::npos)
+				// The end of the head can be split between this call and the one before, so the last three bytes of that one
+				// are searched again. It has to be the first one: the body may have an empty line too.
+				constexpr std::string_view HEAD_END = "\r\n\r\n";
+				const size_t before = m_line.size();
+				m_line.append(input);
+				const auto end = m_line.find(HEAD_END, before - std::min(before, HEAD_END.size() - 1));
+				const size_t headSize = end == std::string::npos ? m_line.size() : end + HEAD_END.size();
+				if (headSize > m_limits.maxHeaderSize)
 				{
-					if (m_line.size() + end + 4 > m_limits.maxHeaderSize)
-					{
-						return Fail(Error::MessageTooLarge);
-					}
-					m_line.append(input.substr(0, end));
-					input = input.substr(end + 4);
+					return Fail(Error::MessageTooLarge);
 				}
-				else
+				if (end == std::string::npos)
 				{
-					// The terminator may straddle the boundary of this call.
-					m_line.append(input);
-					input = {};
-					if (m_line.size() > m_limits.maxHeaderSize)
-					{
-						return Fail(Error::MessageTooLarge);
-					}
-					const auto split = m_line.find("\r\n\r\n");
-					if (split == std::string::npos)
-					{
-						return {};
-					}
-					auto tail = std::string(m_line.substr(split + 4));
-					m_line.resize(split);
-					m_pending = std::move(tail);
-					input = m_pending;
+					return {};
 				}
+				input.remove_prefix(headSize - before);
+				m_line.resize(end);
 
 				// The head block is complete; ParseHead consumes m_line.
 				if (auto parsed = ParseHead(); parsed.has_error())

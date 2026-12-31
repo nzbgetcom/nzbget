@@ -96,7 +96,6 @@ private:
 	Response m_response;
 	std::string m_line; // completed control line: head block, chunk size or trailer
 	std::string m_partial; // tail of a control line split across Feed calls
-	std::string m_pending; // post-head bytes when a head was split across Feed calls
 	size_t m_trailerSize{0};
 	size_t m_bodySize{0};
 	size_t m_remaining{0};
