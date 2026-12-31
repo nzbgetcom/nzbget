@@ -213,6 +213,12 @@ void ParRenamer::CheckFiles(const char* destDir, bool checkPars)
 	DirBrowser dir(destDir);
 	while (const char* filename = dir.Next())
 	{
+		// The unfinished file of a paused repair file: under another name nobody would find it any more.
+		if (Util::EndsWith(filename, ".out.tmp", true))
+		{
+			continue;
+		}
+
 		if (!IsStopped())
 		{
 			BString<1024> fullFilename("%s%c%s", destDir, PATH_SEPARATOR, filename);

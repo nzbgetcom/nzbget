@@ -1598,6 +1598,56 @@ int CountErrorsContaining(std::string_view text)
 
 } // namespace
 
+// A repair file that was paused after some of its articles were loaded is not needed when the repair is over. What the
+// cache and the disk still have of it must go before the folder is moved away: the cache could not write it any more, which
+// looked like a full disk and paused all downloads.
+BOOST_AUTO_TEST_CASE(DiscardPausedFilesRemovesWhatIsLoadedOfThem)
+{
+	CompletionFixture fixture;
+	NzbInfo nzbInfo;
+	const auto addLoaded = [&](const char* name, bool paused)
+	{
+		FileInfo* fileInfo = AddFile(&nzbInfo, 2);
+		fileInfo->SetPaused(paused);
+		fileInfo->SetParFile(paused);
+		fileInfo->SetSuccessArticles(1);
+		fileInfo->SetSuccessSize(100);
+		fileInfo->SetCompletedArticles(1);
+		fileInfo->SetCachedArticles(1);
+		fileInfo->SetRemainingSize(100);
+		ArticleInfo* article = fileInfo->GetArticles()->front().get();
+		article->SetStatus(ArticleInfo::aiFinished);
+		const std::string loaded = (fixture.setup.Root() / name).string();
+		std::ofstream(loaded) << "abc";
+		article->SetResultFilename(loaded.c_str());
+		return fileInfo;
+	};
+	FileInfo* paused = addLoaded("paused.001", true);
+	FileInfo* other = addLoaded("other.001", false);
+	FileInfo* untouched = AddFile(&nzbInfo, 2);
+	untouched->SetPaused(true);
+	untouched->SetRemainingSize(200);
+	nzbInfo.SetRemainingSize(400);
+	nzbInfo.SetPausedSize(300);
+
+	{
+		GuardedDownloadQueue guard = DownloadQueue::Guard();
+		fixture.queue.DiscardPausedFiles(&nzbInfo);
+	}
+
+	BOOST_CHECK_EQUAL(paused->GetCachedArticles(), 0);
+	BOOST_CHECK_EQUAL(paused->GetSuccessArticles(), 0);
+	BOOST_CHECK_EQUAL(paused->GetRemainingSize(), 200);
+	BOOST_CHECK(paused->GetArticles()->front()->GetStatus() == ArticleInfo::aiUndefined);
+	BOOST_CHECK(!fs::exists(fixture.setup.Root() / "paused.001"));
+
+	BOOST_CHECK_EQUAL(other->GetCachedArticles(), 1);
+	BOOST_CHECK(fs::exists(fixture.setup.Root() / "other.001"));
+	BOOST_CHECK_EQUAL(untouched->GetRemainingSize(), 200);
+	BOOST_CHECK_EQUAL(nzbInfo.GetRemainingSize(), 500);
+	BOOST_CHECK_EQUAL(nzbInfo.GetPausedSize(), 400);
+}
+
 // A completion waits for disk lane capacity asynchronously: the executor keeps running, applies the result only after
 // the lane runs the disk work, and does so exactly once on the executor.
 BOOST_AUTO_TEST_CASE(CompletionRunsOnWorkerNotExecutorAndWaitsAsynchronouslyWhenLaneFull)

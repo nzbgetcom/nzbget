@@ -69,6 +69,9 @@ public:
 	void ForgetArticleLog(int64_t fileId) { m_articleLogs.erase(fileId); }
 	bool HasMoreJobs() const { return m_hasMoreJobs; }
 	void DiscardTempFiles(FileInfo* fileInfo);
+	/// Removes what is already loaded of the paused files of a finished download, from the article cache and from disk.
+	/// The caller holds the queue guard. If such a file is needed later, it is loaded again from the beginning.
+	void DiscardPausedFiles(NzbInfo* nzbInfo);
 	bool DeleteQueueEntry(DownloadQueue* downloadQueue, FileInfo* fileInfo);
 	/// Caller holds the queue guard: the leader is chosen and the queue read under it.
 	void WithdrawWaitingArticles(DownloadQueue* downloadQueue);
