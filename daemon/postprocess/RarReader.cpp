@@ -640,15 +640,17 @@ bool RarVolume::DecryptInit(int keyLength)
 		keyLength == 128 ? EVP_aes_128_cbc() : EVP_aes_256_cbc(),
 		m_decryptKey, m_decryptIV))
 		return false;
-	return true;
+
+	// The headers have no padding. With it OpenSSL holds each block back until the next one, but the blocks are needed at once.
+	return EVP_CIPHER_CTX_set_padding(m_context.get(), 0) == 1;
 }
 
 bool RarVolume::DecryptBuf(const uint8 in[16], uint8 out[16])
 {
 	uint8 outbuf[32];
 	int outlen = 0;
-	if (!EVP_DecryptUpdate(m_context.get(), outbuf, &outlen, in, 16)) return false;
-	memcpy(out, outbuf + outlen, 16);
+	if (!EVP_DecryptUpdate(m_context.get(), outbuf, &outlen, in, 16) || outlen != 16) return false;
+	memcpy(out, outbuf, 16);
 	debug("decrypted: %s", *Util::FormatBuffer((const char*)out, 16));
 	return true;
 }
