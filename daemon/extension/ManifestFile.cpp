@@ -46,67 +46,59 @@ namespace ManifestFile
 			return false;
 		}
 
-		Json::JsonValue jsonValue = std::move(desRes.value());
-		Json::JsonObject json = jsonValue.as_object();
-
-		if (!ValidateAndSet(json, manifest))
+		const Json::JsonObject* json = desRes->if_object();
+		if (!json)
+		{
+			error("Could not load extension %s: it must begin with \"{\"", path.c_str());
 			return false;
+		}
 
-		CheckKeyAndSet(json, "nzbgetMinVersion", manifest.nzbgetMinVersion);
+		std::string problem;
+		if (!ValidateAndSet(*json, manifest, problem))
+		{
+			error("Could not load extension %s: \"%s\" is missing or has the wrong type", path.c_str(), problem.c_str());
+			return false;
+		}
+
+		CheckKeyAndSet(*json, "nzbgetMinVersion", manifest.nzbgetMinVersion);
 
 		return true;
 	}
 
-	bool ValidateAndSet(const Json::JsonObject& json, Manifest& manifest)
+	// If something is wrong, "problem" is the name of the first missing entry.
+	bool ValidateAndSet(const Json::JsonObject& json, Manifest& manifest, std::string& problem)
 	{
-		if (!CheckKeyAndSet(json, "author", manifest.author))
-			return false;
+		const std::pair<const char*, std::string*> texts[] =
+		{
+			{ "author", &manifest.author },
+			{ "main", &manifest.main },
+			{ "homepage", &manifest.homepage },
+			{ "about", &manifest.about },
+			{ "version", &manifest.version },
+			{ "name", &manifest.name },
+			{ "displayName", &manifest.displayName },
+			{ "kind", &manifest.kind },
+			{ "license", &manifest.license },
+			{ "taskTime", &manifest.taskTime },
+			{ "queueEvents", &manifest.queueEvents }
+		};
+		for (const auto& [key, property] : texts)
+		{
+			if (!CheckKeyAndSet(json, key, *property))
+			{
+				problem = key;
+				return false;
+			}
+		}
 
-		if (!CheckKeyAndSet(json, "main", manifest.main))
-			return false;
-
-		if (!CheckKeyAndSet(json, "homepage", manifest.homepage))
-			return false;
-
-		if (!CheckKeyAndSet(json, "about", manifest.about))
-			return false;
-
-		if (!CheckKeyAndSet(json, "version", manifest.version))
-			return false;
-
-		if (!CheckKeyAndSet(json, "name", manifest.name))
-			return false;
-
-		if (!CheckKeyAndSet(json, "displayName", manifest.displayName))
-			return false;
-
-		if (!CheckKeyAndSet(json, "kind", manifest.kind))
-			return false;
-
-		if (!CheckKeyAndSet(json, "license", manifest.license))
-			return false;
-
-		if (!CheckKeyAndSet(json, "taskTime", manifest.taskTime))
-			return false;
-
-		if (!CheckKeyAndSet(json, "queueEvents", manifest.queueEvents))
-			return false;
-
-		if (!ValidateOptionsAndSet(json, manifest.options))
-			return false;
-
-		if (!ValidateCommandsAndSet(json, manifest.commands))
-			return false;
+		problem = !ValidateOptionsAndSet(json, manifest.options) ? "options" :
+			!ValidateCommandsAndSet(json, manifest.commands) ? "commands" :
+			!ValidateTxtAndSet(json, manifest.description, "description") ? "description" :
+			!ValidateTxtAndSet(json, manifest.requirements, "requirements") ? "requirements" : "";
 
 		ValidateSectionsAndSet(json, manifest.options, manifest.commands);
 
-		if (!ValidateTxtAndSet(json, manifest.description, "description"))
-			return false;
-
-		if (!ValidateTxtAndSet(json, manifest.requirements, "requirements"))
-			return false;
-
-		return true;
+		return problem.empty();
 	}
 
 	bool ValidateCommandsAndSet(const Json::JsonObject& json, std::vector<Command>& commands)
@@ -117,21 +109,24 @@ namespace ManifestFile
 
 		for (auto& value : rawCommands->as_array())
 		{
-			Json::JsonObject cmdJson = value.as_object();
+			const Json::JsonObject* cmdJson = value.if_object();
+			if (!cmdJson)
+				continue;
+
 			Command command{};
 
-			CheckKeyAndSet(cmdJson, "section", command.section.name, DEFAULT_SECTION_NAME);
+			CheckKeyAndSet(*cmdJson, "section", command.section.name, DEFAULT_SECTION_NAME);
 
-			if (!CheckKeyAndSet(cmdJson, "name", command.name))
+			if (!CheckKeyAndSet(*cmdJson, "name", command.name))
 				continue;
 
-			if (!CheckKeyAndSet(cmdJson, "displayName", command.displayName))
+			if (!CheckKeyAndSet(*cmdJson, "displayName", command.displayName))
 				continue;
 
-			if (!ValidateTxtAndSet(cmdJson, command.description, "description"))
+			if (!ValidateTxtAndSet(*cmdJson, command.description, "description"))
 				continue;
 
-			if (!CheckKeyAndSet(cmdJson, "action", command.action))
+			if (!CheckKeyAndSet(*cmdJson, "action", command.action))
 				continue;
 
 			commands.emplace_back(std::move(command));
@@ -150,25 +145,28 @@ namespace ManifestFile
 
 		for (auto& optionVal : rawOptions->as_array())
 		{
-			Json::JsonObject optionJson = optionVal.as_object();
-			auto selectJson = optionJson.if_contains("select");
+			const Json::JsonObject* optionJson = optionVal.if_object();
+			if (!optionJson)
+				continue;
+
+			auto selectJson = optionJson->if_contains("select");
 			if (!selectJson || !selectJson->is_array())
 				continue;
 
 			Option option{};
 
-			CheckKeyAndSet(optionJson, "section", option.section.name, DEFAULT_SECTION_NAME);
+			CheckKeyAndSet(*optionJson, "section", option.section.name, DEFAULT_SECTION_NAME);
 
-			if (!CheckKeyAndSet(optionJson, "name", option.name))
+			if (!CheckKeyAndSet(*optionJson, "name", option.name))
 				continue;
 
-			if (!CheckKeyAndSet(optionJson, "displayName", option.displayName))
+			if (!CheckKeyAndSet(*optionJson, "displayName", option.displayName))
 				continue;
 
-			if (!CheckKeyAndSet(optionJson, "value", option.value))
+			if (!CheckKeyAndSet(*optionJson, "value", option.value))
 				continue;
 
-			if (!ValidateTxtAndSet(optionJson, option.description, "description"))
+			if (!ValidateTxtAndSet(*optionJson, option.description, "description"))
 				continue;
 
 			for (auto& selectVal : selectJson->as_array())
@@ -276,20 +274,22 @@ namespace ManifestFile
 
 		for (auto& sectionVal : rawSections->as_array())
 		{
-			Json::JsonObject sectionJson = sectionVal.as_object();
+			const Json::JsonObject* sectionJson = sectionVal.if_object();
+			if (!sectionJson)
+				continue;
 
 			Section section;
 
-			if (!CheckKeyAndSet(sectionJson, "name", section.name))
+			if (!CheckKeyAndSet(*sectionJson, "name", section.name))
 				continue;
 
 			if (Util::StrCaseCmp(section.name, DEFAULT_SECTION_NAME))
 				continue;
 
-			if (!CheckKeyAndSet(sectionJson, "prefix", section.prefix))
+			if (!CheckKeyAndSet(*sectionJson, "prefix", section.prefix))
 				continue;
 
-			if (!CheckKeyAndSet(sectionJson, "multi", section.multi))
+			if (!CheckKeyAndSet(*sectionJson, "multi", section.multi))
 				continue;
 
 			for (auto& option : options)

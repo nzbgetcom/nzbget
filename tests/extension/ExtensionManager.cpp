@@ -21,6 +21,7 @@
 #include "nzbget.h"
 
 #include <boost/test/unit_test.hpp>
+#include <fstream>
 #include <string>
 #include "ExtensionManager.h"
 #include "Options.h"
@@ -165,6 +166,61 @@ BOOST_AUTO_TEST_CASE(ReloadingExtensionsDoesNotDuplicateSchedulerTasks)
 
 	g_Options = oldOptions;
 	fs::remove_all(workingDir);
+}
+
+// Each of these stopped the program at the start.
+BOOST_AUTO_TEST_CASE(DamagedExtensionsAreLeftOut)
+{
+	const fs::path dir = fs::temp_directory_path() / "nzbget-damaged-extensions";
+	fs::remove_all(dir);
+
+	const auto write = [&dir](const std::string& file, const std::string& text)
+	{
+		fs::create_directories((dir / file).parent_path());
+		std::ofstream(dir / file) << text;
+	};
+	const auto manifest = [](const std::string& name, const std::string& options, const std::string& commands, const std::string& sections)
+	{
+		return R"({"main": "main.py", "name": ")" + name + R"(", "homepage": "", "kind": "QUEUE", "displayName": "", "version": "",
+			"author": "", "license": "", "about": "", "queueEvents": "", "taskTime": "", "requirements": [], "description": [],
+			"options": [)" + options + R"(], "commands": [)" + commands + R"(], "sections": [)" + sections + "]}";
+	};
+	const auto script = [](const std::string& text)
+	{
+		return "###\n### NZBGET QUEUE SCRIPT ###\n# About\n" + text + "\n### NZBGET QUEUE SCRIPT ###\n";
+	};
+
+	write("List/manifest.json", "[]");
+	write("Text/manifest.json", "\"text\"");
+	write("NoName/manifest.json", "{}");
+	write("Option/manifest.json", manifest("Option", "\"x\"", "", ""));
+	write("Command/manifest.json", manifest("Command", "", "1", ""));
+	write("Section/manifest.json", manifest("Section", "", "", "null"));
+	write("events.py", script("### QUEUE EVENTS:"));
+	write("time.py", script("### TASK TIME:"));
+	write("line.py", script("#\n# Description\n### OPTIONS ###\n###\n# Text\n#Name=value"));
+
+	Options::CmdOptList cmdOpts;
+	const std::string scriptDir = "ScriptDir=" + dir.string();
+	cmdOpts.push_back(scriptDir.c_str());
+	cmdOpts.push_back("NzbLog=no");
+	Options options(&cmdOpts, nullptr);
+	g_Options = &options;
+
+	ExtensionManager::Manager manager;
+	BOOST_CHECK(!manager.LoadExtensions());
+
+	std::vector<std::string> names;
+	manager.ForEach([&names](const auto script) { names.emplace_back(script->GetName()); });
+	const std::vector<std::string> expected = { "Command", "Option", "Section", "events", "line", "time" };
+	BOOST_CHECK_EQUAL_COLLECTIONS(names.begin(), names.end(), expected.begin(), expected.end());
+
+	const auto line = manager.FindIf([](const auto script) { return !strcmp(script->GetName(), "line"); });
+	BOOST_REQUIRE(line);
+	BOOST_REQUIRE_EQUAL((*line)->GetOptions().size(), 1);
+	BOOST_CHECK_EQUAL((*line)->GetOptions()[0].name, "Name");
+
+	fs::remove_all(dir);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
