@@ -898,7 +898,8 @@ Scanner::EAddStatus Scanner::AddExternalFile(
 
 		if (!FileSystem::SaveBufferIntoFile(tempFileName, buffer, bufSize))
 		{
-			error("Could not create file %s", *tempFileName);
+			error("Could not create file %s: %s", *tempFileName, *FileSystem::GetLastErrorMessage());
+			FileSystem::DeleteFile(tempFileName);
 			return asFailed;
 		}
 
