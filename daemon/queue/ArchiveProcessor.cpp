@@ -69,7 +69,7 @@ std::optional<std::vector<fs::path>> ArchiveProcessor::Process(const fs::path& a
 		to.push_back(destDir / relPath);
 	}
 
-	int moved = MoveNzbFiles(from, to);
+	const std::vector<fs::path> moved = MoveNzbFiles(from, to);
 
 	fs::error_code ec;
 	fs::remove_all(unpackDir, ec);
@@ -83,18 +83,15 @@ std::optional<std::vector<fs::path>> ArchiveProcessor::Process(const fs::path& a
 		detail("%s Cleaned up temporary directory '%s'", LOG_PREFIX, fs::u8string(unpackDir).c_str());
 	}
 
-	if (moved > 0)
+	if (!moved.empty())
 	{
-		info("%s Moved %d NZB file(s) to '%s'", LOG_PREFIX, moved, fs::u8string(destDir).c_str());
+		info("%s Moved %zu NZB file(s) to '%s'", LOG_PREFIX, moved.size(), fs::u8string(destDir).c_str());
 	}
 
-	DisposeArchive(archiveFile, scanResult.nonNzbFiles);
+	// The unpacked files are gone, so the archive is the only copy of an NZB that could not be moved.
+	DisposeArchive(archiveFile, scanResult.nonNzbFiles, static_cast<int>(from.size() - moved.size()));
 
-	if (moved == 0)
-	{
-		to.clear();
-	}
-	return to;
+	return moved;
 }
 
 bool ArchiveProcessor::Extract(const fs::path& archiveFile, const fs::path& unpackDir) const
@@ -165,16 +162,19 @@ ArchiveProcessor::ScanResult ArchiveProcessor::ScanUnpackDir(const fs::path& unp
 	return result;
 }
 
-int ArchiveProcessor::MoveNzbFiles(const std::vector<fs::path>& from, const std::vector<fs::path>& to) const
+std::vector<fs::path> ArchiveProcessor::MoveNzbFiles(const std::vector<fs::path>& from, const std::vector<fs::path>& to) const
 {
-	int moved = 0;
+	std::vector<fs::path> moved;
+	moved.reserve(from.size());
 	fs::error_code ec;
 	for (size_t i = 0; i < from.size(); ++i)
 	{
-		detail("%s Moving '%s' to '%s'", LOG_PREFIX,
-			   fs::u8string(from[i].filename()).c_str(), fs::u8string(to[i]).c_str());
 		fs::create_directories(to[i].parent_path(), ec);
-		fs::move_file(from[i], to[i], ec); 
+		// Many archives have an NZB of the same name, and the one of the archive before can still be there.
+		const fs::path target = fs::make_unique_filename(to[i]);
+		detail("%s Moving '%s' to '%s'", LOG_PREFIX,
+			   fs::u8string(from[i].filename()).c_str(), fs::u8string(target).c_str());
+		fs::move_file(from[i], target, ec);
 		if (ec)
 		{
 			error("%s Failed to move NZB '%s': %s", LOG_PREFIX,
@@ -182,13 +182,13 @@ int ArchiveProcessor::MoveNzbFiles(const std::vector<fs::path>& from, const std:
 		}
 		else
 		{
-			++moved;
+			moved.push_back(target);
 		}
 	}
 	return moved;
 }
 
-void ArchiveProcessor::DisposeArchive(const fs::path& archiveFile, int nonNzbFileCount) const
+void ArchiveProcessor::DisposeArchive(const fs::path& archiveFile, int nonNzbFileCount, int failedCount) const
 {
 	const std::string filenameStr = fs::u8string(archiveFile.filename());
 	const std::string processedDirName = fs::u8string(m_config.processedDir.filename());
@@ -197,10 +197,18 @@ void ArchiveProcessor::DisposeArchive(const fs::path& archiveFile, int nonNzbFil
 
 	if (m_config.action == Options::ENzbDirArchiveAction::Delete)
 	{
-		if (nonNzbFileCount > 0)
+		if (nonNzbFileCount > 0 || failedCount > 0)
 		{
-			info("%s Archive '%s' contains %d non-NZB file(s). Moving to '%s' instead of deleting to prevent data loss", 
-				 LOG_PREFIX, filenameStr.c_str(), nonNzbFileCount, processedDirName.c_str());
+			if (failedCount > 0)
+			{
+				warn("%s %d NZB file(s) of archive '%s' could not be moved. Moving the archive to '%s' instead of deleting it",
+					 LOG_PREFIX, failedCount, filenameStr.c_str(), processedDirName.c_str());
+			}
+			else
+			{
+				info("%s Archive '%s' contains %d non-NZB file(s). Moving to '%s' instead of deleting to prevent data loss", 
+					 LOG_PREFIX, filenameStr.c_str(), nonNzbFileCount, processedDirName.c_str());
+			}
 			
 			fs::create_directories(m_config.processedDir, ec);
 			fs::move_file(archiveFile, fs::make_unique_filename(m_config.processedDir / archiveFile.filename()), ec);
