@@ -741,3 +741,15 @@ html.auth-checking #AuthSpinner .material-icon {
 	background-color: #626262;
 	border-color: #626262;
 }
+
+.chart-grid {
+	stroke: #555;
+}
+
+.chart-label {
+	fill: #7ab8d8;
+}
+
+.chart-dot:not(.chart-dot-marked) {
+	stroke: #333;
+}

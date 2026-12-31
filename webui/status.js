@@ -590,7 +590,6 @@ var StatDialog = (new function($)
 	var monEndIndex = 0;
 	var monStartDate;
 	var chartData = null;
-	var mouseOverIndex = -1;
 	var clockOK = false;
 	var volumeMode = false;
 
@@ -1062,12 +1061,6 @@ var StatDialog = (new function($)
 								maxSizeMB > 1 || maxSizeLo == 0 ? ' ' + I18n.translate('unit_mb') :
 								maxSizeLo > 1024 ? ' ' + I18n.translate('unit_kb') : ' ' + I18n.translate('unit_b');
 
-		var curPointData = [];
-		for (var i = 0; i < serieData.length; i++)
-		{
-			curPointData.push(i===curPoint ? serieData[i] : null);
-		}
-
 		chartData = {
 			serieData: serieData,
 			serieDataMB: chartDataMB,
@@ -1080,106 +1073,26 @@ var StatDialog = (new function($)
 		var $chart = $("#StatDialog_Chart");
 		if (!$chart) return;
 
-		$chart.chart('clear').chart({
-			values: { serie1 : serieData, serie2: curPointData },
+		LineChart.draw($chart, {
+			values: serieData,
 			labels: lineLabels,
-			type: 'line',
-			margins: [10, 15, 20, 60],
-			defaultSeries: {
-				rounded: 0.0,
-				fill: true,
-				plotProps: {
-					'stroke-width': 3.0
-				},
-				dot: true,
-				dotProps: {
-					stroke: '#FFF',
-					size: 3.0,
-					'stroke-width': 1.0,
-					fill: '#5AF'
-				},
-				highlight: {
-					scaleSpeed: 0,
-					scaleEasing: '>',
-					scale: 2.0
-				},
-				tooltip: {
-					active: false,
-				},
-	            color: '#5AF'
-	        },
-			series: {
-				serie2: {
-					dotProps: {
-						stroke: '#F21860',
-						fill: '#F21860',
-						size: 3.5,
-						'stroke-width': 2.5
-					},
-					highlight: {
-						scale: 1.5
-					},
-				}
-			},
-			defaultAxis: {
-				labels: true,
-				labelsProps: {
-					'font-size': 13,
-					'fill': '#3a87ad'
-				},
-				labelsDistance: 12
-			},
-			axis: {
-				l: {
-					labels: true,
-					suffix: units,
-				}
-			},
-			features: {
-				grid: {
-					draw: [true, false],
-					forceBorder: true,
-					props: {
-						stroke: '#e0e0e0',
-						'stroke-width': 1
-					},
-					ticks: {
-						active: [true, false, false],
-						size: [6, 0],
-						props: {
-							stroke: '#e0e0e0'
-						}
-					}
-            	},
-				mousearea: {
-					type: 'axis',
-			        onMouseOver: chartMouseOver,
-					onMouseExit: chartMouseExit,
-					onMouseOut: chartMouseExit
-				},
-			}
+			units: units,
+			marked: curPoint,
+			onHover: chartMouseOver,
+			onLeave: chartMouseExit
 		});
-
-		simulateMouseEvent();
 
 		updateCounters();
 	}
 
-	function chartMouseOver(env, serie, index, mouseAreaData)
+	function chartMouseOver(index)
 	{
-		if (mouseOverIndex > -1)
-		{
-			var env = $('#StatDialog_Chart').data('elycharts_env');
-			$.elycharts.mousemanager.onMouseOutArea(env, false, mouseOverIndex, env.mouseAreas[mouseOverIndex]);
-		}
-		mouseOverIndex = index;
 		$StatDialog_Tooltip.html(chartData.dataLabels[index] + ': <span class="stat-size">' +
 			Util.formatSizeMB(chartData.serieDataMB[index], chartData.serieDataLo[index]) + '</span>');
 	}
 
-	function chartMouseExit(env, serie, index, mouseAreaData)
+	function chartMouseExit()
 	{
-		mouseOverIndex = -1;
 		var title = curRange === 'MIN' ? I18n.translate('btn_range_60_seconds') :
 			curRange === 'HOUR' ? I18n.translate('btn_range_60_minutes') :
 			curRange === 'DAY' ? I18n.translate('btn_range_24_hours') :
@@ -1188,24 +1101,10 @@ var StatDialog = (new function($)
 		$StatDialog_Tooltip.html(title + ': <span class="stat-size">' + Util.formatSizeMB(chartData.sumMB, chartData.sumLo) + '</span>');
 	}
 
-	function simulateMouseEvent()
-	{
-		if (mouseOverIndex > -1)
-		{
-			var env = $('#StatDialog_Chart').data('elycharts_env');
-			$.elycharts.mousemanager.onMouseOverArea(env, false, mouseOverIndex, env.mouseAreas[mouseOverIndex]);
-		}
-		else
-		{
-			chartMouseExit()
-		}
-	}
-
 	this.chooseRange = function(range)
 	{
 		curRange = range;
 		updateRangeButtons();
-		mouseOverIndex = -1;
 		redrawChart();
 	}
 

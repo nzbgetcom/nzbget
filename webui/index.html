@@ -37,8 +37,6 @@
 	<!-- %if-debug%
 	<script language="javascript" type="text/javascript" src="lib/jquery.js"></script>
 	<script language="javascript" type="text/javascript" src="lib/bootstrap.js"></script>
-	<script language="javascript" type="text/javascript" src="lib/raphael.js"></script>
-	<script language="javascript" type="text/javascript" src="lib/elycharts.js"></script>
 	%end% -->
 
 	<!-- NZBGet -->
@@ -57,13 +55,14 @@
 	<script language="javascript" type="text/javascript" src="config.js"></script>
 	<script language="javascript" type="text/javascript" src="feed.js"></script>
 	<script language="javascript" type="text/javascript" src="system-info.js"></script>
+	<script language="javascript" type="text/javascript" src="linechart.js"></script>
 	<script language="javascript" type="text/javascript" src="statistics.js"></script>
 	<script language="javascript" type="text/javascript" src="system-health.js"></script>
 	%end% -->
 
 	<!-- Loading all javascript files from libraries and NZBGet in one request -->
 	<!-- %if-not-debug% -->
-	<script language="javascript" type="text/javascript" src="combined.js?lib/jquery.min.js+lib/bootstrap.min.js+lib/raphael.min.js+lib/elycharts.min.js+i18n.js+datetime.js+fasttable.js+index.js+util.js+downloads.js+edit.js+status.js+messages.js+history.js+upload.js+config.js+feed.js+system-info.js+statistics.js+system-health.js"></script>
+	<script language="javascript" type="text/javascript" src="combined.js?lib/jquery.min.js+lib/bootstrap.min.js+i18n.js+datetime.js+fasttable.js+index.js+util.js+downloads.js+edit.js+status.js+messages.js+history.js+upload.js+config.js+feed.js+system-info.js+linechart.js+statistics.js+system-health.js"></script>
 	<!-- %end% -->
 
 	<style>.hide{display:none;}</style>
@@ -1099,16 +1098,6 @@
 
 									<p data-i18n-html="license_terms_bootstrap" data-i18n-html-arg-1="<a href='https://www.apache.org/licenses/LICENSE-2.0'>" data-i18n-html-arg-2="</a>"></p>
 
-									<h4>Raphaël</h4>
-									<p data-i18n-html="license_desc_raphael" data-i18n-html-arg-1="<a href='https://dmitrybaranovskiy.github.io/raphael/'>" data-i18n-html-arg-2="</a>" data-i18n-html-arg-3="<a href='https://dmitry.baranovskiy.com'>" data-i18n-html-arg-4="</a>"></p>
-
-									<p data-i18n-html="license_terms_raphael" data-i18n-html-arg-1="<a href='https://dmitrybaranovskiy.github.io/raphael/license.html'>" data-i18n-html-arg-2="</a>"></p>
-
-									<h4>Elycharts</h4>
-									<p data-i18n-html="license_desc_elycharts" data-i18n-html-arg-1="<a href='https://elycharts.com/'>" data-i18n-html-arg-2="</a>" data-i18n-html-arg-3="<a href='https://voidlabs.com/'>" data-i18n-html-arg-4="</a>"></p>
-
-									<p data-i18n-html="license_terms_elycharts" data-i18n-html-arg-1="<a href='https://elycharts.com/license/'>" data-i18n-html-arg-2="</a>"></p>
-
 									<h4>iconSweets</h4>
 									<p data-i18n-html="license_desc_iconsweets" data-i18n-html-arg-1="<a href='https://designbombs.com/iconsweets/'>" data-i18n-html-arg-2="</a>" data-i18n-html-arg-3="<a href='https://www.designbombs.com/iconsweets2/'>" data-i18n-html-arg-4="</a>" data-i18n-html-arg-5="<a href='https://yummygum.com/'>" data-i18n-html-arg-6="</a>"></p>
 
@@ -1264,6 +1253,7 @@
 					</div>
 				</div>
 
+				<div id="StatDialog_Tooltip"></div>
 				<div id="StatDialog_ChartBlock">
 					<div id="StatDialog_Chart"></div>
 				</div>
