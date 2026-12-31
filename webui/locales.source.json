@@ -3986,6 +3986,10 @@
     "message": "How old nzb-file should at least be for it to be loaded to queue.\n\nNZBGet checks if nzb-file was not modified in last few seconds, defined by\nthis option. That safety interval prevents the loading of files, which\nwere not yet completely saved to disk, for example if they are still being\ndownloaded in web-browser.",
     "description": "Description for the option NzbDirFileAge"
   },
+  "config_desc_nzbdirsubdirs": {
+    "message": "Queue nzb-files from sub-directories of <NzbDir>.\n\n yes - files in sub-directories are queued too. The name of the\n       sub-directory is used as category.\n no  - only files directly in <NzbDir> are queued. This also applies to\n       archives, see option <NzbDirArchiveScan>.",
+    "description": "Description for the option NzbDirSubdirs DO NOT translate option names enclosed in angle brackets (e.g., <OptionName>). DO NOT translate configuration option values (no, yes) as they are fixed configuration values."
+  },
   "config_desc_nzbdirarchivescan": {
     "message": "Scan archives (zip, rar, 7z, etc.) in <NzbDir> for .nzb files.\n\n yes - scan archives (extract to temporary sandbox). See option <NzbDirArchiveAction>\n       for post-scan behavior.\n no  - ignore archives (only process raw .nzb files).",
     "description": "Description for the option NzbDirArchiveScan DO NOT translate option names enclosed in angle brackets (e.g., <OptionName>). DO NOT translate configuration option values (no, yes) as they are fixed configuration values."

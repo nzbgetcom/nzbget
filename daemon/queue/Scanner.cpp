@@ -186,7 +186,8 @@ std::vector<fs::path> Scanner::FindArchives(const fs::path& dir)
 		const auto& path = it->path();
 		const std::string filename = fs::u8string(path.filename());
 
-		if (ShouldSkipItem(filename))
+		// NzbDirSubdirs=no applies to archives with nzb-files too.
+		if (ShouldSkipItem(filename) || (!g_Options->GetNzbDirSubdirs() && it->is_directory()))
 		{
 			if (it->is_directory()) 
 			{
@@ -258,7 +259,10 @@ void Scanner::CheckIncomingNzbs(const char* directory, const char* category, boo
 
 		if (isDirectory)
 		{
-			ProcessSubdirectory(fullfilename, filename, category, checkStat);
+			if (g_Options->GetNzbDirSubdirs())
+			{
+				ProcessSubdirectory(fullfilename, filename, category, checkStat);
+			}
 		}
 		else if (!isDirectory && CanProcessFile(fullfilename, checkStat))
 		{
