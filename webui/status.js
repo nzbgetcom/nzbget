@@ -228,7 +228,32 @@ var Status = (new function($)
 		$StatusTimeIcon.toggleClass('icon-time', !statWarning);
 		$StatusTimeIcon.toggleClass('icon-time-orange', statWarning);
 
+		redrawToday();
 		updateTitle();
+	}
+
+	// Downloaded today, and what is left of the option "DailyQuota" if it is set
+	function redrawToday()
+	{
+		var left = quotaLeft();
+		$('#StatusToday').html(Util.formatSizeMB(status.DaySizeMB, status.DaySizeLo));
+		$('#StatusQuotaLeft').html(left === null ? '' : I18n.translate('status_quota_left', Util.formatSizeMB(left)))
+			.toggleClass('orange', left === 0);
+	}
+
+	// In MB, null without a daily quota
+	function quotaLeft()
+	{
+		var quota = parseInt(Options.option('DailyQuota')) || 0;
+		return quota > 0 ? Math.max(quota - status.DaySizeMB, 0) : null;
+	}
+
+	// For the statistics dialog: "3.20 GB (46.8 GB left)"
+	this.todayText = function()
+	{
+		var left = quotaLeft();
+		return Util.formatSizeMB(status.DaySizeMB, status.DaySizeLo) +
+			(left === null ? '' : ' (' + I18n.translate('status_quota_left', Util.formatSizeMB(left)) + ')');
 	}
 
 	function updatePlayButton()
@@ -555,6 +580,7 @@ var StatDialog = (new function($)
 	var $StatDialog_DataUptime;
 	var $StatDialog_DataDownloadTime;
 	var $StatDialog_DataTotalDownloaded;
+	var $StatDialog_DataToday;
 	var $StatDialog_DataRemaining;
 	var $StatDialog_DataFree;
 	var $StatDialog_DataAverageSpeed;
@@ -609,6 +635,7 @@ var StatDialog = (new function($)
 		$StatDialog_DataUptime = $('#StatDialog_DataUptime');
 		$StatDialog_DataDownloadTime = $('#StatDialog_DataDownloadTime');
 		$StatDialog_DataTotalDownloaded = $('#StatDialog_DataTotalDownloaded');
+		$StatDialog_DataToday = $('#StatDialog_DataToday');
 		$StatDialog_DataRemaining = $('#StatDialog_DataRemaining');
 		$StatDialog_DataFree = $('#StatDialog_DataFree');
 		$StatDialog_DataAverageSpeed = $('#StatDialog_DataAverageSpeed');
@@ -763,6 +790,7 @@ var StatDialog = (new function($)
 		$StatDialog_DataUptime.text(Util.formatTimeHMS(status.UpTimeSec));
 		$StatDialog_DataDownloadTime.text(Util.formatTimeHMS(status.DownloadTimeSec));
 		$StatDialog_DataTotalDownloaded.html(Util.formatSizeMB(status.DownloadedSizeMB));
+		$StatDialog_DataToday.html(Status.todayText());
 		$StatDialog_DataRemaining.html(Util.formatSizeMB(status.RemainingSizeMB));
 		$StatDialog_DataFree.html(Util.formatSizeMB(status.FreeDiskSpaceMB));
 		$StatDialog_DataAverageSpeed.html(Util.formatSpeed(status.AverageDownloadRate));
@@ -1435,7 +1463,7 @@ var StatDialog = (new function($)
 		if (!Status.status) {
 			return;
 		}
-		$StatDialog_TodaySize.html(Util.formatSizeMB(Status.status.DaySizeMB, Status.status.DaySizeLo));
+		$StatDialog_TodaySize.html(Status.todayText());
 		$StatDialog_MonthSize.html(Util.formatSizeMB(Status.status.MonthSizeMB, Status.status.MonthSizeLo));
 		if (!servervolumes || !servervolumes[curServer]) {
 			$StatDialog_AllTimeSize.html('-');

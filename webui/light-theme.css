@@ -104,7 +104,8 @@ html {
 	filter: alpha(opacity=75);
 }
 
-#InfoBlock div:hover {
+#InfoBlock div:hover,
+#TodayBlock:hover {
 	color: #fff;
 }
 

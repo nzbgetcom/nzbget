@@ -598,6 +598,31 @@ body.navfixed.scrolled .navbar-fixed-top .navbar-inner {
     margin-right: 1px;
 }
 
+#TodayBlock {
+    float: left;
+    margin-right: 10px;
+    padding-top: 2px;
+    font-size: 12px;
+    font-weight: bold;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+#StatusQuotaLeft.orange {
+    color: #f08929;
+}
+
+/* no space beside the tabs, the numbers are also in the statistics dialog */
+.phone #TodayBlock {
+    display: none;
+}
+
+@media (max-width: 1299px) {
+    #TodayBlock {
+        display: none;
+    }
+}
+
 .navbar-inner i {
     opacity: 0.8;
     filter: alpha(opacity=80);
