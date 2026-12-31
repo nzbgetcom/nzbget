@@ -227,6 +227,99 @@ void NzbFile::BuildFilenames()
 	}
 }
 
+// Number of parts from the end of the subject, for example 274 from: "movie.rar" yEnc (1/274). 0 if there is none.
+static int PartsFromSubject(std::string_view subject)
+{
+	// some programs write the size of the file after it
+	size_t end = subject.find_last_not_of(" 0123456789");
+	if (end == std::string_view::npos || subject[end] != ')')
+	{
+		return 0;
+	}
+
+	size_t start = subject.rfind('(', end);
+	size_t slash = subject.rfind('/', end);
+	if (start == std::string_view::npos || slash == std::string_view::npos || slash < start)
+	{
+		return 0;
+	}
+
+	auto number = [](std::string_view text)
+	{
+		int value = 0;
+		auto [last, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+		return error == std::errc() && last == text.data() + text.size() ? value : 0;
+	};
+
+	int part = number(subject.substr(start + 1, slash - start - 1));
+	int parts = number(subject.substr(slash + 1, end - slash - 1));
+	return part > 0 && part <= parts && parts <= MAX_SEGMENT_NUMBER ? parts : 0;
+}
+
+/**
+ * An nzb-file can be cut off: for each file it lists only the first parts, without gaps. That can only be seen in the
+ * subject, which has the number of all parts. The missing ones are counted like gaps, so the health is right from the start.
+ *
+ * But the number in the subject can be wrong, in obfuscated posts it is sometimes random. The size of the last listed part
+ * shows it: only the real last part of a file is smaller than the others. If the number is proven wrong for one file, it is
+ * not used for any file of this nzb-file, because a complete download must never be treated as damaged.
+ */
+void NzbFile::CountUnlistedArticles()
+{
+	// The sizes in the nzb-file are of encoded parts, which differ a little although they contain the same amount of data.
+	auto isFullSize = [](int size, int fullSize) { return size * 100 >= fullSize * 97; };
+
+	int largestOfAll = 0;
+	for (FileInfo* fileInfo : m_nzbInfo->GetFileList())
+	{
+		for (ArticleInfo* article : fileInfo->GetArticles())
+		{
+			largestOfAll = std::max(largestOfAll, article->GetSize());
+		}
+	}
+
+	std::vector<std::pair<FileInfo*, int>> truncatedFiles;
+	for (FileInfo* fileInfo : m_nzbInfo->GetFileList())
+	{
+		const int parts = PartsFromSubject(fileInfo->GetSubject());
+		const int listed = fileInfo->GetTotalArticles();
+		if (parts == 0 || parts == listed)
+		{
+			continue;
+		}
+
+		int largest = 0;
+		for (ArticleInfo* article : fileInfo->GetArticles())
+		{
+			largest = std::max(largest, article->GetSize());
+		}
+		if (fileInfo->GetArticles()->size() == 1)
+		{
+			largest = largestOfAll; // there is nothing to compare it with in the file itself
+		}
+
+		if (parts < listed || !isFullSize(fileInfo->GetArticles()->back()->GetSize(), largest))
+		{
+			return;
+		}
+		truncatedFiles.emplace_back(fileInfo, parts);
+	}
+
+	for (auto [fileInfo, parts] : truncatedFiles)
+	{
+		const int unlisted = parts - fileInfo->GetTotalArticles();
+		const int64 unlistedSize = static_cast<int64>(unlisted) * fileInfo->GetArticles()->front()->GetSize();
+		m_nzbInfo->AddMessage(Message::mkWarning, BString<1024>("Incomplete nzb-file, it lists only %i of %i parts of %s",
+			fileInfo->GetTotalArticles(), parts, fileInfo->GetFilename()));
+		fileInfo->SetTotalArticles(parts);
+		fileInfo->SetMissedArticles(fileInfo->GetMissedArticles() + unlisted);
+		const int64 remainingSize = fileInfo->GetRemainingSize();
+		fileInfo->SetSize(fileInfo->GetSize() + unlistedSize);
+		fileInfo->SetRemainingSize(remainingSize); // SetSize changes it too
+		fileInfo->SetMissedSize(fileInfo->GetMissedSize() + unlistedSize);
+	}
+}
+
 // Files are hashed in the order of their filenames, so the hashes do not depend on the order of files in the nzb
 void NzbFile::CalcHashes()
 {
@@ -275,6 +368,7 @@ void NzbFile::CalcHashes()
 void NzbFile::ProcessFiles()
 {
 	BuildFilenames();
+	CountUnlistedArticles();
 
 	for (FileInfo* fileInfo : m_nzbInfo->GetFileList())
 	{
