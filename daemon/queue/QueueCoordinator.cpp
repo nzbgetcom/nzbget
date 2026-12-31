@@ -121,8 +121,15 @@ void QueueCoordinator::CoordinatorDownloadQueue::Save()
 			m_owner->WakeUp();
 			return;
 		}
-		g_DiskState->SaveDownloadQueue(this, m_historyChanged);
+		m_saveFailed = !g_DiskState->SaveDownloadQueue(this, m_historyChanged);
 		m_stateChanged = true;
+		if (m_saveFailed)
+		{
+			// for example a full disk: the changes stay marked, so the next save includes them again
+			m_wantSave = false;
+			m_owner->WakeUp();
+			return;
+		}
 	}
 
 	for (NzbInfo* nzbInfo : GetQueue())
@@ -1707,7 +1714,7 @@ void QueueCoordinator::SaveQueueIfChanged()
 	}
 
 	GuardedDownloadQueue downloadQueue = DownloadQueue::Guard();
-	bool hasChanges = m_downloadQueue.m_historyChanged;
+	bool hasChanges = m_downloadQueue.m_historyChanged || m_downloadQueue.m_saveFailed;
 	for (NzbInfo* nzbInfo : downloadQueue->GetQueue())
 	{
 		hasChanges |= nzbInfo->GetChanged();

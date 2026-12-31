@@ -102,6 +102,7 @@ private:
 		bool m_wantSave = false;
 		bool m_historyChanged = false;
 		bool m_stateChanged = false;
+		bool m_saveFailed = false; // the last full save failed, so it is repeated at the latest on exit
 		friend class QueueCoordinator;
 	};
 
