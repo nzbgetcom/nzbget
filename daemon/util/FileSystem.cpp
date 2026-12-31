@@ -308,10 +308,10 @@ bool FileSystem::SaveBufferIntoFile(const char* filename, const char* buffer, in
 		return false;
 	}
 
-	int writtenBytes = (int)file.Write(buffer, bufLen);
-	file.Close();
+	const bool written = file.Write(buffer, bufLen) == bufLen;
 
-	return writtenBytes == bufLen;
+	// The data can still be in a buffer, then a full disk only shows here.
+	return file.Close() && written;
 }
 
 bool FileSystem::AllocateFile(const char* filename, int64 size, [[maybe_unused]] bool sparse, CString& errmsg)

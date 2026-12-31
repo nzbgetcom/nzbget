@@ -72,6 +72,61 @@ bool ScriptConfig::LoadConfig(Options::OptEntries* optEntries)
 	return true;
 }
 
+namespace
+{
+// Writes the settings in two steps, because without them nothing works: first a complete copy next to the file, and only if
+// that worked the file itself. A full disk already shows with the copy. The file is overwritten and not replaced by the copy,
+// so its permissions and owner stay, and it can be a link or a single file in a container.
+bool WriteConfigFile(const char* filename, const std::string& content)
+{
+	const std::string copy = std::string(filename) + ".new";
+	const int size = static_cast<int>(content.size());
+
+	// There are passwords in it: the copy gets the permissions of the file while it is still empty.
+	// If no file can be created there, it is only the permission for the directory that is missing.
+	const bool hasCopy = FileSystem::SaveBufferIntoFile(copy.c_str(), "", 0);
+	if (hasCopy)
+	{
+		fs::error_code ec;
+		const auto status = fs::status(fs::u8path(filename), ec);
+		if (!ec)
+		{
+			fs::permissions(fs::u8path(copy), status.permissions(), ec);
+		}
+
+		if (!FileSystem::SaveBufferIntoFile(copy.c_str(), content.data(), size))
+		{
+			error("Could not save the settings, the old ones stay: could not write file %s: %s", copy.c_str(),
+				*FileSystem::GetLastErrorMessage());
+			FileSystem::DeleteFile(copy.c_str());
+			return false;
+		}
+	}
+
+	DiskFile file;
+	bool ok = file.Open(filename, DiskFile::omReadWrite);
+	if (ok)
+	{
+		ok = file.Write(content.data(), size) == size;
+		ok = file.Close() && ok;
+		ok = ok && FileSystem::TruncateFile(filename, size);
+	}
+
+	if (!ok)
+	{
+		error("Could not write file %s: %s%s%s", filename, *FileSystem::GetLastErrorMessage(),
+			hasCopy ? ". The new settings are in " : "", hasCopy ? copy.c_str() : "");
+		return false;
+	}
+
+	if (hasCopy)
+	{
+		FileSystem::DeleteFile(copy.c_str());
+	}
+	return true;
+}
+}
+
 bool ScriptConfig::SaveConfig(Options::OptEntries* optEntries)
 {
 	struct CaseInsensitiveLess
@@ -91,7 +146,7 @@ bool ScriptConfig::SaveConfig(Options::OptEntries* optEntries)
 	// save to config file
 	DiskFile infile;
 
-	if (!infile.Open(g_Options->GetConfigFilename(), DiskFile::omReadWrite))
+	if (!infile.Open(g_Options->GetConfigFilename(), DiskFile::omRead))
 	{
 		return false;
 	}
@@ -117,9 +172,20 @@ bool ScriptConfig::SaveConfig(Options::OptEntries* optEntries)
 		config.push_back(*content);
 	}
 	content.Clear();
+	const bool readError = infile.Error();
+	infile.Close();
+	if (readError)
+	{
+		error("Could not read file %s", g_Options->GetConfigFilename());
+		return false;
+	}
 
-	// write config file back to disk, replace old values of existing options with new values
-	infile.Seek(0);
+	// replace old values of existing options with new values
+	std::string text;
+	const auto addOption = [&text](std::string_view name, std::string_view value)
+	{
+		text.append(name).append("=").append(value).append("\n");
+	};
 	for (CString& buf : config)
 	{
 		const char* eq = strchr(buf, '=');
@@ -135,16 +201,20 @@ bool ScriptConfig::SaveConfig(Options::OptEntries* optEntries)
 				auto it = values.find(*optname);
 				if (it != values.end() && writtenOptions.insert(it->first).second)
 				{
-					infile.Print("%.*s=%.*s\n",
-						static_cast<int>(it->first.size()), it->first.data(),
-						static_cast<int>(it->second.size()), it->second.data());
+					addOption(it->first, it->second);
 				}
 			}
 		}
 		else
 		{
-			infile.Print("%s", *buf);
+			text.append(*buf);
 		}
+	}
+
+	// The last line can be without a line break. The first new option would become a part of it.
+	if (!text.empty() && text.back() != '\n')
+	{
+		text += '\n';
 	}
 
 	// write new options
@@ -157,18 +227,12 @@ bool ScriptConfig::SaveConfig(Options::OptEntries* optEntries)
 			{
 				auto it = values.find(name);
 				std::string_view val = (it != values.end()) ? it->second : entry.GetValue();
-				infile.Print("%s=%.*s\n", name, static_cast<int>(val.size()), val.data());
+				addOption(name, val);
 			}
 		}
 	}
 
-	// close and truncate the file
-	int pos = (int)infile.Position();
-	infile.Close();
-
-	FileSystem::TruncateFile(g_Options->GetConfigFilename(), pos);
-
-	return true;
+	return WriteConfigFile(g_Options->GetConfigFilename(), text);
 }
 
 bool ScriptConfig::LoadConfigTemplates(ConfigTemplates* configTemplates)
