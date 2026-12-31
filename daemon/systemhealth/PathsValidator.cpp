@@ -18,6 +18,7 @@
  */
 
 #include "nzbget.h"
+#include "EmbeddedWebUi.h"
 #include "Options.h"
 #include "Status.h"
 #include "Validators.h"
@@ -156,6 +157,16 @@ Status WebDirValidator::Validate() const
 Status WebDirValidator::Validate(const fs::path& path)
 {
 	if (path.empty()) return Status::Ok();
+
+	// With the web-interface built into the program (EMBED_WEBUI) a missing WebDir is not a problem:
+	// every file that is not on disk comes from the built-in copy.
+	std::error_code ec;
+	if (EmbeddedWebUi::IsAvailable() && !fs::exists(path, ec))
+	{
+		return Status::Info("'" + std::string(Options::WEBDIR) + "' (" + fs::u8string(path) +
+							") does not exist, the web-interface built into the program is used");
+	}
+
 	return Directory::Exists(path).And(&Directory::Readable, path);
 }
 

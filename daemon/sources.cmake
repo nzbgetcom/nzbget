@@ -131,6 +131,7 @@ target_sources(libnzbget PRIVATE
 	${CMAKE_SOURCE_DIR}/daemon/remote/RemoteServer.cpp
 	${CMAKE_SOURCE_DIR}/daemon/remote/WebServer.cpp
 	${CMAKE_SOURCE_DIR}/daemon/remote/GroupStatus.cpp
+	${CMAKE_SOURCE_DIR}/daemon/remote/EmbeddedWebUi.cpp
 	${CMAKE_SOURCE_DIR}/daemon/remote/XmlRpc.cpp
 	${CMAKE_SOURCE_DIR}/daemon/remote/MessageBase.h
 

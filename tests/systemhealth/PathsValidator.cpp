@@ -20,11 +20,12 @@
 
 #include "nzbget.h"
 
-#include <boost/test/unit_test.hpp>
-#include <fstream>
+#include "EmbeddedWebUi.h"
+#include "FileSystem.h"
 #include "Options.h"
 #include "PathsValidator.h"
-#include "FileSystem.h"
+#include <boost/test/unit_test.hpp>
+#include <fstream>
 
 BOOST_AUTO_TEST_SUITE(SystemHealthTest)
 
@@ -130,7 +131,19 @@ BOOST_AUTO_TEST_CASE(TestWebDirValidator)
 
 	fs::create_directory(dir);
 	BOOST_CHECK(validator.Validate(dir).IsOk());
-	BOOST_CHECK(validator.Validate(tempPath / "noweb").IsError());
+
+	// A missing WebDir is only a note when the web-interface is built into the program (EMBED_WEBUI),
+	// because every file then comes from the built-in copy; without it the web-interface would be gone.
+	Status missing = validator.Validate(tempPath / "noweb");
+	if (EmbeddedWebUi::IsAvailable())
+	{
+		BOOST_CHECK(missing.IsInfo());
+		BOOST_CHECK(missing.GetMessage().find("built into the program") != std::string::npos);
+	}
+	else
+	{
+		BOOST_CHECK(missing.IsError());
+	}
 }
 
 BOOST_AUTO_TEST_CASE(TestLogFileValidator)
