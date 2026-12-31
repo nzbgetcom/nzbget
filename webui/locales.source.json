@@ -3739,7 +3739,7 @@
     "description": "Description for the option WebDir DO NOT translate the exact uppercase keywords (NOTE:, WARNING:, INFO:, INFO FOR DEVELOPERS:, MORE INFO:) as they are used to render UI badges."
   },
   "config_desc_scriptdir": {
-    "message": "Directory with post-processing and other scripts.\n\nThis option may contain multiple directories separated with commas or semicolons.\n\nNOTE: For information on writing scripts visit https://nzbget.com/documentation/extension-scripts/.",
+    "message": "Directory with post-processing and other scripts.\n\nThis option may contain multiple directories separated with commas or semicolons.\n\nAn empty value turns extension scripts off: no directory is created, and no\nscript is loaded or can be installed.\n\nNOTE: For information on writing scripts visit https://nzbget.com/documentation/extension-scripts/.",
     "description": "Description for the option ScriptDir DO NOT translate the exact uppercase keywords (NOTE:, WARNING:, INFO:, INFO FOR DEVELOPERS:, MORE INFO:) as they are used to render UI badges."
   },
   "config_desc_lockfile": {

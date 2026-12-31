@@ -3184,7 +3184,7 @@ void DownloadExtensionXmlCommand::Execute()
 
 	if (g_Options->GetScriptDirPaths().empty())
 	{
-		BuildErrorResponse(3, "\"ScriptDir\" is not specified");
+		BuildErrorResponse(3, "Extension scripts are turned off, because the option \"ScriptDir\" is empty");
 		return;
 	}
 
