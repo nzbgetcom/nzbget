@@ -362,6 +362,9 @@ void Options::InitDefaults()
 	SetOption(UMASK.data(), "1000");
 	SetOption(UPDATEINTERVAL.data(), "200");
 	SetOption(CURSESNZBNAME.data(), "yes");
+	SetOption(TRAYICONS.data(), "nzbget");
+	SetOption(TRAYSPEEDSTYLE.data(), "graph");
+	SetOption(TRAYSPEEDCOLOR.data(), "auto");
 	SetOption(CURSESTIME.data(), "no");
 	SetOption(CURSESGROUP.data(), "no");
 	SetOption(CRCCHECK.data(), "yes");
@@ -729,6 +732,22 @@ void Options::InitOptions()
 	const int OutputModeValues[] = { omLoggable, omLoggable, omLoggable, omColored, omColored, omNCurses, omNCurses };
 	const int OutputModeCount = 7;
 	m_outputMode = (EOutputMode)ParseEnumValue(OUTPUTMODE.data(), OutputModeCount, OutputModeNames, OutputModeValues);
+
+	const char* TrayIconsNames[] = { "nzbget", "both", "speed", "auto" };
+	const int TrayIconsValues[] = { tiNzbget, tiBoth, tiSpeed, tiAuto };
+	m_trayIcons = (ETrayIcons)ParseEnumValue(TRAYICONS.data(), 4, TrayIconsNames, TrayIconsValues);
+
+	using SpeedIcon::Style;
+	const char* TraySpeedStyleNames[] = { "graph", "graph-number", "bar", "number", "arrow-bar", "arrow-fill" };
+	const int TraySpeedStyleValues[] = { (int)Style::Graph, (int)Style::GraphWithNumber, (int)Style::Bar, (int)Style::Number,
+		(int)Style::ArrowWithBar, (int)Style::ArrowFilling };
+	m_traySpeed.style = (Style)ParseEnumValue(TRAYSPEEDSTYLE.data(), 6, TraySpeedStyleNames, TraySpeedStyleValues);
+
+	using SpeedIcon::Color;
+	const char* TraySpeedColorNames[] = { "auto", "green", "orange", "blue", "white" };
+	const int TraySpeedColorValues[] = { (int)Color::BySpeed, (int)Color::Green, (int)Color::Orange, (int)Color::Blue,
+		(int)Color::White };
+	m_traySpeed.color = (Color)ParseEnumValue(TRAYSPEEDCOLOR.data(), 5, TraySpeedColorNames, TraySpeedColorValues);
 
 	const char* ParCheckNames[] = { "auto", "always", "force", "manual" };
 	const int ParCheckValues[] = { pcAuto, pcAlways, pcForce, pcManual };

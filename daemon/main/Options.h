@@ -28,6 +28,7 @@
 #include "Thread.h"
 #include "FeedInfo.h"
 #include "FileSystem.h"
+#include "SpeedIcon.h"
 
 
 class Options
@@ -113,6 +114,9 @@ public:
 	static constexpr std::string_view UMASK = "UMask";
 	static constexpr std::string_view UPDATEINTERVAL = "UpdateInterval";
 	static constexpr std::string_view CURSESNZBNAME = "CursesNzbName";
+	static constexpr std::string_view TRAYICONS = "TrayIcons";
+	static constexpr std::string_view TRAYSPEEDSTYLE = "TraySpeedStyle";
+	static constexpr std::string_view TRAYSPEEDCOLOR = "TraySpeedColor";
 	static constexpr std::string_view CURSESTIME = "CursesTime";
 	static constexpr std::string_view CURSESGROUP = "CursesGroup";
 	static constexpr std::string_view CRCCHECK = "CrcCheck";
@@ -205,6 +209,14 @@ public:
 		mtScreen,
 		mtLog,
 		mtBoth
+	};
+	/// Which icons are in the Windows tray
+	enum ETrayIcons
+	{
+		tiNzbget,
+		tiBoth,
+		tiSpeed,
+		tiAuto // one icon that shows the speed while downloading, otherwise the NZBGet icon
 	};
 	enum EOutputMode
 	{
@@ -468,6 +480,8 @@ public:
 	int GetUMask() const { return m_umask; }
 	int GetUpdateInterval() const { return m_updateInterval; }
 	bool GetCursesNzbName() const { return m_cursesNzbName; }
+	ETrayIcons GetTrayIcons() const { return m_trayIcons; }
+	SpeedIcon::Settings GetTraySpeed() const { return m_traySpeed; }
 	bool GetCursesTime() const { return m_cursesTime; }
 	bool GetCursesGroup() const { return m_cursesGroup; }
 	bool GetCrcCheck() const { return m_crcCheck; }
@@ -636,6 +650,8 @@ private:
 	CString m_lockFile;
 	CString m_daemonUsername;
 	EOutputMode m_outputMode = omLoggable;
+	ETrayIcons m_trayIcons = tiNzbget;
+	SpeedIcon::Settings m_traySpeed;
 	int m_urlConnections = 0;
 	int m_logBuffer = 0;
 	EWriteLog m_writeLog = wlAppend;

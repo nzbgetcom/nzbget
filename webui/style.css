@@ -2082,6 +2082,28 @@ ul.help > li {
 }
 
 /*** CONFIG PAGE */
+.tray-preview {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 18px;
+    margin-top: 10px;
+}
+
+.tray-preview span {
+    text-align: center;
+    cursor: pointer;
+}
+
+.tray-preview img {
+    display: block;
+    width: 32px;
+    height: 32px;
+    margin: 0 auto 3px;
+    padding: 6px;
+    border-radius: 4px;
+    background: #202124; /* as the dark taskbar */
+}
+
 .config__container {
     display: flex;
     overflow: hidden;

@@ -1101,6 +1101,16 @@ var Config = (new function($)
 		return html;
 	}
 
+	// What each kind of speed in the Windows tray looks like; a click chooses it. The pictures are made with
+	// SpeedIcon::Draw.
+	function buildTrayPreview(styles)
+	{
+		return '<div class="tray-preview">' + styles.map(function(style)
+		{
+			return '<span onclick="$(this).parent().prev().find(\'[data-value=' + style + ']\').click()"><img src="img/tray/' + style + '.svg" alt=""><small>' + Util.textToHtml(style) + '</small></span>';
+		}).join('') + '</div>';
+	}
+
 	function buildOptionRow(option, section)
 	{
 		var value = option.value;
@@ -1239,6 +1249,10 @@ var Config = (new function($)
 
 			html +='</div>';
 
+			if (option.name === 'TraySpeedStyle')
+			{
+				html += buildTrayPreview(option.select);
+			}
 		}
 		else if (option.select.length === 1)
 		{
