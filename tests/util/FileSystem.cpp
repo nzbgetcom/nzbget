@@ -499,4 +499,24 @@ BOOST_AUTO_TEST_CASE(AllocateFileRejectsSizeBeyondFileSystemLimit)
 }
 #endif
 
+#ifndef WIN32
+BOOST_AUTO_TEST_CASE(ForceDirectoriesBelowTheRoot)
+{
+	CString errmsg;
+	BOOST_CHECK(FileSystem::ForceDirectories("/", errmsg));
+
+	// Without the rights of an administrator it cannot be created, but the message must be about this folder.
+	const char* folder = "/nzbget-test-below-root";
+	if (FileSystem::ForceDirectories(folder, errmsg))
+	{
+		BOOST_CHECK(FileSystem::DirectoryExists(folder));
+		BOOST_CHECK(FileSystem::RemoveDirectory(folder)); // only works if it is empty
+	}
+	else
+	{
+		BOOST_CHECK(strstr(errmsg, folder));
+	}
+}
+#endif
+
 BOOST_AUTO_TEST_SUITE_END()
