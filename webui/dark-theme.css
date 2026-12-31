@@ -205,11 +205,11 @@ input {
 }
 
 table.table-cancheck tr.checked div.img-check {
-    background-position: -467px -19px;
+    background: url("./img/icons/check-dark.svg") -3px -3px no-repeat;
 }
 
 table.table-cancheck tr.checkremove div.img-check {
-	background-position: -466px -114px;
+	background: url("./img/icons/check-remove-dark.svg") -2px -2px no-repeat;
 }
 
 .modal,

@@ -145,6 +145,8 @@ Use `snake_case` and keep keys short but descriptive.
    `<symbol id="<name>" viewBox="0 -960 960 960"><path d="..."/></symbol>`
 4. Use it: `<i class="material-icon"><svg aria-hidden="true"><use href="img/icons.svg#<name>"></use></svg></i>`
 
+Icons with their own colors are single files in `webui/img/icons`, assigned in the section "Icons" of `style.css`.
+
 The icon is sized by CSS (`.material-icon` is 16x16) — `font-size` no longer has any effect.
 Keep `aria-hidden="true"` on the `<svg>`: the sprite dropped the ligature text node that used to
 act as a fallback accessible name. If the icon is the only content of a control, give the control
