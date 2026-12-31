@@ -94,7 +94,11 @@ void HistoryCoordinator::DeleteDiskFiles(NzbInfo* nzbInfo)
 	}
 	nzbInfo->GetFileList()->clear();
 
-	// delete nzb-file
+	DeleteNzbFiles(nzbInfo);
+}
+
+void HistoryCoordinator::DeleteNzbFiles(NzbInfo* nzbInfo)
+{
 	if (!g_Options->GetNzbCleanupDisk())
 	{
 		return;
@@ -190,6 +194,13 @@ void HistoryCoordinator::AddToHistory(DownloadQueue* downloadQueue, NzbInfo* nzb
 	nzbInfo->SetDupeHint(NzbInfo::dhNone);
 
 	nzbInfo->PrintMessage(Message::mkInfo, "Collection %s added to history", nzbInfo->GetName());
+
+	// After a successful download nothing needs the nzb-file any more. A failed or skipped one keeps it for
+	// "Download again" until it is deleted from the history.
+	if (!strncmp(nzbInfo->MakeTextStatus(true), "SUCCESS", 7))
+	{
+		DeleteNzbFiles(nzbInfo);
+	}
 }
 
 void HistoryCoordinator::HistoryHide(DownloadQueue* downloadQueue, HistoryInfo* historyInfo, int rindex)
