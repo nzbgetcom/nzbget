@@ -36,6 +36,7 @@ class TcpTransport final : public SocketTransport<tcp::socket>
 {
 public:
 	TcpTransport(Executor executor, Options options);
+	TcpTransport(Executor executor, Options options, tcp::socket connectedSocket);
 	TcpTransport(const TcpTransport&) = delete;
 	TcpTransport& operator=(const TcpTransport&) = delete;
 	TcpTransport(TcpTransport&&) = delete;

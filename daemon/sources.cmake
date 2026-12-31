@@ -44,6 +44,7 @@ target_sources(libnzbget PRIVATE
 	${CMAKE_SOURCE_DIR}/daemon/network/DnsCache.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/EndpointSelector.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/http/Parser.cpp
+	${CMAKE_SOURCE_DIR}/daemon/network/http/HttpProxy.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/http/HttpClient.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/NetworkComponent.cpp
 	${CMAKE_SOURCE_DIR}/daemon/network/nntp/ArticleDecoder.cpp

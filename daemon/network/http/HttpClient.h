@@ -29,6 +29,7 @@
 
 #include "Dial.h"
 #include "EndpointCache.h"
+#include "HttpProxy.h"
 #include "Network.h"
 #include "TlsProvider.h"
 #include "Parser.h"
@@ -48,6 +49,24 @@ struct HttpOptions
 	std::chrono::milliseconds readTimeout{30000};
 	std::chrono::milliseconds writeTimeout{30000};
 	IPVersion ipVersion{IPVersion::Auto};
+	ProxyConfig proxy{};
+};
+
+/** Per-request options; default-constructed values preserve strict minimal GET semantics. */
+struct RequestOptions
+{
+	CertVerification certVerification{CertVerification::Strict};
+	bool acceptGzip{false};
+	int maxRedirects{5};
+	std::string userAgent;
+	/** Optional streaming sink for non-redirect response body; when null, body is collected into HttpResponse::body. */
+	BodySink* bodySink{nullptr};
+	/** Called once for the final (non-redirect) response head; returning false skips reading the body. */
+	std::function<bool(const Response&)> onHead;
+	/** Called whenever response bytes arrive. */
+	std::function<void()> onActivity;
+	/** Called when following a redirect (fromUrl, toUrl). */
+	std::function<void(const std::string&, const std::string&)> onRedirect;
 };
 
 /** Resolves endpoints to a connected transport; production uses Dial, tests substitute a fake. */
@@ -83,12 +102,21 @@ public:
 	Awaitable<Result<HttpResponse>> Get(std::string url, std::chrono::milliseconds timeout,
 		std::shared_ptr<asio::cancellation_signal> signal = nullptr);
 
+	Awaitable<Result<HttpResponse>> Get(std::string url, std::chrono::milliseconds timeout,
+		RequestOptions requestOptions, std::shared_ptr<asio::cancellation_signal> signal = nullptr);
+
 	/**
 	 * Blocking bridge for synchronous callers; replace it with Get when callers are async.
 	 * Only from foreign threads: on the client's executor it blocks the completion it waits for.
 	 * Returns Canceled if the result is not ready within timeout + 1 s; timeout <= 0 waits without a deadline.
 	 */
 	Result<HttpResponse> SyncGet(std::string url, std::chrono::milliseconds timeout);
+
+	Result<HttpResponse> SyncGet(std::string url, std::chrono::milliseconds timeout,
+		RequestOptions requestOptions, std::shared_ptr<asio::cancellation_signal> signal = nullptr);
+
+	/** Cancels a single request signal on the client's executor. Callable from any thread. */
+	void Cancel(std::shared_ptr<asio::cancellation_signal> signal) noexcept;
 
 	/** Cancels every request in flight and rejects the ones started afterwards. Callable from any thread. */
 	void CancelAll() noexcept;

@@ -251,6 +251,13 @@ Error ChooseError(const std::vector<std::exception_ptr>& errors)
 			case Error::TlsHandshakeFailed:
 			case Error::ServerNameFailed:
 			case Error::LocalFailure:
+			case Error::HttpProxyAuthentication:
+			case Error::HttpForbidden:
+			case Error::HttpBadRequest:
+			case Error::HttpServerError:
+			case Error::HttpUnexpectedResponse:
+			case Error::ProtocolViolation:
+			case Error::MessageTooLarge:
 				return 4;
 			case Error::Canceled:
 				return 3;

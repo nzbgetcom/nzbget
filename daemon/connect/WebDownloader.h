@@ -22,13 +22,22 @@
 #ifndef WEBDOWNLOADER_H
 #define WEBDOWNLOADER_H
 
+#include <atomic>
+#include <memory>
+
+#include <boost/asio/cancellation_signal.hpp>
+
 #include "NString.h"
 #include "Observer.h"
 #include "Thread.h"
-#include "Connection.h"
 #include "FileSystem.h"
 #include "Util.h"
 #include "Options.h"
+
+namespace network::http
+{
+class HttpClient;
+}
 
 class WebDownloader : public Thread, public Subject
 {
@@ -64,6 +73,7 @@ public:
 	void SetForce(bool force) { m_force = force; }
 	void SetRetry(bool retry) { m_retry = retry; }
 	void SetCertVerifLevel(unsigned int level) { m_certVerifLevel = level; }
+	void SetHttpClient(std::shared_ptr<network::http::HttpClient> client) { m_httpClient = std::move(client); }
 
 	void LogDebugInfo();
 
@@ -73,36 +83,26 @@ protected:
 private:
 	CString m_url;
 	CString m_outputFilename;
-	std::unique_ptr<Connection> m_connection;
-	Mutex m_connectionMutex;
+	std::shared_ptr<network::http::HttpClient> m_httpClient;
+	std::shared_ptr<network::http::HttpClient> m_activeClient;
+	std::shared_ptr<boost::asio::cancellation_signal> m_cancelSignal;
+	Mutex m_cancelMutex;
 	EStatus m_status = adUndefined;
 	std::atomic<time_t> m_lastUpdateTime{0};
 	CString m_infoName;
 	DiskFile m_outFile;
-	int64_t m_contentLen;
+	int64_t m_contentLen = -1;
 	bool m_confirmedLength = false;
 	CString m_originalFilename;
 	bool m_force = false;
-	bool m_redirecting;
-	bool m_redirected;
-	bool m_gzip;
 	bool m_retry = true;
 	unsigned int m_certVerifLevel = Options::ECertVerifLevel::cvStrict;
-#ifndef DISABLE_GZIP
-	std::unique_ptr<GUnzipStream> m_gUnzipStream;
-#endif
 
 	void SetStatus(EStatus status);
-	bool Write(void* buffer, int len);
+	bool Write(const void* buffer, int len);
 	bool PrepareFile();
-	void FreeConnection();
-	EStatus CheckResponse(const char* response);
-	EStatus CreateConnection(URL *url);
 	void ParseFilename(const char* contentDisposition);
-	void SendHeaders(URL *url);
-	EStatus DownloadHeaders();
-	EStatus DownloadBody();
-	void ParseRedirect(const char* location);
+	std::shared_ptr<network::http::HttpClient> ResolveHttpClient() const;
 };
 
 #endif

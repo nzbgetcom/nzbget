@@ -75,6 +75,11 @@ public:
 	static constexpr std::string_view AUTHORIZEDIP = "AuthorizedIP";
 	static constexpr std::string_view ARTICLETIMEOUT = "ArticleTimeout";
 	static constexpr std::string_view URLTIMEOUT = "UrlTimeout";
+	static constexpr std::string_view URLPROXYHOST = "UrlProxyHost";
+	static constexpr std::string_view URLPROXYPORT = "UrlProxyPort";
+	static constexpr std::string_view URLPROXYUSERNAME = "UrlProxyUsername";
+	static constexpr std::string_view URLPROXYPASSWORD = "UrlProxyPassword";
+	static constexpr std::string_view URLPROXYBYPASS = "UrlProxyBypass";
 	static constexpr std::string_view REMOTETIMEOUT = "RemoteTimeout";
 	static constexpr std::string_view FLUSHQUEUE = "FlushQueue";
 	static constexpr std::string_view SYSTEMHEALTHCHECK = "SystemHealthCheck";
@@ -418,6 +423,11 @@ public:
 	EMessageTarget GetDetailTarget() const { return m_detailTarget; }
 	int GetArticleTimeout() const { return m_articleTimeout; }
 	int GetUrlTimeout() const { return m_urlTimeout; }
+	const char* GetUrlProxyHost() const { return m_urlProxyHost; }
+	int GetUrlProxyPort() const { return m_urlProxyPort; }
+	const char* GetUrlProxyUsername() const { return m_urlProxyUsername; }
+	const char* GetUrlProxyPassword() const { return m_urlProxyPassword; }
+	const char* GetUrlProxyBypass() const { return m_urlProxyBypass; }
 	int GetRemoteTimeout() const { return m_remoteTimeout; }
 	bool GetRawArticle() const { return m_rawArticle; }
 	bool GetSkipWrite() const { return m_skipWrite; }
@@ -608,6 +618,11 @@ private:
 	bool m_systemHealthCheck = true;
 	int m_articleTimeout = 0;
 	int m_urlTimeout = 0;
+	CString m_urlProxyHost;
+	int m_urlProxyPort = 0;
+	CString m_urlProxyUsername;
+	CString m_urlProxyPassword;
+	CString m_urlProxyBypass;
 	int m_remoteTimeout = 0;
 	bool m_appendCategoryDir = false;
 	bool m_continuePartial = false;

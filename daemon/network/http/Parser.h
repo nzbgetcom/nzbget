@@ -75,6 +75,8 @@ public:
 	/** Peer closed the connection: legal only for close-delimited or empty bodies. */
 	Result<void> Finish();
 
+	bool HeadDone() const noexcept { return m_state != State::Head && m_state != State::Failed; }
+
 	bool Done() const noexcept { return m_state == State::Done; }
 
 	/** Valid once the head has been parsed. */

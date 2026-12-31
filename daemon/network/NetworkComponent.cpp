@@ -26,10 +26,11 @@ namespace network
 {
 
 NetworkComponent::NetworkComponent(Config config, async::Executor executor, http::Dialer dialer)
-	: m_tlsContexts(std::make_shared<TlsContexts>(std::move(config), executor)),
+	: m_tlsContexts(std::make_shared<TlsContexts>(
+		  TlsContexts::Config{.certStore = std::move(config.certStore), .certCheck = config.certCheck}, executor)),
 	  m_dnsCache(std::make_shared<DnsCache>(executor)),
 	  m_endpointSelector(std::make_shared<EndpointSelector>(executor)),
-	  m_httpClient(std::make_shared<http::HttpClient>(executor, m_tlsContexts, m_dnsCache, http::HttpOptions{},
+	  m_httpClient(std::make_shared<http::HttpClient>(executor, m_tlsContexts, m_dnsCache, std::move(config.http),
 		  std::move(dialer)))
 {
 }

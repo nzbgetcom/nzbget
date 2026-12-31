@@ -600,4 +600,37 @@ BOOST_AUTO_TEST_CASE(ShippedLocalesNameThePerformanceSection)
 	BOOST_CHECK(locales.find("\"config_section_performance\"") != std::string::npos);
 }
 
+BOOST_AUTO_TEST_CASE(UrlProxyOptionsDefaultsAndOverrides)
+{
+	{
+		Options options(nullptr, nullptr);
+		BOOST_CHECK_EQUAL(std::string(options.GetUrlProxyHost()), "");
+		BOOST_CHECK_EQUAL(options.GetUrlProxyPort(), 8080);
+		BOOST_CHECK_EQUAL(std::string(options.GetUrlProxyUsername()), "");
+		BOOST_CHECK_EQUAL(std::string(options.GetUrlProxyPassword()), "");
+		BOOST_CHECK_EQUAL(std::string(options.GetUrlProxyBypass()), "");
+	}
+
+	{
+		Options::CmdOptList cmdOpts;
+		cmdOpts.push_back("UrlProxyHost=192.168.0.94");
+		cmdOpts.push_back("UrlProxyPort=8118");
+		cmdOpts.push_back("UrlProxyUsername=proxyuser");
+		cmdOpts.push_back("UrlProxyPassword=proxypass");
+		cmdOpts.push_back("UrlProxyBypass=192.168.0.0/16, .lan.local");
+
+		Options options(&cmdOpts, nullptr);
+		BOOST_CHECK_EQUAL(std::string(options.GetUrlProxyHost()), "192.168.0.94");
+		BOOST_CHECK_EQUAL(options.GetUrlProxyPort(), 8118);
+		BOOST_CHECK_EQUAL(std::string(options.GetUrlProxyUsername()), "proxyuser");
+		BOOST_CHECK_EQUAL(std::string(options.GetUrlProxyPassword()), "proxypass");
+		BOOST_CHECK_EQUAL(std::string(options.GetUrlProxyBypass()), "192.168.0.0/16, .lan.local");
+
+		Options::GuardedOptEntries entries = options.GuardOptEntries();
+		Options::OptEntry* passwordEntry = entries->FindOption(Options::URLPROXYPASSWORD.data());
+		BOOST_REQUIRE(passwordEntry != nullptr);
+		BOOST_CHECK(passwordEntry->Restricted());
+	}
+}
+
 BOOST_AUTO_TEST_SUITE_END()
