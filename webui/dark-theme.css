@@ -741,3 +741,9 @@ html.auth-checking #AuthSpinner .material-icon {
 	background-color: #626262;
 	border-color: #626262;
 }
+
+/* stay visible while the list is scrolled */
+.list-head,
+.list-head ~ .datatable > thead {
+	background-color: #333;
+}

@@ -1162,6 +1162,35 @@ ul.dropdown-menu > li > a > i {
     margin-right: 10px;
 }
 
+/* The buttons above a table and its header stay at the upper edge if the table is longer than the window. Not on phones: there is
+   little space, and the whole page is scrolled. */
+body:not(.phone) .list-head {
+    position: sticky;
+    top: 0;
+    z-index: 5; /* menus of the buttons are above the header of the table */
+    display: flow-root; /* with the margin at the bottom */
+    padding-top: 15px;
+}
+
+/* The space above the buttons belongs to them, otherwise the rows could be seen in it. */
+body:not(.phone) #DownloadsTab,
+body:not(.phone) #HistoryTab,
+body:not(.phone) #MessagesTab {
+    padding-top: 0;
+}
+
+@media (max-width: 1041px) {
+    body:not(.phone) .list-head {
+        padding-top: 7px;
+    }
+}
+
+body:not(.phone) .list-head ~ .datatable > thead {
+    position: sticky;
+    top: var(--list-head-height, 90px); /* depends on the window, see index.js */
+    z-index: 2;
+}
+
 .label-status {
     text-transform: uppercase;
 }
