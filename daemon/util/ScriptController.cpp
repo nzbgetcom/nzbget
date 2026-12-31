@@ -796,12 +796,9 @@ int ScriptController::WaitProcess()
 #else
 	int status = 0;
 	waitpid(m_processId, &status, 0);
-	if (WIFEXITED(status))
-	{
-		int exitCode = WEXITSTATUS(status);
-		return exitCode;
-	}
-	return 0;
+	// A process that crashed or was killed, for example because the memory was full, must not look like a success.
+	// 128 + number of the signal is what a shell returns too.
+	return WIFEXITED(status) ? WEXITSTATUS(status) : WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 0;
 #endif
 }
 
