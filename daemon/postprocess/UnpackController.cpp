@@ -443,7 +443,7 @@ bool UnpackController::JoinFile(const char* fragBaseName)
 
 	BString<1024> fullFilename("%s%c%s", *m_destDir, PATH_SEPARATOR, fragBaseName);
 	int64 firstSegmentSize = FileSystem::FileSize(fullFilename);
-	int64 difSegmentSize = 0;
+	int64 totalSize = 0;
 
 	// Validate joinable file:
 	//  - fragments have continuous numbers (no holes);
@@ -456,12 +456,15 @@ bool UnpackController::JoinFile(const char* fragBaseName)
 	int min = -1;
 	int max = -1;
 	int difSizeMin = 999999;
+	const size_t baseLen = strlen(destBaseName);
 	DirBrowser dir(m_destDir);
 	while (const char* filename = dir.Next())
 	{
 		fullFilename.Format("%s%c%s", *m_destDir, PATH_SEPARATOR, filename);
 
-		if (!FileSystem::DirectoryExists(fullFilename) && regExSplitExt.Match(filename))
+		// Only the fragments of this file: there can be others with their own numbers in the same directory.
+		if (!FileSystem::DirectoryExists(fullFilename) && regExSplitExt.Match(filename) &&
+			strlen(filename) == baseLen + 4 && !strncmp(filename, destBaseName, baseLen))
 		{
 			const char* segExt = strrchr(filename, '.');
 			int segNum = atoi(segExt + 1);
@@ -470,10 +473,10 @@ bool UnpackController::JoinFile(const char* fragBaseName)
 			max = segNum > max ? segNum : max;
 
 			int64 segmentSize = FileSystem::FileSize(fullFilename);
+			totalSize += segmentSize;
 			if (segmentSize != firstSegmentSize)
 			{
 				difSizeMin = segNum < difSizeMin ? segNum : difSizeMin;
-				difSegmentSize = segmentSize;
 			}
 		}
 	}
@@ -505,7 +508,6 @@ bool UnpackController::JoinFile(const char* fragBaseName)
 		outFile.SetWriteBuffer(g_Options->GetWriteBuffer() * 1024);
 	}
 
-	int64 totalSize = firstSegmentSize * (count - 1) + difSegmentSize;
 	if (totalSize <= 0)
 	{
 		PrintMessage(Message::mkError, "Could not join splitted file %s: file segments are empty", *destBaseName);
@@ -515,28 +517,30 @@ bool UnpackController::JoinFile(const char* fragBaseName)
 
 	CharBuffer buffer(1024 * 50);
 
+	// The fragments can be deleted after a success, so everything must really be on the disk then.
 	bool ok = true;
-	for (int i = min; i <= max; i++)
+	bool writeOk = true;
+	for (int i = min; ok && writeOk && i <= max; i++)
 	{
 		PrintMessage(Message::mkInfo, "Joining from %s.%.3i", *destBaseName, i);
 		SetProgressLabel(BString<1024>("Joining from %s.%.3i", *destBaseName, i));
 
 		BString<1024> fragFilename("%s%c%s.%.3i", *m_destDir, PATH_SEPARATOR, *destBaseName, i);
-		if (!FileSystem::FileExists(fragFilename))
-		{
-			break;
-		}
-
 		DiskFile inFile;
 		if (inFile.Open(fragFilename, DiskFile::omRead))
 		{
 			int cnt = buffer.Size();
-			while (cnt == buffer.Size())
+			while (writeOk && cnt == buffer.Size())
 			{
 				cnt = (int)inFile.Read(buffer, buffer.Size());
-				outFile.Write(buffer, cnt);
+				writeOk = outFile.Write(buffer, cnt) == cnt;
 				written += cnt;
 				m_postInfo->SetStageProgress(int(written * 1000 / totalSize));
+			}
+			if (inFile.Error())
+			{
+				PrintMessage(Message::mkError, "Could not read file %s", *fragFilename);
+				ok = false;
 			}
 			inFile.Close();
 
@@ -548,13 +552,23 @@ bool UnpackController::JoinFile(const char* fragBaseName)
 		{
 			PrintMessage(Message::mkError, "Could not open file %s", *fragFilename);
 			ok = false;
-			break;
 		}
 	}
 
-	outFile.Close();
+	// What is still in the write buffer is written now, so a full disk can also show here.
+	writeOk = outFile.Close() && writeOk;
+	if (!writeOk)
+	{
+		PrintMessage(Message::mkError, "Could not write to file %s: %s", *destFilename, *FileSystem::GetLastErrorMessage());
+		m_unpackSpaceError = true;
+	}
 
-	return ok;
+	if (!ok || !writeOk)
+	{
+		FileSystem::DeleteFile(destFilename);
+		return false;
+	}
+	return true;
 }
 
 void UnpackController::Completed()
