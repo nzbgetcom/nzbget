@@ -812,17 +812,31 @@ bool FileSystem::CopyFile(const char* srcFilename, const char* dstFilename)
 
 	CharBuffer buffer(1024 * 50);
 
+	// MoveFile deletes the source after a success, so everything must really be in the new file then.
+	bool ok = true;
 	int cnt = buffer.Size();
-	while (cnt == buffer.Size())
+	while (ok && cnt == buffer.Size())
 	{
 		cnt = (int)infile.Read(buffer, buffer.Size());
-		outfile.Write(buffer, cnt);
+		ok = !infile.Error() && outfile.Write(buffer, cnt) == cnt;
 	}
 
+	int errorCode = errno;
 	infile.Close();
-	outfile.Close();
+	if (!outfile.Close() && ok)
+	{
+		// the last part was still in a buffer
+		errorCode = errno;
+		ok = false;
+	}
 
-	return true;
+	if (!ok)
+	{
+		DeleteFile(dstFilename);
+		errno = errorCode; // for the message of the caller
+	}
+
+	return ok;
 }
 
 bool FileSystem::DeleteFile(const char* filename)

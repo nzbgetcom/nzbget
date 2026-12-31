@@ -497,6 +497,39 @@ BOOST_AUTO_TEST_CASE(AllocateFileRejectsSizeBeyondFileSystemLimit)
 	BOOST_CHECK(!FileSystem::FileExists(path.c_str()));
 	std::remove(path.c_str());
 }
+
+#ifdef __linux__
+// "/dev/full" is always full. The link to it stands for the new file, so nothing happens to the device.
+BOOST_AUTO_TEST_CASE(CopyFileReportsFullDisk)
+{
+	namespace stdfs = std::filesystem;
+	const stdfs::path dir = stdfs::temp_directory_path() / ("nzbget-copy-test-" + std::to_string(getpid()));
+	stdfs::create_directories(dir);
+	const std::string source = (dir / "source").string();
+
+	// Small enough for the write buffer: only closing the file fails. Large: writing fails.
+	for (const size_t size : {size_t{100}, size_t{1000000}})
+	{
+		std::FILE* file = std::fopen(source.c_str(), "wb");
+		BOOST_REQUIRE(file);
+		const std::string data(size, 'x');
+		BOOST_REQUIRE_EQUAL(std::fwrite(data.data(), 1, data.size(), file), data.size());
+		std::fclose(file);
+
+		const std::string full = (dir / "full").string();
+		stdfs::create_symlink("/dev/full", full);
+		BOOST_CHECK(!FileSystem::CopyFile(source.c_str(), full.c_str()));
+		BOOST_CHECK_EQUAL(errno, ENOSPC);
+		BOOST_CHECK(!stdfs::is_symlink(full)); // no half file stays
+
+		const std::string copy = (dir / "copy").string();
+		BOOST_CHECK(FileSystem::CopyFile(source.c_str(), copy.c_str()));
+		BOOST_CHECK_EQUAL(FileSystem::FileSize(copy.c_str()), static_cast<int64>(size));
+	}
+
+	stdfs::remove_all(dir);
+}
+#endif
 #endif
 
 BOOST_AUTO_TEST_SUITE_END()

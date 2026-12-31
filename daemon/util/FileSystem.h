@@ -114,7 +114,16 @@ inline void move_file(const fs::path& src, const fs::path& dest, fs::error_code&
 	{
 		ec.clear();
 		fs::copy_file(src, dest, fs::copy_options::overwrite_existing, ec);
-		if (!ec) fs::remove(src, ec);
+		if (!ec)
+		{
+			fs::remove(src, ec);
+		}
+		else
+		{
+			// Otherwise a half file has the name, and the next attempt stores the complete one under another name.
+			fs::error_code ignored;
+			fs::remove(dest, ignored);
+		}
 	}
 }
 
