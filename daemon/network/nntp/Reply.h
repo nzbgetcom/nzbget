@@ -58,6 +58,10 @@ ServerReply OwnReply(int code, std::string_view text);
 /// was lost or timed out, the server ended the session or it asked for credentials.
 bool IsServerFault(Error error) noexcept;
 
+/// The server faults without an answer: it dropped the connection or stayed silent. After a login this may be because of
+/// the article. All other faults are an answer about the session, for example a request for credentials.
+bool IsSessionDrop(Error error) noexcept;
+
 /// "CODE text" when the server sent both; otherwise the error's own text.
 std::string ReplyDetail(const ServerReply& reply, Error error);
 /// True when the server refused a session because the account is at its connection limit. Providers answer
