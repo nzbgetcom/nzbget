@@ -29,6 +29,7 @@
 #include "DiskState.h"
 #include "FileSystem.h"
 #include "Options.h"
+#include "ParParser.h"
 #include "Reply.h"
 #include "ServerPool.h"
 #include "StatMeter.h"
@@ -1656,6 +1657,11 @@ void QueueCoordinator::DeleteFileInfo(DownloadQueue* downloadQueue, FileInfo* fi
 		);
 	}
 
+	if (completed && !fileDeleted)
+	{
+		ReplaceMissingPar(downloadQueue, nzbInfo, fileInfo);
+	}
+
 	if (g_Options->GetDirectRename())
 	{
 		m_directRenamer.FileDownloaded(downloadQueue, fileInfo);
@@ -1697,6 +1703,64 @@ void QueueCoordinator::DiscardTempFiles(FileInfo* fileInfo)
 			FileSystem::DeleteFile(fileInfo->GetHardLinkPath().c_str());
 		}
 	}
+}
+
+// The other repair files are paused and only loaded if a check asks for them. But without any par2-file on disk there is
+// neither a check nor a rename. Each one of them describes all files, so the smallest takes the place of the missing one.
+void QueueCoordinator::ReplaceMissingPar(DownloadQueue* downloadQueue, NzbInfo* nzbInfo, FileInfo* failedFile)
+{
+	if (!failedFile->GetParFile() || failedFile->GetSuccessArticles() > 0 || nzbInfo->GetDeleting() || nzbInfo->GetParking())
+	{
+		return;
+	}
+
+	for (CompletedFile& completedFile : *nzbInfo->GetCompletedFiles())
+	{
+		if (completedFile.GetStatus() != CompletedFile::cfFailure &&
+			ParParser::SameParCollection(completedFile.GetFilename(), failedFile->GetFilename(), false))
+		{
+			return;
+		}
+	}
+
+	FileInfo* smallest = nullptr;
+	bool hasData = false;
+	bool dataActive = false;
+	for (FileInfo* fileInfo : nzbInfo->GetFileList())
+	{
+		if (fileInfo == failedFile || fileInfo->GetDeleted())
+		{
+			continue;
+		}
+		if (!fileInfo->GetParFile())
+		{
+			hasData = true;
+			dataActive |= !fileInfo->GetPaused();
+		}
+		else if (ParParser::SameParCollection(fileInfo->GetFilename(), failedFile->GetFilename(), false))
+		{
+			if (!fileInfo->GetPaused())
+			{
+				return;
+			}
+			if (!smallest || fileInfo->GetSize() < smallest->GetSize())
+			{
+				smallest = fileInfo;
+			}
+		}
+	}
+	// If all other files are paused too, the user has paused the download.
+	if (!smallest || (hasData && !dataActive))
+	{
+		return;
+	}
+
+	nzbInfo->PrintMessage(Message::mkInfo, "Unpausing %s%c%s, because %s is missing", nzbInfo->GetName(), PATH_SEPARATOR,
+		smallest->GetFilename(), failedFile->GetFilename());
+	smallest->SetPaused(false);
+	smallest->SetExtraPriority(true);
+	nzbInfo->SetChanged(true);
+	WithdrawWaitingArticles(downloadQueue);
 }
 
 void QueueCoordinator::SaveQueueIfChanged()
