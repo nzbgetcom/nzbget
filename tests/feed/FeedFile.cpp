@@ -25,7 +25,6 @@
 
 BOOST_AUTO_TEST_SUITE(FeedTest)
 
-
 const fs::path CURR_DIR = fs::current_path();
 
 BOOST_AUTO_TEST_CASE(FeedFileTest)
@@ -132,11 +131,19 @@ BOOST_AUTO_TEST_CASE(FeedFileSizeAtEndOfDescriptionTest)
 	BOOST_CHECK_EQUAL(file.Parse(), true);
 
 	std::unique_ptr<FeedItemList> items = file.DetachFeedItems();
-	BOOST_REQUIRE_EQUAL(items->size(), 4u);
+	BOOST_REQUIRE_EQUAL(items->size(), 12u);
 	BOOST_CHECK_EQUAL(items->at(0).GetSize(), static_cast<int64>(123));
 	BOOST_CHECK_EQUAL(items->at(1).GetSize(), static_cast<int64>(456));
 	BOOST_CHECK_EQUAL(items->at(2).GetSize(), static_cast<int64>(2));
 	BOOST_CHECK_EQUAL(items->at(3).GetSize(), static_cast<int64>(2 * 1024 * 1024));
+	BOOST_CHECK_EQUAL(items->at(4).GetSize(), static_cast<int64>(0));
+	BOOST_CHECK_EQUAL(items->at(5).GetSize(), static_cast<int64>(0));
+	BOOST_CHECK_EQUAL(items->at(6).GetSize(), static_cast<int64>(0));
+	BOOST_CHECK_EQUAL(items->at(7).GetSize(), static_cast<int64>(0));
+	BOOST_CHECK_EQUAL(items->at(8).GetSize(), static_cast<int64>(0));
+	BOOST_CHECK_EQUAL(items->at(9).GetSize(), static_cast<int64>(5 * 1024 * 1024));
+	BOOST_CHECK_EQUAL(items->at(10).GetSize(), static_cast<int64>(2) * 1024 * 1024 * 1024);
+	BOOST_CHECK_EQUAL(items->at(11).GetSize(), static_cast<int64>(3 * 1024 * 1024));
 
 	xmlCleanupParser();
 }

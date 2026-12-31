@@ -60,6 +60,7 @@ private:
 	 * Extracts the file size in bytes from a description string.
 	 * Some RSS feeds embed the file size directly within the description text.
 	 * Example description string: "Total Size : 299.6 MB | MultiUp"
+	 * @return The parsed size in bytes, or 0 if no valid size is found.
 	 */
 	int64 ExtractSizeFromDescription(std::string_view description);
 	void ResetTagContent();

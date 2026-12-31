@@ -20,6 +20,8 @@
 
 
 #include "nzbget.h"
+#include <locale>
+#include <sstream>
 #include "FeedFile.h"
 #include "Log.h"
 #include "DownloadInfo.h"
@@ -107,41 +109,68 @@ bool FeedFile::Parse()
 
 int64 FeedFile::ExtractSizeFromDescription(std::string_view description)
 {
-	size_t pos = description.find("Size");
-	if (pos == std::string_view::npos)
-		pos = description.find("size");
+	auto findSizeWord = [&description]() -> size_t
+	{
+		constexpr std::string_view word = "size";
+		auto isBoundary = [](char c)
+		{
+			return !std::isalnum(static_cast<unsigned char>(c));
+		};
+
+		for (size_t pos = 0; pos + word.size() <= description.size(); ++pos)
+		{
+			const size_t wordEnd = pos + word.size();
+			if ((pos == 0 || isBoundary(description[pos - 1])) &&
+				(wordEnd == description.size() || isBoundary(description[wordEnd])) &&
+				Util::StrCaseCmp(description.substr(pos, word.size()), word))
+				return pos;
+		}
+		return std::string_view::npos;
+	};
+
+	const size_t pos = findSizeWord();
 	if (pos == std::string_view::npos)
 		return 0;
 
 	auto skipSeparators = [](std::string_view text)
 	{
 		text = Util::TrimView(text);
-		while (text.starts_with(':'))
+		while (text.starts_with(':') || text.starts_with('='))
 			text = Util::TrimView(text.substr(1));
 		return text;
 	};
 
 	const std::string_view rest = skipSeparators(description.substr(pos + 4));
-	const char* begin = rest.data();
-	const char* end = begin + rest.size();
+	std::istringstream stream{std::string(rest)};
+	stream.imbue(std::locale::classic());
+
 	double size = 0;
-	const auto [numberEnd, ec] = std::from_chars(begin, end, size);
-	if (ec != std::errc{} || numberEnd == begin)
+	if (!(stream >> size))
 		return 0;
 
-	const std::string_view remainder(numberEnd, static_cast<size_t>(end - numberEnd));
-	const std::string_view units = skipSeparators(remainder).substr(0, 2);
+	stream >> std::ws;
+	while (stream.peek() == ':' || stream.peek() == '=')
+	{
+		stream.get();
+		stream >> std::ws;
+	}
+	char units[3] = {};
+	stream.get(units, sizeof units);
 
-	if (Util::StrCaseCmp(units, "KB"))
+	if (Util::StrCaseCmp(units, "kb"))
 		size *= 1024.0;
-	else if (Util::StrCaseCmp(units, "MB"))
+	else if (Util::StrCaseCmp(units, "mb"))
 		size *= 1024.0 * 1024.0;
-	else if (Util::StrCaseCmp(units, "GB"))
+	else if (Util::StrCaseCmp(units, "gb"))
 		size *= 1024.0 * 1024.0 * 1024.0;
-	else if (Util::StrCaseCmp(units, "TB"))
+	else if (Util::StrCaseCmp(units, "tb"))
 		size *= 1024.0 * 1024.0 * 1024.0 * 1024.0;
 
-	return static_cast<int64_t>(std::round(size));
+	if (!std::isfinite(size) || size < 0 ||
+		size >= static_cast<double>(std::numeric_limits<int64>::max()))
+		return 0;
+
+	return static_cast<int64>(std::round(size));
 }
 
 void FeedFile::Parse_StartElement(const char* name, const char **atts)
