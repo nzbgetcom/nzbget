@@ -1054,20 +1054,18 @@ bool PrePostProcessor::PostQueueDelete(DownloadQueue* downloadQueue, IdList* idL
 						error("Internal error in PrePostProcessor::QueueDelete");
 					}
 				}
+				else if (std::find(m_activeJobs.begin(), m_activeJobs.end(), nzbInfo) != m_activeJobs.end())
+				{
+					// Between two steps: the thread of the last one is finished or about to finish. CleanupJobs deletes it and
+					// completes the job. Completing the job here would leave a pointer to the download in m_activeJobs.
+					nzbInfo->PrintMessage(Message::mkInfo, "Deleting active post-job %s", nzbInfo->GetName());
+					postInfo->SetDeleted(true);
+					ok = true;
+				}
 				else
 				{
-					postInfo->GetNzbInfo()->PrintMessage(Message::mkInfo,
-						"Deleting queued post-job %s", postInfo->GetNzbInfo()->GetName());
-
+					nzbInfo->PrintMessage(Message::mkInfo, "Deleting queued post-job %s", nzbInfo->GetName());
 					JobCompleted(downloadQueue, postInfo);
-
-					m_activeJobs.erase(std::remove_if(m_activeJobs.begin(), m_activeJobs.end(),
-						[postInfo](NzbInfo* postJob)
-						{
-							return postInfo == postJob->GetPostInfo();
-						}),
-						m_activeJobs.end());
-
 					ok = true;
 				}
 				break;
