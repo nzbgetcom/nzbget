@@ -24,5 +24,45 @@
    <description><![CDATA[<b>Title:</b> Some.Long.Title.For.Testing <b>Total Size</b>: 2 mb]]></description>
    <enclosure url="https://indexer.com/getnzb/size4.nzb" length="0" type="application/x-nzb"/>
   </item>
+  <item>
+   <title>Size.Is.Not.A.Number</title>
+   <description><![CDATA[<b>Title:</b> Some.Long.Title.For.Testing <b>Total Size</b>: nan]]></description>
+   <enclosure url="https://indexer.com/getnzb/size5.nzb" length="0" type="application/x-nzb"/>
+  </item>
+  <item>
+   <title>Size.Is.Too.Large</title>
+   <description><![CDATA[<b>Title:</b> Some.Long.Title.For.Testing <b>Total Size</b>: 1e30]]></description>
+   <enclosure url="https://indexer.com/getnzb/size6.nzb" length="0" type="application/x-nzb"/>
+  </item>
+  <item>
+   <title>Unit.Overflows</title>
+   <description><![CDATA[<b>Title:</b> Some.Long.Title.For.Testing <b>Total Size</b>: 1e308 TB]]></description>
+   <enclosure url="https://indexer.com/getnzb/size7.nzb" length="0" type="application/x-nzb"/>
+  </item>
+  <item>
+   <title>Size.Is.A.Substring</title>
+   <description><![CDATA[mysize: 5]]></description>
+   <enclosure url="https://indexer.com/getnzb/size8.nzb" length="0" type="application/x-nzb"/>
+  </item>
+  <item>
+   <title>Size.Is.Inside.A.Word</title>
+   <description><![CDATA[Oversized: 5 MB]]></description>
+   <enclosure url="https://indexer.com/getnzb/size9.nzb" length="0" type="application/x-nzb"/>
+  </item>
+  <item>
+   <title>Equals.Separator</title>
+   <description><![CDATA[Size = 5 MB]]></description>
+   <enclosure url="https://indexer.com/getnzb/size10.nzb" length="0" type="application/x-nzb"/>
+  </item>
+  <item>
+   <title>Unit.Without.Space</title>
+   <description><![CDATA[Size: 2GB]]></description>
+   <enclosure url="https://indexer.com/getnzb/size11.nzb" length="0" type="application/x-nzb"/>
+  </item>
+  <item>
+   <title>Uppercase.Size</title>
+   <description><![CDATA[SIZE: 3 MB]]></description>
+   <enclosure url="https://indexer.com/getnzb/size12.nzb" length="0" type="application/x-nzb"/>
+  </item>
  </channel>
 </rss>
